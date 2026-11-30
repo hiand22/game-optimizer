@@ -1,0 +1,263 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Management;
+using System.Text.RegularExpressions;
+
+namespace VrOptimizer
+{
+    // 1. Проверка компьютера
+    static class Checks
+    {
+        static string S(ManagementBaseObject o, string p) { return Util.S(Util.P(o, p)); }
+        static long L(ManagementBaseObject o, string p) { return Util.L(Util.P(o, p)); }
+
+        public static void Run()
+        {
+            Log.Reset();
+            var os = Util.Wmi("SELECT Caption, BuildNumber, FreePhysicalMemory FROM Win32_OperatingSystem").FirstOrDefault();
+            var cs = Util.Wmi("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem").FirstOrDefault();
+            var cpu = Util.Wmi("SELECT Name, NumberOfCores, NumberOfLogicalProcessors, LoadPercentage FROM Win32_Processor").FirstOrDefault();
+            var bats = Util.Wmi("SELECT BatteryStatus FROM Win32_Battery");
+            bool laptop = bats.Count > 0;
+            var soft = Info.GetVrSoftware();
+            var softNames = soft.Select(s => s.Name).ToList();
+
+            Log.Head("Проверка компьютера для игр и VR");
+            Log.Dim(string.Format("{0}, сборка {1} — {2}", S(os, "Caption"), S(os, "BuildNumber"), laptop ? "ноутбук" : "компьютер"));
+
+            // --- Видеокарта
+            Log.Head("Видеокарта — самое важное для игр и VR");
+            var gpus = Info.GetGpus();
+            var dgpus = gpus.Where(g => !g.Integrated && !g.Basic).ToList();
+            var igpus = gpus.Where(g => g.Integrated).ToList();
+            foreach (var g in gpus)
+            {
+                var parts = new List<string> { g.Name };
+                if (g.VramGB > 0) parts.Add(string.Format("{0:0.#} ГБ видеопамяти", g.VramGB));
+                if (!string.IsNullOrEmpty(g.Driver)) parts.Add("драйвер " + g.Driver);
+                if (g.DriverDate.HasValue) parts.Add("от " + g.DriverDate.Value.ToString("dd.MM.yyyy"));
+                Log.Info(string.Join("  ·  ", parts));
+            }
+            if (dgpus.Count == 0 && gpus.Any(g => g.Basic))
+            {
+                Log.Bad("Драйвер видеокарты не установлен! Скачай его с сайта NVIDIA, AMD или Intel — без него игры и VR работать нормально не будут.");
+            }
+            else if (dgpus.Count == 0)
+            {
+                Log.Bad("Только встроенная графика. Для современных игр и ПК-VR нужна отдельная видеокарта уровня GTX 1060 / RX 580 или лучше.");
+            }
+            else
+            {
+                var main = dgpus.OrderByDescending(g => g.VramGB).First();
+                double v = main.VramGB;
+                if (v >= 8) Log.Ok(main.Name + ": видеопамяти для игр и VR хватает.");
+                else if (v >= 6) Log.Ok(main.Name + ": для игр и VR нормально. В тяжёлых играх ставь средние настройки.");
+                else if (v >= 4) Log.Warn(main.Name + ": это минимум — в играх ставь средние настройки, в VR — низкое разрешение и 72 Гц.");
+                else if (v > 0) Log.Bad(main.Name + ": мало видеопамяти — современные игры и VR будут тормозить.");
+
+                if (main.AgeDays.HasValue && main.AgeDays.Value > 180)
+                    Log.Warn(string.Format("Драйвер видеокарты старый (около {0} мес.). Обнови его через NVIDIA App, AMD Adrenalin или Intel Graphics Software — новые драйверы часто убирают лаги в играх и VR.", main.AgeDays.Value / 30));
+                else if (main.AgeDays.HasValue)
+                    Log.Ok("Драйвер видеокарты свежий.");
+
+                if (main.Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    var nv = Nv.GetState();
+                    if (nv != null)
+                    {
+                        Func<string, string> now = delegate(string key)
+                        {
+                            var c = Nv.Find(key);
+                            int i = Nv.CurrentIndex(c, nv);
+                            return i >= 0 ? Nv.Short(c.Choices[i].Text) : "своё значение";
+                        };
+                        var power = Nv.Find("power");
+                        if (Nv.CurrentIndex(power, nv) == 2) Log.Ok("NVIDIA: режим электропитания — максимальная производительность.");
+                        else Log.Tip("NVIDIA: режим электропитания — «" + now("power") + "». В разделе NVIDIA можно поставить «Максимальная производительность».");
+                        Log.Dim("NVIDIA сейчас: фильтрация текстур — " + now("texq") + ", анизотропная — " + now("aniso") + ", низкая задержка — " + now("lowlat") + ".");
+                        if (Nv.CurrentIndex(Nv.Find("dlss"), nv) == 1) Log.Ok("DLSS: во всех играх включена самая новая модель.");
+                        else Log.Tip("DLSS: модель выбирает сама игра. Раздел NVIDIA → DLSS → «Вкл» включит новейший DLSS 4.5 во всех играх с DLSS.");
+                    }
+                }
+
+                if (igpus.Count > 0)
+                {
+                    var vrExes = soft.SelectMany(s => s.Exes).ToList();
+                    int onDgpu = vrExes.Count(e => (Reg.Get(Info.GpuPrefKey, e) as string) == "GpuPreference=2;");
+                    if (vrExes.Count > 0 && onDgpu < vrExes.Count)
+                        Log.Warn("Две видеокарты (встроенная + мощная). VR-программы могут запускаться на слабой встроенной — включи это в разделе VR.");
+                    else if (vrExes.Count > 0)
+                        Log.Ok("VR-программы привязаны к мощной видеокарте.");
+                }
+            }
+
+            // --- Процессор
+            Log.Head("Процессор");
+            long cores = L(cpu, "NumberOfCores");
+            Log.Info(string.Format("{0} — ядер: {1}, потоков: {2}", Regex.Replace(S(cpu, "Name"), @"\s+", " ").Trim(), cores, L(cpu, "NumberOfLogicalProcessors")));
+            if (cores < 4) Log.Bad("Меньше 4 ядер — для современных игр и VR этого мало, игры могут дёргаться.");
+            else if (cores < 6) Log.Warn("Процессор на минимуме для игр и VR — перед игрой обязательно закрывай лишние программы.");
+            else Log.Ok("Процессора для игр и VR хватает.");
+            object loadObj = Util.P(cpu, "LoadPercentage");
+            if (loadObj != null)
+            {
+                long load = Util.L(loadObj);
+                if (load >= 50) Log.Warn(string.Format("Процессор уже загружен на {0}% без игры — что-то тяжёлое работает в фоне (смотри список ниже).", load));
+                else Log.Dim(string.Format("Загрузка процессора сейчас: {0}%", load));
+            }
+
+            // --- Память
+            Log.Head("Оперативная память");
+            double totalGb = Math.Round(L(cs, "TotalPhysicalMemory") / 1073741824.0, 1);
+            double freeGb = Math.Round(L(os, "FreePhysicalMemory") / 1048576.0, 1);
+            var sticks = Util.Wmi("SELECT ConfiguredClockSpeed FROM Win32_PhysicalMemory");
+            long speed = sticks.Count > 0 ? sticks.Max(s => Util.L(Util.P(s, "ConfiguredClockSpeed"))) : 0;
+            string line = string.Format("Всего {0:0.#} ГБ, свободно сейчас {1:0.#} ГБ", totalGb, freeGb);
+            if (sticks.Count > 0) line += string.Format(", планок: {0}", sticks.Count);
+            if (speed > 0) line += string.Format(", частота {0} МГц", speed);
+            Log.Info(line);
+            if (totalGb < 7.5) Log.Bad("Меньше 8 ГБ — для игр и VR очень мало, всё будет тормозить.");
+            else if (totalGb < 15) Log.Warn("8 ГБ — минимум. Перед игрой закрывай браузер и лишние программы.");
+            else Log.Ok("Памяти хватает.");
+            if (freeGb < 3 && totalGb >= 7.5) Log.Warn("Сейчас свободно мало памяти — загляни в раздел «Перед игрой».");
+            if (sticks.Count == 1) Log.Tip("Стоит одна планка памяти (одноканальный режим) — это может снижать FPS. Две одинаковые планки обычно быстрее.");
+
+            // --- Питание
+            Log.Head("Питание");
+            string planGuid, planName;
+            Power.GetActive(out planGuid, out planName);
+            var bk = Backup.Load();
+            string planLabel = string.IsNullOrEmpty(planName) ? planGuid : planName;
+            bool fast = planGuid == Power.Ultimate || planGuid == Power.High
+                        || (!string.IsNullOrEmpty(bk.PowerPlanNew) && planGuid == bk.PowerPlanNew)
+                        || Regex.IsMatch(planName ?? "", "VR Optimizer|Ultimate|High perf|Максимальн|Высокая производ|Висока продуктив", RegexOptions.IgnoreCase);
+            if (fast) Log.Ok("Схема питания «" + planLabel + "» — работает на максимум.");
+            else
+            {
+                string overlay = Reg.Get(@"HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes", "ActiveOverlayAcPowerScheme") as string;
+                if (string.Equals(overlay, "ded574b5-45a0-4f42-8737-46345c09c238", StringComparison.OrdinalIgnoreCase))
+                    Log.Tip("Схема питания «" + planLabel + "» с режимом «Максимальная производительность» — неплохо, но «Ускорить для VR» ещё уберёт экономию энергии USB и Wi-Fi.");
+                else
+                    Log.Warn("Схема питания «" + planLabel + "» — Windows экономит энергию и может снижать частоты во время игры.");
+            }
+            int? usb = Power.SettingAc(Power.Tweaks[0][0], Power.Tweaks[0][1]);
+            if (usb == 1) Log.Warn("Экономия энергии USB включена — кабель Link может отключаться или лагать.");
+            else if (usb == 0) Log.Ok("Экономия энергии USB выключена.");
+            if (laptop)
+            {
+                long st = Util.L(Util.P(bats[0], "BatteryStatus"));
+                if (new long[] { 2, 3, 6, 7, 8, 9 }.Contains(st)) Log.Ok("Ноутбук подключён к зарядке.");
+                else Log.Bad("Ноутбук работает от батареи — подключи зарядку, иначе видеокарта сильно режет мощность.");
+            }
+
+            // --- Настройки Windows
+            Log.Head("Настройки Windows");
+            if (Reg.GetInt(@"HKCU:\Software\Microsoft\GameBar", "AutoGameModeEnabled") == 0) Log.Warn("Игровой режим Windows выключен.");
+            else Log.Ok("Игровой режим Windows включён.");
+            int? dvr = Reg.GetInt(@"HKCU:\System\GameConfigStore", "GameDVR_Enabled");
+            int? cap = Reg.GetInt(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled");
+            if (dvr == 0 || cap == 0) Log.Ok("Запись игр Xbox Game Bar выключена.");
+            else Log.Warn("Запись игр Xbox Game Bar включена — немного нагружает систему во время игры.");
+            try
+            {
+                var c = new DriveInfo("C");
+                long freeC = c.AvailableFreeSpace / 1073741824L;
+                if (freeC < 15) Log.Warn(string.Format("На диске C: свободно всего {0} ГБ — Windows и игры могут подтормаживать. Освободи место.", freeC));
+                else Log.Ok(string.Format("На диске C: свободно {0} ГБ.", freeC));
+            }
+            catch { }
+
+            // --- Сеть
+            NetworkSection();
+
+            // --- Фоновые программы
+            Log.Head("Что сейчас занимает память");
+            foreach (var a in Info.GetHeavyApps(false, 6)) Log.Dim(a.Title + " — " + Util.FormatSize(a.MB));
+            if (Util.Running("wallpaper32", "wallpaper64")) Log.Warn("Работает Wallpaper Engine — он нагружает видеокарту. Ставь его на паузу во время игры.");
+            if (Util.Running("obs64", "obs32")) Log.Warn("Работает OBS — запись/стрим занимает видеокарту и её кодировщик (он нужен и для записи, и для беспроводного VR).");
+
+            // --- Советы
+            Log.Head("Советы для игр");
+            Log.Tip("В самих играх в первую очередь снижай тени, сглаживание (MSAA) и дальность прорисовки — они сильнее всего влияют на FPS.");
+            Log.Tip("Если в игре есть DLSS — включай его в режиме «Качество»: FPS выше, картинка почти не хуже.");
+            Log.Tip("Перед игрой загляни в раздел «Перед игрой» — закроет лишнее и освободит память.");
+            if (soft.Count > 0) Log.Tip("Для VR — отдельная проверка и советы в разделе «VR».");
+
+            // --- Итог
+            Log.Head("Итог");
+            if (Log.BadCount == 0 && Log.WarnCount == 0) Log.Ok("Серьёзных проблем не найдено!");
+            else
+            {
+                Log.Info(string.Format("Серьёзных проблем: {0}, замечаний: {1}.", Log.BadCount, Log.WarnCount));
+                Log.Tip("В разделе «Ускорение» программа исправит то, что можно исправить автоматически. Остальное — по подсказкам выше.");
+            }
+        }
+
+        // Проверка для раздела «VR»
+        public static void RunVr()
+        {
+            Log.Reset();
+            var soft = Info.GetVrSoftware();
+            var softNames = soft.Select(s => s.Name).ToList();
+
+            Log.Head("VR-программы");
+            if (soft.Count == 0) Log.Dim("Не нашёл SteamVR, Meta Quest Link или Virtual Desktop Streamer.");
+            foreach (var s in soft) Log.Ok("Установлено: " + s.Name);
+            var running = Info.BoostNames.Where(n => Util.Running(n)).ToList();
+            if (running.Count > 0) Log.Dim("Сейчас запущено: " + string.Join(", ", running));
+
+            var gpus = Info.GetGpus();
+            if (gpus.Any(g => g.Integrated) && gpus.Any(g => !g.Integrated && !g.Basic))
+            {
+                var vrExes = soft.SelectMany(s => s.Exes).ToList();
+                int onDgpu = vrExes.Count(e => (Reg.Get(Info.GpuPrefKey, e) as string) == "GpuPreference=2;");
+                if (vrExes.Count > 0 && onDgpu < vrExes.Count) Log.Warn("Две видеокарты: VR-программы могут запускаться на слабой встроенной — нажми «VR-программы на мощную видеокарту» выше.");
+                else if (vrExes.Count > 0) Log.Ok("VR-программы привязаны к мощной видеокарте.");
+            }
+
+            NetworkSection();
+
+            Log.Head("Советы для VR");
+            if (softNames.Contains("Meta Quest Link"))
+            {
+                Log.Tip("Quest Link: в приложении Meta на ПК (Meta Quest Link / Meta Horizon) → Устройства → шлем → Настройки графики. Если лагает — поставь 72 Гц и разрешение на шаг ниже.");
+                Log.Tip("Кабель Link: вставляй в USB 3 порт (синий или с пометкой SS) прямо на компьютере, без удлинителей и хабов.");
+                Log.Tip("Air Link: роутер 5 или 6 ГГц в той же комнате, что и ты; ПК подключён к роутеру кабелем.");
+            }
+            if (softNames.Contains("Virtual Desktop"))
+                Log.Tip("Virtual Desktop: в шлеме Settings → Streaming. Если лагает — VR Graphics Quality «Medium» или «Low», частота 72 Гц, кодек H.264+.");
+            if (softNames.Contains("SteamVR"))
+                Log.Tip("SteamVR: Настройки → Графика → разрешение рендеринга «Вручную», 70–100%. На слабом ПК — меньше.");
+            Log.Tip("Перед VR закрой лишнее в разделе «Перед игрой» — VR-программы получат высокий приоритет.");
+            Log.Tip("Wallpaper Engine и OBS во время VR лучше закрыть: они занимают видеокарту и её кодировщик.");
+        }
+
+        static void NetworkSection()
+        {
+            Log.Head("Сеть — для онлайн-игр и беспроводного VR");
+            var ads = Info.UpAdapters();
+            var eth = ads.Where(a => a.Ethernet).ToList();
+            var wifi = ads.Where(a => a.Wifi).ToList();
+            if (eth.Count > 0)
+            {
+                var e = eth[0];
+                if (e.Bps > 0 && e.Bps < 1e9)
+                    Log.Warn("ПК подключён кабелем, но скорость порта всего " + Info.SpeedText(e.Bps) + ". Для беспроводного VR нужен 1 Гбит/с — проверь кабель (Cat5e/Cat6) и порт роутера.");
+                else
+                    Log.Ok("ПК подключён к роутеру кабелем (" + Info.SpeedText(e.Bps) + ") — отлично для беспроводного VR.");
+            }
+            else if (wifi.Count > 0)
+            {
+                string band = Info.WifiBand();
+                string txt = "ПК подключён по Wi-Fi (" + Info.SpeedText(wifi[0].Bps);
+                if (band != null) txt += ", " + band;
+                Log.Info(txt + ")");
+                if (band != null && band.StartsWith("2")) Log.Bad("ПК на Wi-Fi 2,4 ГГц — для беспроводного VR это слишком медленно.");
+                Log.Tip("Для Air Link / Virtual Desktop лучше подключить ПК к роутеру кабелем, а шлем — по Wi-Fi 5 или 6 ГГц. Если играешь по кабелю Link, это неважно.");
+            }
+            else Log.Dim("Нет активного подключения к сети. Для кабеля Link это неважно.");
+        }
+    }
+}

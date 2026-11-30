@@ -1,0 +1,82 @@
+﻿# Сборка GameOptimizer.exe встроенным в Windows компилятором C# (ничего устанавливать не нужно).
+# Запуск: правой кнопкой по этому файлу → «Выполнить с помощью PowerShell».
+#
+# Перед новой сборкой: подними номер в version.txt и опиши изменения в whatsnew.txt.
+# Если программа в это время открыта, она заметит новую версию и предложит обновиться.
+# update-repo.txt — репозиторий GitHub для обновлений через интернет (например: имя/game-optimizer), можно оставить пустым.
+$ErrorActionPreference = 'Stop'
+$src  = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $src
+$csc  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$out  = Join-Path $root 'GameOptimizer.exe'
+
+# --- Версия, «что нового», источник обновлений
+$version  = ([IO.File]::ReadAllLines((Join-Path $src 'version.txt'), [Text.Encoding]::UTF8)[0]).Trim()
+$whatsNew = [IO.File]::ReadAllText((Join-Path $src 'whatsnew.txt'), [Text.Encoding]::UTF8).Trim()
+$repoFile = Join-Path $src 'update-repo.txt'
+$repo     = if (Test-Path -LiteralPath $repoFile) { ([IO.File]::ReadAllText($repoFile, [Text.Encoding]::UTF8)).Trim() } else { '' }
+$stamp    = Get-Date -Format 'yyyyMMddHHmmss'
+$parts    = @($version.Split('.'))
+while ($parts.Count -lt 4) { $parts += '0' }
+$numeric  = ($parts[0..3]) -join '.'
+
+$info = @"
+[assembly: System.Reflection.AssemblyTitle("Игровой оптимизатор")]
+[assembly: System.Reflection.AssemblyProduct("Игровой оптимизатор")]
+[assembly: System.Reflection.AssemblyVersion("$numeric")]
+[assembly: System.Reflection.AssemblyFileVersion("$numeric")]
+[assembly: System.Reflection.AssemblyInformationalVersion("$version+$stamp")]
+
+namespace VrOptimizer
+{
+    static class BuildInfo
+    {
+        public const string Version = "$version";
+        public const string Stamp = "$stamp";
+        public const string UpdateRepo = "$repo";
+        public const string WhatsNew = @"$($whatsNew.Replace('"', '""'))";
+    }
+}
+"@
+$infoFile = Join-Path $env:TEMP 'game-optimizer-buildinfo.cs'
+[IO.File]::WriteAllText($infoFile, $info, (New-Object Text.UTF8Encoding $true))
+
+# --- Старые копии убираем; если программа сейчас открыта — её файл переименовываем (Windows это разрешает)
+Get-ChildItem -LiteralPath $root -File | Where-Object { $_.Name -like 'GameOptimizer.old*.exe' -or $_.Name -like 'VR-Optimizer*.exe' } | ForEach-Object {
+    try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { }
+}
+if (Test-Path -LiteralPath $out) {
+    $locked = $false
+    try { $fs = [IO.File]::Open($out, 'Open', 'ReadWrite', 'None'); $fs.Close() } catch { $locked = $true }
+    if ($locked) {
+        $n = 1
+        do {
+            $name = if ($n -eq 1) { 'GameOptimizer.old.exe' } else { "GameOptimizer.old$n.exe" }
+            $n++
+        } while (Test-Path -LiteralPath (Join-Path $root $name))
+        Rename-Item -LiteralPath $out -NewName $name
+        "Программа сейчас открыта: её файл переименован в $name. Она заметит новую версию и предложит обновиться."
+    }
+}
+# Если программы на месте нет (например, сборка упала) — вернуть последнюю рабочую копию
+function Restore-LastGood {
+    if (-not (Test-Path -LiteralPath $out)) {
+        $last = Get-ChildItem -LiteralPath $root -Filter 'GameOptimizer.old*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($last) { Copy-Item -LiteralPath $last.FullName -Destination $out; "Сборка не удалась — вернул на место прошлую версию программы." }
+    }
+}
+
+# --- Сборка
+$files = @(Get-ChildItem -LiteralPath $src -Filter '*.cs' | ForEach-Object { $_.FullName }) + $infoFile
+$cscArgs = @(
+    '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
+    "/out:$out",
+    ('/win32icon:' + (Join-Path $src 'vr-optimizer.ico')),
+    ('/win32manifest:' + (Join-Path $src 'app.manifest')),
+    '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
+    '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Web.Extensions.dll'
+) + $files
+
+& $csc @cscArgs
+if ($LASTEXITCODE -ne 0) { Restore-LastGood; throw "Сборка не удалась (код $LASTEXITCODE)" }
+"Готово: версия $version (сборка $stamp) → $out"

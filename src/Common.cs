@@ -1,0 +1,486 @@
+﻿using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Management;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace VrOptimizer
+{
+    // Вывод текста: в окно программы (или в файл при самопроверке)
+    static class Log
+    {
+        public static Action<string, string> Sink;   // текст, вид: info / ok / warn / bad / tip / dim / head
+        public static int WarnCount, BadCount;
+
+        public static void Reset() { WarnCount = 0; BadCount = 0; }
+
+        public static void Line(string text, string kind)
+        {
+            if (kind == "warn") WarnCount++;
+            if (kind == "bad") BadCount++;
+            if (Sink != null) Sink(text ?? "", kind ?? "info");
+        }
+        public static void Info(string t) { Line(t, "info"); }
+        public static void Ok(string t) { Line(t, "ok"); }
+        public static void Warn(string t) { Line(t, "warn"); }
+        public static void Bad(string t) { Line(t, "bad"); }
+        public static void Tip(string t) { Line(t, "tip"); }
+        public static void Dim(string t) { Line(t, "dim"); }
+        public static void Head(string t) { Line(t, "head"); }
+    }
+
+    static class Util
+    {
+        public static bool IsAdmin()
+        {
+            try { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); }
+            catch { return false; }
+        }
+
+        // Запуск консольной программы без окна, с чтением вывода
+        public static int Run(string exe, string args, out string output)
+        {
+            output = "";
+            try
+            {
+                var psi = new ProcessStartInfo(exe, args);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (var p = Process.Start(psi))
+                {
+                    p.ErrorDataReceived += delegate { };
+                    p.BeginErrorReadLine();
+                    var ms = new MemoryStream();
+                    p.StandardOutput.BaseStream.CopyTo(ms);
+                    p.WaitForExit(120000);
+                    output = Decode(ms.ToArray());
+                    return p.HasExited ? p.ExitCode : -1;
+                }
+            }
+            catch { return -1; }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern uint GetOEMCP();
+
+        // Консольные программы пишут то в UTF-8 (если он включён в Windows), то в старой кодировке консоли
+        static string Decode(byte[] data)
+        {
+            try { return new UTF8Encoding(false, true).GetString(data); } catch (DecoderFallbackException) { }
+            try { return Encoding.GetEncoding((int)GetOEMCP()).GetString(data); } catch { }
+            try { return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage).GetString(data); } catch { }
+            return Encoding.Default.GetString(data);
+        }
+
+        public static string Run(string exe, string args)
+        {
+            string o;
+            Run(exe, args, out o);
+            return o ?? "";
+        }
+
+        // Команда PowerShell (нужна только для приложений из Microsoft Store)
+        public static string PowerShell(string command)
+        {
+            string enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
+            return Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + enc);
+        }
+
+        public static string Guid(string text)
+        {
+            var m = Regex.Match(text ?? "", "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+            return m.Success ? m.Value.ToLowerInvariant() : null;
+        }
+
+        public static string FormatSize(double mb)
+        {
+            if (mb >= 1024) return string.Format("{0:N1} ГБ", mb / 1024);
+            return string.Format("{0:N0} МБ", mb);
+        }
+
+        public static List<ManagementBaseObject> Wmi(string scope, string query)
+        {
+            var list = new List<ManagementBaseObject>();
+            try
+            {
+                using (var s = new ManagementObjectSearcher(scope, query))
+                    foreach (ManagementBaseObject o in s.Get()) list.Add(o);
+            }
+            catch { }
+            return list;
+        }
+
+        public static List<ManagementBaseObject> Wmi(string query) { return Wmi(@"root\cimv2", query); }
+
+        public static object P(ManagementBaseObject o, string name)
+        {
+            if (o == null) return null;
+            try { return o[name]; } catch { return null; }
+        }
+
+        public static long L(object v)
+        {
+            if (v == null) return 0;
+            try { return Convert.ToInt64(v); } catch { return 0; }
+        }
+
+        public static string S(object v) { return v == null ? "" : v.ToString(); }
+
+        public static bool Running(params string[] names)
+        {
+            foreach (var n in names)
+            {
+                var ps = Process.GetProcessesByName(n);
+                bool any = ps.Length > 0;
+                foreach (var p in ps) p.Dispose();
+                if (any) return true;
+            }
+            return false;
+        }
+
+        // Пауза, во время которой окно продолжает отвечать
+        public static void Wait(double seconds)
+        {
+            var end = DateTime.Now.AddSeconds(seconds);
+            while (DateTime.Now < end)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(100);
+            }
+        }
+    }
+
+    // Реестр. Пути в виде "HKCU:\..." / "HKLM:\..." (как в старой версии на PowerShell)
+    static class Reg
+    {
+        public static RegistryKey Root(string path, out string sub)
+        {
+            string p = path ?? "";
+            int i = p.IndexOf("::", StringComparison.Ordinal);
+            if (i >= 0) p = p.Substring(i + 2);
+            var prefixes = new[] {
+                new KeyValuePair<string, RegistryKey>("HKCU:\\", Registry.CurrentUser),
+                new KeyValuePair<string, RegistryKey>("HKEY_CURRENT_USER\\", Registry.CurrentUser),
+                new KeyValuePair<string, RegistryKey>("HKLM:\\", Registry.LocalMachine),
+                new KeyValuePair<string, RegistryKey>("HKEY_LOCAL_MACHINE\\", Registry.LocalMachine)
+            };
+            foreach (var kv in prefixes)
+            {
+                if (p.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    sub = p.Substring(kv.Key.Length);
+                    return kv.Value;
+                }
+            }
+            throw new ArgumentException("Непонятный путь реестра: " + path);
+        }
+
+        public static RegistryKey OpenRead(string path)
+        {
+            string sub;
+            var root = Root(path, out sub);
+            return root.OpenSubKey(sub, false);
+        }
+
+        public static object Get(string path, string name)
+        {
+            try
+            {
+                using (var k = OpenRead(path))
+                    return k == null ? null : k.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            }
+            catch { return null; }
+        }
+
+        public static int? GetInt(string path, string name)
+        {
+            object v = Get(path, name);
+            if (v is int) return (int)v;
+            return null;
+        }
+
+        public static void Set(string path, string name, object value, RegistryValueKind kind)
+        {
+            string sub;
+            var root = Root(path, out sub);
+            using (var k = root.CreateSubKey(sub))
+            {
+                if (k == null) throw new UnauthorizedAccessException("Нет доступа: " + path);
+                k.SetValue(name, value, kind);
+            }
+        }
+
+        public static void Delete(string path, string name)
+        {
+            string sub;
+            var root = Root(path, out sub);
+            using (var k = root.OpenSubKey(sub, true))
+                if (k != null) k.DeleteValue(name, false);
+        }
+    }
+
+    class RegEntry
+    {
+        public string Path, Name, Kind, Group, Title;
+        public bool Existed;
+        public object Value;
+    }
+
+    class NvEntry
+    {
+        public string Group, Name;
+        public long Id, Value;
+        public bool Had;
+    }
+
+    // Резервная копия всего, что меняет программа (тот же файл, что у версии на PowerShell)
+    class Backup
+    {
+        public string PowerPlanOld, PowerPlanNew;
+        public bool CopilotRemoved;
+        public List<RegEntry> Registry = new List<RegEntry>();
+        public List<NvEntry> Nvidia = new List<NvEntry>();
+
+        public static string OverrideDir;   // для самопроверки
+
+        public static string DirPath
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(OverrideDir)) return OverrideDir;
+                return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VR-Optimizer");
+            }
+        }
+        public static string FilePath { get { return System.IO.Path.Combine(DirPath, "backup.json"); } }
+
+        public static readonly Dictionary<string, string> Titles = new Dictionary<string, string> {
+            { "power",      "Схема питания (вернуть прежнюю, удалить «VR Optimizer»)" },
+            { "gamemode",   "Игровой режим Windows" },
+            { "dvr",        "Запись игр Xbox Game Bar" },
+            { "gpu",        "Выбор видеокарты для VR-программ" },
+            { "copilot",    "Запрет Microsoft Copilot" },
+            { "nv:perf",    "NVIDIA: производительность как у профи" },
+            { "nv:picture", "NVIDIA: качество картинки" },
+            { "nv:dlss",    "NVIDIA: новейший DLSS во всех играх" },
+            { "nv:power",    "NVIDIA: режим электропитания" },
+            { "nv:lowlat",   "NVIDIA: режим низкой задержки" },
+            { "nv:shader",   "NVIDIA: размер кэша шейдеров" },
+            { "nv:threaded", "NVIDIA: потоковая оптимизация" },
+            { "nv:texq",     "NVIDIA: фильтрация текстур — качество" },
+            { "nv:aniso",    "NVIDIA: анизотропная фильтрация" },
+            { "nv:vsync",    "NVIDIA: вертикальная синхронизация" },
+            { "nv:dlaa",     "NVIDIA: DLAA вместо DLSS" }
+        };
+
+        static string Str(IDictionary<string, object> d, string k)
+        {
+            object v;
+            return d.TryGetValue(k, out v) && v != null ? v.ToString() : null;
+        }
+        static bool Bool(IDictionary<string, object> d, string k)
+        {
+            object v;
+            return d.TryGetValue(k, out v) && v is bool && (bool)v;
+        }
+        static long Lng(IDictionary<string, object> d, string k)
+        {
+            object v;
+            if (d.TryGetValue(k, out v) && v != null) { try { return Convert.ToInt64(v); } catch { } }
+            return 0;
+        }
+        static IEnumerable<IDictionary<string, object>> Items(IDictionary<string, object> d, string k)
+        {
+            object v;
+            if (!d.TryGetValue(k, out v) || v == null) yield break;
+            var single = v as IDictionary<string, object>;
+            if (single != null) { yield return single; yield break; }
+            var e = v as IEnumerable;
+            if (e == null || v is string) yield break;
+            foreach (var x in e)
+            {
+                var dd = x as IDictionary<string, object>;
+                if (dd != null) yield return dd;
+            }
+        }
+
+        public static Backup Load()
+        {
+            var b = new Backup();
+            if (!File.Exists(FilePath)) return b;
+            try
+            {
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath, Encoding.UTF8));
+                if (d == null) return b;
+                b.PowerPlanOld = Str(d, "PowerPlanOld");
+                b.PowerPlanNew = Str(d, "PowerPlanNew");
+                b.CopilotRemoved = Bool(d, "CopilotRemoved");
+                foreach (var r in Items(d, "Registry"))
+                {
+                    object val;
+                    r.TryGetValue("Value", out val);
+                    b.Registry.Add(new RegEntry {
+                        Path = Str(r, "Path"), Name = Str(r, "Name") ?? "", Existed = Bool(r, "Existed"), Value = val,
+                        Kind = Str(r, "Kind") ?? "DWord", Group = Str(r, "Group") ?? "", Title = Str(r, "Title") ?? ""
+                    });
+                }
+                foreach (var n in Items(d, "Nvidia"))
+                {
+                    b.Nvidia.Add(new NvEntry {
+                        Group = Str(n, "Group") ?? "", Id = Lng(n, "Id"), Name = Str(n, "Name") ?? "", Had = Bool(n, "Had"), Value = Lng(n, "Value")
+                    });
+                }
+            }
+            catch { }
+            return b;
+        }
+
+        static object JsonValue(object v)
+        {
+            var bytes = v as byte[];
+            if (bytes != null) return bytes.Select(x => (int)x).ToArray();
+            return v;
+        }
+
+        public void Save()
+        {
+            Directory.CreateDirectory(DirPath);
+            var regs = new List<object>();
+            foreach (var r in Registry)
+            {
+                regs.Add(new Dictionary<string, object> {
+                    { "Path", r.Path }, { "Name", r.Name }, { "Existed", r.Existed }, { "Value", JsonValue(r.Value) },
+                    { "Kind", r.Kind }, { "Group", r.Group }, { "Title", r.Title }
+                });
+            }
+            var nvs = new List<object>();
+            foreach (var n in Nvidia)
+            {
+                nvs.Add(new Dictionary<string, object> {
+                    { "Group", n.Group }, { "Id", n.Id }, { "Name", n.Name }, { "Had", n.Had }, { "Value", n.Value }
+                });
+            }
+            var root = new Dictionary<string, object> {
+                { "PowerPlanOld", PowerPlanOld }, { "PowerPlanNew", PowerPlanNew }, { "CopilotRemoved", CopilotRemoved },
+                { "Registry", regs }, { "Nvidia", nvs }
+            };
+            File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(root), new UTF8Encoding(false));
+        }
+
+        public bool IsEmpty
+        {
+            get { return string.IsNullOrEmpty(PowerPlanNew) && Registry.Count == 0 && Nvidia.Count == 0 && !CopilotRemoved; }
+        }
+
+        public void DeleteFile()
+        {
+            try { File.Delete(FilePath); } catch { }
+        }
+
+        public List<string> Groups()
+        {
+            var g = new List<string>();
+            if (!string.IsNullOrEmpty(PowerPlanNew)) g.Add("power");
+            foreach (var r in Registry) if (!string.IsNullOrEmpty(r.Group) && !g.Contains(r.Group)) g.Add(r.Group);
+            foreach (var n in Nvidia) if (!string.IsNullOrEmpty(n.Group) && !g.Contains(n.Group)) g.Add(n.Group);
+            return g;
+        }
+
+        public string GroupTitle(string group)
+        {
+            string t;
+            if (Titles.TryGetValue(group, out t)) return t;
+            var e = Registry.FirstOrDefault(r => r.Group == group && !string.IsNullOrEmpty(r.Title));
+            if (e != null) return e.Title;
+            return group;
+        }
+
+        public static RegistryValueKind ParseKind(string kind)
+        {
+            try { return (RegistryValueKind)Enum.Parse(typeof(RegistryValueKind), kind ?? "DWord", true); }
+            catch { return RegistryValueKind.DWord; }
+        }
+
+        public static object ToRegValue(object v, RegistryValueKind kind)
+        {
+            switch (kind)
+            {
+                case RegistryValueKind.DWord:
+                    return unchecked((int)Convert.ToInt64(v ?? 0));
+                case RegistryValueKind.QWord:
+                    return Convert.ToInt64(v ?? 0);
+                case RegistryValueKind.Binary:
+                    {
+                        var b = v as byte[];
+                        if (b != null) return b;
+                        var list = new List<byte>();
+                        var e = v as IEnumerable;
+                        if (e != null && !(v is string)) foreach (var x in e) list.Add(Convert.ToByte(x));
+                        return list.ToArray();
+                    }
+                case RegistryValueKind.MultiString:
+                    {
+                        var s = v as string[];
+                        if (s != null) return s;
+                        var list = new List<string>();
+                        var e = v as IEnumerable;
+                        if (e != null && !(v is string)) foreach (var x in e) list.Add(Convert.ToString(x));
+                        else if (v != null) list.Add(v.ToString());
+                        return list.ToArray();
+                    }
+                default:
+                    return v == null ? "" : v.ToString();
+            }
+        }
+
+        // Меняет значение в реестре, а старое значение сначала запоминает (один раз)
+        public void SetReg(string path, string name, object value, RegistryValueKind kind, string group, string title)
+        {
+            bool known = Registry.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)
+                                        && string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (!known)
+            {
+                var e = new RegEntry { Path = path, Name = name, Existed = false, Value = null, Kind = kind.ToString(), Group = group ?? "", Title = title ?? "" };
+                try
+                {
+                    using (var k = Reg.OpenRead(path))
+                    {
+                        if (k != null && k.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase))
+                        {
+                            e.Existed = true;
+                            e.Value = k.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                            e.Kind = k.GetValueKind(name).ToString();
+                        }
+                    }
+                }
+                catch { }
+                Registry.Add(e);
+                Save();
+            }
+            Reg.Set(path, name, value, kind);
+        }
+
+        public static void RestoreEntry(RegEntry e)
+        {
+            if (e.Existed)
+            {
+                var kind = ParseKind(e.Kind);
+                Reg.Set(e.Path, e.Name, ToRegValue(e.Value, kind), kind);
+            }
+            else
+            {
+                Reg.Delete(e.Path, e.Name);
+            }
+        }
+    }
+}

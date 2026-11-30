@@ -1,0 +1,440 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace VrOptimizer
+{
+    // Цвета и шрифты в стиле «Параметров» Windows 11 (тёмная тема)
+    static class Theme
+    {
+        public static readonly Color Bg = ColorTranslator.FromHtml("#202020");
+        public static readonly Color Card = ColorTranslator.FromHtml("#2B2B2B");
+        public static readonly Color Stroke = ColorTranslator.FromHtml("#1C1C1C");
+        public static readonly Color Control = ColorTranslator.FromHtml("#2D2D2D");
+        public static readonly Color ControlHover = ColorTranslator.FromHtml("#383838");
+        public static readonly Color NavHover = ColorTranslator.FromHtml("#2A2A2A");
+        public static readonly Color NavSelected = ColorTranslator.FromHtml("#2D2D2D");
+        public static readonly Color Text = Color.White;
+        public static readonly Color TextSecondary = ColorTranslator.FromHtml("#C5C5C5");
+        public static readonly Color TextDim = ColorTranslator.FromHtml("#9D9D9D");
+        public static Color Accent = ColorTranslator.FromHtml("#4CC2FF");
+        public static Color AccentHover, AccentPressed;
+
+        public static string FontText = "Segoe UI", FontSemi = "Segoe UI Semibold", FontTitle = "Segoe UI Semibold", FontIcons = "Segoe MDL2 Assets";
+        public static Font Body, Small, Semibold, Title, Icons, IconsSmall;
+
+        public static void Init()
+        {
+            try
+            {
+                var names = new HashSet<string>(FontFamily.Families.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
+                if (names.Contains("Segoe UI Variable Text")) FontText = "Segoe UI Variable Text";
+                FontSemi = names.FirstOrDefault(n => n.StartsWith("Segoe UI Variable Text Semib", StringComparison.OrdinalIgnoreCase)) ?? "Segoe UI Semibold";
+                FontTitle = names.FirstOrDefault(n => n.StartsWith("Segoe UI Variable Display Semib", StringComparison.OrdinalIgnoreCase)) ?? "Segoe UI Semibold";
+                if (names.Contains("Segoe Fluent Icons")) FontIcons = "Segoe Fluent Icons";
+            }
+            catch { }
+
+            // Цвет акцента — как выбран в Windows (Параметры → Персонализация → Цвета).
+            // Для кнопок в тёмной теме Windows берёт светлый оттенок из палитры акцента (№ 1) — делаем так же.
+            try
+            {
+                var pal = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentPalette", null) as byte[];
+                if (pal != null && pal.Length >= 8) Accent = Color.FromArgb(pal[4], pal[5], pal[6]);
+                else
+                {
+                    object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "AccentColor", null);
+                    if (v is int)
+                    {
+                        int c = (int)v;   // ABGR
+                        Accent = Blend(Color.FromArgb(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF), Color.White, 0.45f);
+                    }
+                }
+            }
+            catch { }
+            AccentHover = Blend(Accent, Bg, 0.12f);
+            AccentPressed = Blend(Accent, Bg, 0.25f);
+
+            Body = new Font(FontText, 10.5f);
+            Small = new Font(FontText, 9f);
+            Semibold = new Font(FontSemi, 10.5f);
+            Title = new Font(FontTitle, 20f);
+            Icons = new Font(FontIcons, 14f);
+            IconsSmall = new Font(FontIcons, 11f);
+        }
+
+        public static Color Blend(Color a, Color b, float t)
+        {
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        public static GraphicsPath Round(RectangleF r, float rad)
+        {
+            var p = new GraphicsPath();
+            float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+            if (d <= 0) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static void FillCard(Graphics g, Control c, Color fill, float radius)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(c.Parent != null ? c.Parent.BackColor : Bg);
+            var r = new RectangleF(0.5f, 0.5f, c.Width - 1.5f, c.Height - 1.5f);
+            using (var p = Round(r, radius))
+            {
+                using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+                using (var pen = new Pen(Stroke)) g.DrawPath(pen, p);
+            }
+        }
+    }
+
+    static class Glyph
+    {
+        public const string Home = "", Speed = "", Game = "", Memory = "", Display = "",
+                            History = "", Refresh = "", Copy = "", Power = "", Video = "", Shield = "",
+                            View = "", Info = "", Help = "", Download = "";
+    }
+
+    // Перенос строк строго по словам. Перенос Windows (DrawText) иногда режет русские слова посередине,
+    // поэтому строки разбиваем сами, а Windows только рисует готовые строки.
+    static class TextWrap
+    {
+        public const TextFormatFlags Flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        static readonly Size Inf = new Size(int.MaxValue, int.MaxValue);
+
+        public static string Wrap(string text, Font font, int width)
+        {
+            var lines = new List<string>();
+            foreach (var para in (text ?? "").Replace("\r", "").Split('\n'))
+            {
+                string line = "";
+                foreach (var w in para.Split(' '))
+                {
+                    string cand = line.Length == 0 ? w : line + " " + w;
+                    if (line.Length > 0 && TextRenderer.MeasureText(cand, font, Inf, Flags | TextFormatFlags.SingleLine).Width > width)
+                    {
+                        lines.Add(line);
+                        line = w;
+                    }
+                    else line = cand;
+                }
+                lines.Add(line);
+            }
+            return string.Join("\n", lines);
+        }
+
+        public static Size Measure(string wrapped, Font font)
+        {
+            return string.IsNullOrEmpty(wrapped) ? Size.Empty : TextRenderer.MeasureText(wrapped, font, Inf, Flags);
+        }
+
+        public static void Draw(Graphics g, string wrapped, Font font, Rectangle r, Color fg, Color bg)
+        {
+            TextRenderer.DrawText(g, wrapped, font, r, fg, bg, Flags);
+        }
+    }
+
+    // Надпись с переносом только по словам
+    class TextLabel : Label
+    {
+        int MaxTextWidth(Size proposed)
+        {
+            if (MaximumSize.Width > 0) return MaximumSize.Width - Padding.Horizontal;
+            if (proposed.Width > 1 && proposed.Width < 100000) return proposed.Width - Padding.Horizontal;
+            return int.MaxValue / 4;
+        }
+
+        public override Size GetPreferredSize(Size proposed)
+        {
+            var s = TextWrap.Measure(TextWrap.Wrap(Text, Font, MaxTextWidth(proposed)), Font);
+            return new Size(s.Width + Padding.Horizontal + 2, s.Height + Padding.Vertical);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            string wrapped = TextWrap.Wrap(Text, Font, Width - Padding.Horizontal);
+            TextRenderer.DrawText(e.Graphics, wrapped, Font,
+                new Rectangle(Padding.Left, Padding.Top, Width - Padding.Horizontal, Height - Padding.Vertical), ForeColor, TextWrap.Flags);
+        }
+    }
+
+    // Кнопка: акцентная (цвет Windows) или обычная
+    class RoundButton : Button
+    {
+        public bool Accent = true;
+        bool hover, pressed;
+
+        public RoundButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            UseVisualStyleBackColor = false;
+            Cursor = Cursors.Hand;
+            Font = Theme.Body;
+        }
+
+        public void FitWidth(int min)
+        {
+            Width = Math.Max(Ui.Px(min), TextRenderer.MeasureText(Text, Font).Width + Ui.Px(40));
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            Color bg, fg;
+            if (!Enabled) { bg = Theme.Control; fg = Theme.TextDim; }
+            else if (Accent) { bg = pressed ? Theme.AccentPressed : hover ? Theme.AccentHover : Theme.Accent; fg = Color.Black; }
+            else { bg = pressed ? Theme.Card : hover ? Theme.ControlHover : Theme.Control; fg = Theme.Text; }
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var p = Theme.Round(r, Ui.Px(4)))
+            {
+                using (var b = new SolidBrush(bg)) g.FillPath(b, p);
+                if (!Accent || !Enabled) using (var pen = new Pen(Color.FromArgb(28, 255, 255, 255))) g.DrawPath(pen, p);
+            }
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, fg, bg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        }
+    }
+
+    // Карточка со скруглёнными углами
+    class Card : Panel
+    {
+        public Card()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Card;
+        }
+        protected override void OnPaint(PaintEventArgs e) { Theme.FillCard(e.Graphics, this, Theme.Card, Ui.Px(8)); }
+    }
+
+    // Переключатель «Вкл / Выкл», как в Параметрах Windows
+    class ToggleSwitch : Control
+    {
+        bool on, hover;
+        public event EventHandler CheckedChanged;
+
+        public bool Checked
+        {
+            get { return on; }
+            set
+            {
+                if (on == value) return;
+                on = value;
+                Invalidate();
+                if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+            }
+        }
+
+        public ToggleSwitch()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Size = new Size(Ui.Px(96), Ui.Px(28));
+            Cursor = Cursors.Hand;
+            Font = Theme.Body;
+            BackColor = Theme.Card;
+        }
+
+        protected override void OnClick(EventArgs e) { if (Enabled) Checked = !Checked; base.OnClick(e); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            float tw = Ui.Px(40), th = Ui.Px(20);
+            var tr = new RectangleF(Width - tw - 1.5f, (Height - th) / 2f, tw, th);
+            TextRenderer.DrawText(g, on ? "Вкл" : "Выкл", Font, new Rectangle(0, 0, (int)tr.X - Ui.Px(10), Height),
+                Enabled ? Theme.Text : Theme.TextDim, BackColor, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            using (var p = Theme.Round(tr, th / 2f))
+            {
+                if (on)
+                {
+                    using (var b = new SolidBrush(!Enabled ? Theme.TextDim : hover ? Theme.AccentHover : Theme.Accent)) g.FillPath(b, p);
+                }
+                else
+                {
+                    using (var b = new SolidBrush(hover && Enabled ? Theme.ControlHover : Theme.Control)) g.FillPath(b, p);
+                    using (var pen = new Pen(Enabled ? Theme.TextSecondary : Theme.TextDim)) g.DrawPath(pen, p);
+                }
+            }
+            float k = Ui.Px(on ? 14 : 12);
+            float cx = on ? tr.Right - th / 2f : tr.Left + th / 2f;
+            float cy = tr.Top + th / 2f;
+            using (var b = new SolidBrush(on ? Color.Black : (Enabled ? Theme.TextSecondary : Theme.TextDim)))
+                g.FillEllipse(b, cx - k / 2, cy - k / 2, k, k);
+        }
+    }
+
+    // Пункт бокового меню
+    class NavItem : Control
+    {
+        public string Icon;
+        bool selected, hover;
+
+        public NavItem(string icon, string text)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Icon = icon;
+            Text = text;
+            Size = new Size(Ui.Px(248), Ui.Px(40));
+            Margin = new Padding(0, 0, 0, Ui.Px(3));
+            Cursor = Cursors.Hand;
+            Font = Theme.Body;
+            BackColor = Theme.Bg;
+        }
+
+        public bool Selected { get { return selected; } set { selected = value; Invalidate(); } }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            Color bg = BackColor;
+            if (selected || (hover && Enabled))
+            {
+                bg = selected ? Theme.NavSelected : Theme.NavHover;
+                using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Ui.Px(5)))
+                using (var b = new SolidBrush(bg)) g.FillPath(b, p);
+            }
+            if (selected)
+            {
+                using (var p = Theme.Round(new RectangleF(Ui.Px(1), Height / 2f - Ui.Px(8), Ui.Px(3), Ui.Px(16)), Ui.Px(2)))
+                using (var b = new SolidBrush(Theme.Accent)) g.FillPath(b, p);
+            }
+            Color fg = Enabled ? Theme.Text : Theme.TextDim;
+            TextRenderer.DrawText(g, Icon, Theme.IconsSmall, new Rectangle(Ui.Px(12), 0, Ui.Px(28), Height), fg, bg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(Ui.Px(48), 0, Width - Ui.Px(52), Height), fg, bg,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    // Строка-карточка: иконка, название, пояснение и справа переключатель или кнопка
+    class SettingRow : Control
+    {
+        public string Icon, Title, Description;
+        public Control RightControl;
+
+        public SettingRow(string icon, string title, string description, Control right)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Card;
+            Icon = icon;
+            Title = title;
+            Description = description;
+            RightControl = right;
+            if (right != null) Controls.Add(right);
+            Height = Ui.Px(68);
+        }
+
+        int TextLeft { get { return Ui.Px(Icon == null ? 20 : 58); } }
+        int TextWidth(int width) { return Math.Max(Ui.Px(120), width - TextLeft - (RightControl != null ? RightControl.Width + Ui.Px(40) : Ui.Px(20))); }
+
+        public int HeightFor(int width)
+        {
+            int tw = TextWidth(width);
+            int th = TextWrap.Measure(TextWrap.Wrap(Title, Theme.Body, tw), Theme.Body).Height;
+            int dh = string.IsNullOrEmpty(Description) ? 0 : TextWrap.Measure(TextWrap.Wrap(Description, Theme.Small, tw), Theme.Small).Height;
+            int h = Ui.Px(16) + th + (dh > 0 ? Ui.Px(3) + dh : 0) + Ui.Px(16);
+            if (RightControl != null) h = Math.Max(h, RightControl.Height + Ui.Px(24));
+            return Math.Max(h, Ui.Px(68));
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (RightControl != null) RightControl.Location = new Point(Width - RightControl.Width - Ui.Px(16), (Height - RightControl.Height) / 2);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
+            if (Icon != null)
+                TextRenderer.DrawText(g, Icon, Theme.Icons, new Rectangle(Ui.Px(14), 0, Ui.Px(32), Height), Theme.Text, Theme.Card,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            int tw = TextWidth(Width);
+            string title = TextWrap.Wrap(Title, Theme.Body, tw);
+            string desc = string.IsNullOrEmpty(Description) ? "" : TextWrap.Wrap(Description, Theme.Small, tw);
+            int th = TextWrap.Measure(title, Theme.Body).Height;
+            int dh = desc.Length == 0 ? 0 : TextWrap.Measure(desc, Theme.Small).Height;
+            int total = th + (dh > 0 ? Ui.Px(3) + dh : 0);
+            int y = (Height - total) / 2;
+            TextWrap.Draw(g, title, Theme.Body, new Rectangle(TextLeft, y, tw + Ui.Px(4), th), Theme.Text, Theme.Card);
+            if (dh > 0)
+                TextWrap.Draw(g, desc, Theme.Small, new Rectangle(TextLeft, y + th + Ui.Px(3), tw + Ui.Px(4), dh), Theme.TextDim, Theme.Card);
+        }
+    }
+
+    // Столбик карточек на всю ширину
+    class StackPanel : Panel
+    {
+        public int Gap = 4;
+
+        public StackPanel()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            BackColor = Theme.Bg;
+            Gap = Ui.Px(4);
+        }
+
+        static int ChildHeight(Control c, int width)
+        {
+            var r = c as SettingRow;
+            return r != null ? r.HeightFor(width) : c.Height;
+        }
+
+        public int Measure(int width)
+        {
+            int y = Padding.Top, n = 0;
+            int inner = width - Padding.Horizontal;
+            foreach (Control c in Controls)
+            {
+                if (!c.Visible) continue;
+                y += ChildHeight(c, inner) + Gap;
+                n++;
+            }
+            return (n > 0 ? y - Gap : y) + Padding.Bottom;
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            int y = Padding.Top;
+            int inner = ClientSize.Width - Padding.Horizontal;
+            foreach (Control c in Controls)
+            {
+                if (!c.Visible) continue;
+                int h = ChildHeight(c, inner);
+                c.SetBounds(Padding.Left, y, inner, h);
+                y += h + Gap;
+            }
+        }
+    }
+}
