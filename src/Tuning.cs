@@ -1,0 +1,807 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace VrOptimizer
+{
+    // Видеокарта NVIDIA через официальный NVML (nvml.dll ставится вместе с драйвером):
+    // температура, лимит мощности и вентиляторы. Менять можно только с правами администратора.
+    static class Nvml
+    {
+        [DllImport("nvml.dll")] static extern int nvmlInit_v2();
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint i, out IntPtr dev);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetName(IntPtr dev, StringBuilder name, uint len);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetTemperature(IntPtr dev, int sensor, out uint t);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerManagementLimit(IntPtr dev, out uint mw);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerManagementLimitConstraints(IntPtr dev, out uint min, out uint max);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerManagementDefaultLimit(IntPtr dev, out uint mw);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceSetPowerManagementLimit(IntPtr dev, uint mw);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetNumFans(IntPtr dev, out uint n);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetFanSpeed_v2(IntPtr dev, uint fan, out uint pct);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetMinMaxFanSpeed(IntPtr dev, out uint min, out uint max);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceSetFanSpeed_v2(IntPtr dev, uint fan, uint pct);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceSetDefaultFanSpeed_v2(IntPtr dev, uint fan);
+
+        static readonly object sync = new object();
+        static bool tried, ok;
+        static IntPtr dev;
+        static string name;
+
+        public static bool Ready
+        {
+            get
+            {
+                lock (sync)
+                {
+                    if (!tried)
+                    {
+                        tried = true;
+                        try
+                        {
+                            ok = nvmlInit_v2() == 0 && nvmlDeviceGetHandleByIndex_v2(0, out dev) == 0;
+                            if (ok)
+                            {
+                                var sb = new StringBuilder(96);
+                                if (nvmlDeviceGetName(dev, sb, 96) == 0) name = sb.ToString();
+                            }
+                        }
+                        catch { ok = false; }   // нет драйвера NVIDIA
+                    }
+                    return ok;
+                }
+            }
+        }
+
+        public static string Name { get { return Ready ? name : null; } }
+
+        public static string Err(int rc)
+        {
+            switch (rc)
+            {
+                case 0: return null;
+                case 3: return "драйвер этого не поддерживает";
+                case 4: return "нужны права администратора";
+                case 999: return "видеокарта NVIDIA не найдена";
+                default: return "ошибка драйвера (код " + rc + ")";
+            }
+        }
+
+        public static double TempC()
+        {
+            if (!Ready) return double.NaN;
+            uint t;
+            return nvmlDeviceGetTemperature(dev, 0, out t) == 0 ? t : double.NaN;
+        }
+
+        public static bool PowerInfo(out int curW, out int minW, out int maxW, out int defW)
+        {
+            curW = minW = maxW = defW = 0;
+            if (!Ready) return false;
+            uint c, mn, mx, df;
+            if (nvmlDeviceGetPowerManagementLimit(dev, out c) != 0 || nvmlDeviceGetPowerManagementLimitConstraints(dev, out mn, out mx) != 0 ||
+                nvmlDeviceGetPowerManagementDefaultLimit(dev, out df) != 0) return false;
+            curW = (int)Math.Round(c / 1000.0);
+            minW = (int)Math.Ceiling(mn / 1000.0);
+            maxW = (int)Math.Floor(mx / 1000.0);
+            defW = (int)Math.Round(df / 1000.0);
+            return true;
+        }
+
+        public static int SetPowerW(int w)
+        {
+            if (!Ready) return 999;
+            uint mn, mx;
+            if (nvmlDeviceGetPowerManagementLimitConstraints(dev, out mn, out mx) != 0) return 3;
+            long mw = Math.Max(mn, Math.Min(mx, (long)w * 1000));
+            return nvmlDeviceSetPowerManagementLimit(dev, (uint)mw);
+        }
+
+        public static int FanCount
+        {
+            get { if (!Ready) return 0; uint n; return nvmlDeviceGetNumFans(dev, out n) == 0 ? (int)n : 0; }
+        }
+
+        public static int FanPct()
+        {
+            if (!Ready) return -1;
+            uint p;
+            return nvmlDeviceGetFanSpeed_v2(dev, 0, out p) == 0 ? (int)p : -1;
+        }
+
+        public static int FanMin()
+        {
+            if (!Ready) return 30;
+            uint mn, mx;
+            return nvmlDeviceGetMinMaxFanSpeed(dev, out mn, out mx) == 0 ? (int)mn : 30;
+        }
+
+        public static int SetFans(int pct)
+        {
+            int n = FanCount, rc = n == 0 ? 3 : 0;
+            for (int i = 0; i < n; i++) { int r = nvmlDeviceSetFanSpeed_v2(dev, (uint)i, (uint)pct); if (r != 0) rc = r; }
+            return rc;
+        }
+
+        public static int FansAuto()
+        {
+            int n = FanCount, rc = n == 0 ? 3 : 0;
+            for (int i = 0; i < n; i++) { int r = nvmlDeviceSetDefaultFanSpeed_v2(dev, (uint)i); if (r != 0) rc = r; }
+            return rc;
+        }
+    }
+
+    // Кривая вентиляторов видеокарты: работает, пока программа открыта. При закрытии — снова автоматика производителя.
+    static class FanController
+    {
+        // температура °C → обороты %
+        public static readonly int[,] QuietCurve = { { 45, 30 }, { 58, 35 }, { 66, 45 }, { 72, 60 }, { 78, 80 }, { 83, 100 } };
+        public static readonly int[,] TurboCurve = { { 35, 40 }, { 50, 50 }, { 60, 65 }, { 68, 80 }, { 75, 100 } };
+
+        static readonly object sync = new object();
+        static System.Threading.Timer timer;
+        static string kind = "auto";
+        static int fixedPct, minPct = 30, last = -1;
+
+        public static string Kind { get { lock (sync) return kind; } }
+
+        public static int Interp(int[,] c, double t)
+        {
+            int n = c.GetLength(0);
+            if (t <= c[0, 0]) return c[0, 1];
+            for (int i = 1; i < n; i++)
+                if (t <= c[i, 0])
+                    return (int)Math.Round(c[i - 1, 1] + (c[i, 1] - c[i - 1, 1]) * (t - c[i - 1, 0]) / (c[i, 0] - c[i - 1, 0]));
+            return c[n - 1, 1];
+        }
+
+        // Сколько поставить при такой температуре. Страховка: от 80 °C — не меньше 75 %, от 85 °C — всегда 100 %
+        public static int Target(string k, int fixedValue, int minValue, double t)
+        {
+            if (double.IsNaN(t)) return 70;
+            int v = k == "quiet" ? Interp(QuietCurve, t) : k == "turbo" ? Interp(TurboCurve, t) : fixedValue;
+            if (t >= 80) v = Math.Max(v, 75);
+            if (t >= 85) v = 100;
+            return Math.Max(minValue, Math.Min(100, v));
+        }
+
+        // Включить кривую («quiet», «turbo»), постоянные обороты («fixed») или автоматику («auto»). Возвращает текст ошибки или null
+        public static string Set(string k, int pct)
+        {
+            lock (sync)
+            {
+                if (timer != null) { timer.Dispose(); timer = null; }
+                if (k == "auto")
+                {
+                    int rc0 = kind != "auto" || Tuning.FanTaken ? Nvml.FansAuto() : 0;
+                    kind = "auto";
+                    last = -1;
+                    Tuning.FanTaken = false;
+                    return Nvml.Err(rc0);
+                }
+                kind = k;
+                fixedPct = pct;
+                minPct = Nvml.FanMin();
+                last = -1;
+                int rc = ApplyNow();
+                if (rc != 0) { Nvml.FansAuto(); kind = "auto"; return Nvml.Err(rc); }
+                Tuning.FanTaken = true;
+                timer = new System.Threading.Timer(delegate { lock (sync) { if (kind != "auto") ApplyNow(); } }, null, 2000, 2000);
+                return null;
+            }
+        }
+
+        static int ApplyNow()
+        {
+            int want = Target(kind, fixedPct, minPct, Nvml.TempC());
+            if (last >= 0 && want < last) want = Math.Max(want, last - 4);   // вниз — плавно, без «качелей»
+            if (want == last) return 0;
+            int rc = Nvml.SetFans(want);
+            if (rc == 0) last = want;
+            return rc;
+        }
+    }
+
+    // Турбобуст процессора — обычная настройка схемы питания Windows (PERFBOOSTMODE)
+    static class CpuBoost
+    {
+        const string Sub = "54533251-82be-4824-96c1-47b60b740d00", Setting = "be337238-0d82-4146-a960-4f3749d470c7";
+
+        public static bool Read(out string scheme, out int ac, out int dc)
+        {
+            ac = dc = -1;
+            scheme = Power.ActiveGuid();
+            if (scheme == null) return false;
+            string o = Util.Run("powercfg.exe", "/qh " + scheme + " " + Sub + " " + Setting);
+            var m = Regex.Matches(o, "0x([0-9a-fA-F]{8})");
+            if (m.Count < 2) return false;
+            ac = Convert.ToInt32(m[m.Count - 2].Groups[1].Value, 16);
+            dc = Convert.ToInt32(m[m.Count - 1].Groups[1].Value, 16);
+            return true;
+        }
+
+        public static bool Write(string scheme, int ac, int dc)
+        {
+            string o;
+            int c1 = Util.Run("powercfg.exe", "/setacvalueindex " + scheme + " " + Sub + " " + Setting + " " + ac, out o);
+            int c2 = Util.Run("powercfg.exe", "/setdcvalueindex " + scheme + " " + Sub + " " + Setting + " " + dc, out o);
+            if (string.Equals(scheme, Power.ActiveGuid(), StringComparison.OrdinalIgnoreCase)) Util.Run("powercfg.exe", "/setactive " + scheme, out o);
+            return c1 == 0 && c2 == 0;
+        }
+
+        public static string Name(int v)
+        {
+            switch (v)
+            {
+                case 0: return "выключен";
+                case 1: return "включён";
+                case 2: return "агрессивный";
+                case 3: return "экономный";
+                case 4: return "экономный агрессивный";
+                case 5: return "агрессивный (если гарантирован)";
+                case 6: return "экономный агрессивный (если гарантирован)";
+                default: return "неизвестно";
+            }
+        }
+    }
+
+    static class CpuInfo
+    {
+        static string name;
+
+        public static string Name
+        {
+            get
+            {
+                if (name == null)
+                {
+                    try { name = Util.S(Util.P(Util.Wmi("SELECT Name FROM Win32_Processor").FirstOrDefault(), "Name")).Trim(); }
+                    catch { name = ""; }
+                }
+                return name;
+            }
+        }
+
+        // Можно ли разгонять этот процессор и как
+        public static string OcNote(string n)
+        {
+            n = n ?? "";
+            if (n.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                var m = Regex.Match(n, @"(\d{3,5})([A-Z]{0,3})\b");
+                bool k = m.Success && m.Groups[2].Value.Contains("K");
+                if (!k) return "Множитель заблокирован (разгоняются только модели Intel с буквой K) — частоты не поднять. " +
+                               "Режим работы меняет турбобуст: «Тихий» выключает, «Турбо» делает агрессивным.";
+                return "Разблокированная модель (K): настоящий разгон — в BIOS или официальной Intel XTU, программа его не трогает (для автоматики это рискованно). " +
+                       "Режим работы меняет только турбобуст.";
+            }
+            if (n.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Ryzen лучше всего ускоряется функцией Precision Boost Overdrive (PBO) в BIOS или в AMD Ryzen Master. Режим работы меняет только турбобуст.";
+            return "Режим работы меняет турбобуст процессора.";
+        }
+    }
+
+    // Сколько обычно держат такие же видеокарты — по обзорам и отзывам владельцев (Reddit, форумы). Значения в МГц, как в MSI Afterburner
+    class OcPreset
+    {
+        public string Family, Typical;
+        public int SafeCore, SafeMem, AboveCore, AboveMem;
+    }
+
+    static class OcPresets
+    {
+        static readonly object[][] Table = {
+            new object[] { @"RTX\s*5090", "RTX 5090", 150, 1000, 250, 1500, "ядро +200…+350 МГц, память +1500…+2000 МГц" },
+            new object[] { @"RTX\s*5080", "RTX 5080", 250, 1500, 350, 2000, "ядро +300…+450 МГц, память +2000…+3000 МГц" },
+            new object[] { @"RTX\s*5070\s*Ti", "RTX 5070 Ti", 250, 1500, 350, 2000, "ядро +300…+450 МГц, память +2000…+3000 МГц" },
+            new object[] { @"RTX\s*5070", "RTX 5070", 200, 1500, 300, 2000, "ядро +200…+400 МГц, память +1500…+3000 МГц" },
+            new object[] { @"RTX\s*506\d", "RTX 5060", 200, 1500, 300, 2000, "ядро +250…+400 МГц, память +2000…+3000 МГц" },
+            new object[] { @"RTX\s*50\d\d", "RTX 50", 200, 1500, 300, 2000, "ядро +200…+400 МГц, память +1500…+3000 МГц" },
+            new object[] { @"RTX\s*40\d\d", "RTX 40", 120, 800, 180, 1200, "ядро +150…+250 МГц, память +1000…+1500 МГц" },
+            new object[] { @"RTX\s*30[89]0", "RTX 3080/3090", 75, 400, 120, 700, "ядро +100…+150 МГц, память +500…+1000 МГц (память GDDR6X сильно греется)" },
+            new object[] { @"RTX\s*30\d\d", "RTX 30", 75, 500, 120, 800, "ядро +100…+150 МГц, память +600…+1000 МГц" },
+            new object[] { @"RTX\s*20\d\d|GTX\s*16\d\d", "RTX 20 / GTX 16", 60, 400, 100, 600, "ядро +80…+120 МГц, память +400…+800 МГц" },
+        };
+
+        public static OcPreset For(string gpuName)
+        {
+            string n = gpuName ?? "";
+            foreach (var r in Table)
+                if (Regex.IsMatch(n, (string)r[0], RegexOptions.IgnoreCase))
+                    return new OcPreset { Family = (string)r[1], SafeCore = (int)r[2], SafeMem = (int)r[3], AboveCore = (int)r[4], AboveMem = (int)r[5], Typical = (string)r[6] };
+            return new OcPreset { Family = "эта видеокарта", SafeCore = 50, SafeMem = 200, AboveCore = 75, AboveMem = 300, Typical = "сильно зависит от карты — начинай с ядра +50 МГц" };
+        }
+    }
+
+    // Режимы работы (как в G-Helper): мощность и вентиляторы видеокарты, турбобуст процессора; плюс разгон.
+    // Всё запоминается в tuning.json и возвращается кнопкой «Сбросить к заводским» или «Вернуть как было».
+    static class Tuning
+    {
+        public static readonly string[] Modes = { "quiet", "balance", "turbo", "manual" };
+        public static readonly string[] ModeNames = { "Тихий", "Баланс", "Турбо", "Вручную" };
+
+        public static string Mode = "balance";
+        public static int ManPowerW, ManFanPct = 60;
+        public static string ManFan = "auto", ManCpu = "keep";
+        public static int OcCore, OcMem;
+        public static bool FanTaken, PowerChanged;
+        public static string CpuScheme;
+        public static int CpuAc = -1, CpuDc = -1;
+
+        public const string AdminNote = "Для этого нужны права администратора: закрой программу, открой снова и нажми «Да» в окне Windows.";
+
+        public static string ModeName(string k) { int i = Array.IndexOf(Modes, k); return i < 0 ? k : ModeNames[i]; }
+
+        static string FilePath { get { return Path.Combine(Backup.DirPath, "tuning.json"); } }
+
+        public static bool HasChanges { get { return Mode != "balance" || OcCore != 0 || OcMem != 0 || PowerChanged || CpuScheme != null || FanTaken; } }
+
+        // Есть ли что возвращать (по файлу в текущей папке настроек — самопроверка подменяет папку)
+        public static bool FileHasChanges() { return File.Exists(FilePath); }
+
+        public static void Load()
+        {
+            Mode = "balance"; ManPowerW = 0; ManFanPct = 60; ManFan = "auto"; ManCpu = "keep";
+            OcCore = OcMem = 0; FanTaken = PowerChanged = false; CpuScheme = null; CpuAc = CpuDc = -1;
+            try
+            {
+                if (!File.Exists(FilePath)) return;
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath, Encoding.UTF8));
+                Func<string, object> g = k => { object v; return d.TryGetValue(k, out v) ? v : null; };
+                Func<string, int, int> i = (k, def) => { var v = g(k); try { return v == null ? def : Convert.ToInt32(v); } catch { return def; } };
+                Mode = g("Mode") as string ?? "balance";
+                if (Array.IndexOf(Modes, Mode) < 0) Mode = "balance";
+                ManPowerW = i("ManPowerW", 0); ManFanPct = i("ManFanPct", 60);
+                ManFan = g("ManFan") as string ?? "auto"; ManCpu = g("ManCpu") as string ?? "keep";
+                OcCore = i("OcCore", 0); OcMem = i("OcMem", 0);
+                FanTaken = g("FanTaken") is bool && (bool)g("FanTaken");
+                PowerChanged = g("PowerChanged") is bool && (bool)g("PowerChanged");
+                CpuScheme = g("CpuScheme") as string; CpuAc = i("CpuAc", -1); CpuDc = i("CpuDc", -1);
+            }
+            catch { }
+        }
+
+        public static void Save()
+        {
+            try
+            {
+                if (!HasChanges) { if (File.Exists(FilePath)) File.Delete(FilePath); return; }
+                Directory.CreateDirectory(Backup.DirPath);
+                var d = new Dictionary<string, object> {
+                    { "Mode", Mode }, { "ManPowerW", ManPowerW }, { "ManFanPct", ManFanPct }, { "ManFan", ManFan }, { "ManCpu", ManCpu },
+                    { "OcCore", OcCore }, { "OcMem", OcMem }, { "FanTaken", FanTaken }, { "PowerChanged", PowerChanged },
+                    { "CpuScheme", CpuScheme }, { "CpuAc", CpuAc }, { "CpuDc", CpuDc }
+                };
+                File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        class Plan { public int PowerPct = 100, PowerW, FanPct; public string Fan = "auto", Cpu = "keep"; }
+
+        static Plan PlanFor(string mode)
+        {
+            switch (mode)
+            {
+                case "quiet": return new Plan { PowerPct = 80, Fan = "quiet", Cpu = "quiet" };
+                case "turbo": return new Plan { PowerPct = 1000, Fan = "turbo", Cpu = "turbo" };
+                case "manual": return new Plan { PowerW = ManPowerW, Fan = ManFan, FanPct = ManFanPct, Cpu = ManCpu };
+                default: return new Plan();
+            }
+        }
+
+        public static string FanText(string fan, int pct)
+        {
+            switch (fan)
+            {
+                case "quiet": return "тихая кривая (при нагреве всё равно разгоняются)";
+                case "turbo": return "турбо-кривая — громче, зато карта холоднее";
+                case "fixed": return "постоянно " + pct + " % (при 80 °C — не меньше 75 %, при 85 °C — 100 %)";
+                default: return "автоматика производителя";
+            }
+        }
+
+        public static string CpuText(string cpu)
+        {
+            return cpu == "quiet" ? "турбобуст выключен — холоднее и тише, но медленнее" : cpu == "turbo" ? "агрессивный турбобуст" : "турбобуст как в Windows";
+        }
+
+        static string FanShort(string fan, int pct)
+        {
+            switch (fan)
+            {
+                case "quiet": return "тихая кривая вентиляторов";
+                case "turbo": return "турбо-кривая вентиляторов (громче, но холоднее)";
+                case "fixed": return "вентиляторы постоянно " + pct + " %";
+                default: return "вентиляторы — автоматика";
+            }
+        }
+
+        static string CpuShort(string cpu) { return cpu == "quiet" ? "без турбобуста" : cpu == "turbo" ? "агрессивный турбобуст" : "турбобуст как в Windows"; }
+
+        // Что режим сделает на этом компьютере (коротко)
+        public static string Describe(string mode)
+        {
+            int cur, mn, mx, df;
+            bool pw = Nvml.PowerInfo(out cur, out mn, out mx, out df);
+            var p = PlanFor(mode);
+            int w = !pw ? 0 : p.PowerW > 0 ? p.PowerW : p.PowerPct >= 1000 ? mx : (int)Math.Round(df * p.PowerPct / 100.0);
+            if (pw) w = Math.Max(mn, Math.Min(mx, w));
+            string power = !pw ? "" : w == df ? w + " Вт (заводская)" : "до " + w + " Вт (из " + df + ")";
+            if (pw && mode == "turbo" && mx <= df) power = mx + " Вт — это максимум для неё";
+            string gpu = pw ? "Видеокарта: " + power + ", " + FanShort(p.Fan, p.FanPct) + ". " : "";
+            switch (mode)
+            {
+                case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu) + ". Для работы и кино — в тяжёлых играх FPS ниже.";
+                case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu) + ". Для тяжёлых игр и VR.";
+                case "manual": return gpu + "Процессор: " + CpuShort(p.Cpu) + ".";
+                default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "турбобуст как в Windows.";
+            }
+        }
+
+        // Включить режим. say(текст, вид) — куда писать, что сделано
+        public static void ApplyMode(string mode, Action<string, string> say)
+        {
+            var p = PlanFor(mode);
+
+            int cur, mn, mx, df;
+            if (Nvml.PowerInfo(out cur, out mn, out mx, out df))
+            {
+                int w = p.PowerW > 0 ? p.PowerW : p.PowerPct >= 1000 ? mx : (int)Math.Round(df * p.PowerPct / 100.0);
+                w = Math.Max(mn, Math.Min(mx, w));
+                int rc = w == cur ? 0 : Nvml.SetPowerW(w);
+                if (rc == 0)
+                {
+                    PowerChanged = w != df;
+                    say("Мощность видеокарты: " + (w == df ? w + " Вт (заводская)" : "до " + w + " Вт (заводская " + df + " Вт)") + ".", "ok");
+                }
+                else say("Мощность видеокарты не поменялась: " + Nvml.Err(rc) + ".", "warn");
+            }
+
+            if (Nvml.Ready && Nvml.FanCount > 0)
+            {
+                string err = FanController.Set(p.Fan, p.FanPct);
+                if (err != null) say("Вентиляторы: не получилось — " + err + ".", "warn");
+                else say("Вентиляторы: " + FanText(p.Fan, p.FanPct) + (p.Fan == "auto" ? "." : ". Работает, пока программа открыта (можно свернуть)."), "ok");
+            }
+
+            string cerr = ApplyCpu(p.Cpu);
+            if (cerr != null) say("Процессор: не получилось — " + cerr + ".", "warn");
+            else say("Процессор: " + CpuText(p.Cpu) + ".", "ok");
+
+            Mode = mode;
+            Save();
+        }
+
+        static string ApplyCpu(string cpu)
+        {
+            try
+            {
+                if (cpu == "keep")
+                {
+                    if (CpuScheme == null) return null;
+                    if (Power.Exists(CpuScheme) && !CpuBoost.Write(CpuScheme, CpuAc, CpuDc)) return "Windows не принял настройку";
+                    CpuScheme = null; CpuAc = CpuDc = -1;
+                    return null;
+                }
+                string scheme; int ac, dc;
+                if (!CpuBoost.Read(out scheme, out ac, out dc)) return "не получилось прочитать схему питания";
+                if (CpuScheme != null && !string.Equals(CpuScheme, scheme, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Power.Exists(CpuScheme)) CpuBoost.Write(CpuScheme, CpuAc, CpuDc);   // схему сменили — прежней вернём её значение
+                    CpuScheme = null;
+                }
+                if (CpuScheme == null) { CpuScheme = scheme; CpuAc = ac; CpuDc = dc; }    // запомнить, как было, — один раз
+                int v = cpu == "quiet" ? 0 : 2;
+                return CpuBoost.Write(scheme, v, v) ? null : "Windows не принял настройку";
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
+
+        // Разгон видеокарты (смещение частот, как в MSI Afterburner)
+        public static string SetOc(int core, int mem)
+        {
+            string err = Overclock.SetOffsets(core, mem);
+            if (err == null) { OcCore = core; OcMem = mem; Save(); }
+            return err;
+        }
+
+        // Вернуть заводское. anyOc — сбросить разгон, даже если его включала другая программа
+        public static void ResetAll(bool anyOc, Action<string, string> say)
+        {
+            Load();
+            var oc = Overclock.Read();
+            bool hasOc = oc.Ok && (Math.Abs(oc.CoreMHz) >= 1 || Math.Abs(oc.MemMHz) >= 1);
+            if (hasOc && (anyOc || OcCore != 0 || OcMem != 0))
+            {
+                string err = Overclock.SetOffsets(0, 0);
+                if (err == null) say("Разгон видеокарты сброшен — заводские частоты.", "ok");
+                else say("Разгон не сбросился: " + err + ". Перезагрузка компьютера тоже его сбросит.", "warn");
+            }
+            OcCore = OcMem = 0;
+            ApplyMode("balance", say);
+        }
+
+        // При запуске программы: если в прошлый раз она закрылась аварийно — вентиляторы снова в авто; режим — как был
+        public static string Startup()
+        {
+            Load();
+            if (!Util.IsAdmin()) return null;
+            if (FanTaken) { Nvml.FansAuto(); FanTaken = false; Save(); }
+            if (Mode == "balance") return null;
+            var warn = new List<string>();
+            ApplyMode(Mode, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); });
+            return "Режим «" + ModeName(Mode) + "» включён, как в прошлый раз." + (warn.Count > 0 ? " " + string.Join(" ", warn) : "");
+        }
+
+        // При закрытии программы: вентиляторы — обратно автоматике производителя
+        public static void Shutdown()
+        {
+            try { if (FanController.Kind != "auto" || FanTaken) { FanController.Set("auto", 0); Save(); } }
+            catch { }
+        }
+
+        public static bool AfterburnerRunning { get { return Util.Running("MSIAfterburner"); } }
+    }
+
+    // Ползунок в стиле Windows 11
+    class FluentSlider : Control
+    {
+        int min, max = 100, val, step = 1;
+        bool drag, hover;
+        public event EventHandler ValueChanged;
+
+        public FluentSlider()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            Height = Ui.Px(30);
+            Cursor = Cursors.Hand;
+            BackColor = Theme.Bg;
+            TabStop = true;
+        }
+
+        public void Setup(int minimum, int maximum, int stepValue, int value)
+        {
+            min = minimum; max = Math.Max(minimum, maximum); step = Math.Max(1, stepValue);
+            val = Snap(value);
+            Invalidate();
+        }
+
+        int Snap(int v)
+        {
+            v = Math.Max(min, Math.Min(max, v));
+            if (step > 1) v = Math.Min(max, min + (int)Math.Round((v - min) / (double)step) * step);
+            return v;
+        }
+
+        public int Value
+        {
+            get { return val; }
+            set
+            {
+                int v = Snap(value);
+                if (v == val) return;
+                val = v;
+                Invalidate();
+                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+            }
+        }
+
+        int Pad { get { return Ui.Px(10); } }
+        int XFor(int v) { return Pad + (int)((Width - Pad * 2) * (max == min ? 0 : (v - min) / (double)(max - min))); }
+        int ValFor(int x) { return min + (int)Math.Round((x - Pad) / (double)Math.Max(1, Width - Pad * 2) * (max - min)); }
+
+        protected override void OnMouseDown(MouseEventArgs e) { if (Enabled) { drag = true; Focus(); Value = ValFor(e.X); } base.OnMouseDown(e); }
+        protected override void OnMouseMove(MouseEventArgs e) { if (drag) Value = ValFor(e.X); base.OnMouseMove(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { drag = false; base.OnMouseUp(e); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) Value = val - step;
+            if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) Value = val + step;
+            base.OnKeyDown(e);
+        }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            int cy = Height / 2;
+            float th = Ui.Px(4);
+            var track = new RectangleF(Pad, cy - th / 2, Width - Pad * 2, th);
+            using (var p = Theme.Round(track, th / 2)) using (var b = new SolidBrush(Color.FromArgb(90, 255, 255, 255))) g.FillPath(b, p);
+            int x0 = XFor(Math.Max(min, Math.Min(max, 0))), x1 = XFor(val);
+            if (min >= 0) x0 = XFor(min);
+            var fill = new RectangleF(Math.Min(x0, x1), cy - th / 2, Math.Abs(x1 - x0), th);
+            Color acc = Enabled ? Theme.Accent : Theme.TextDim;
+            if (fill.Width > 0) using (var p = Theme.Round(fill, th / 2)) using (var b = new SolidBrush(acc)) g.FillPath(b, p);
+            float r = Ui.Px(10), ri = Ui.Px(hover || drag ? 6 : 5);
+            using (var b = new SolidBrush(Theme.Control)) g.FillEllipse(b, x1 - r, cy - r, r * 2, r * 2);
+            using (var pen = new Pen(Color.FromArgb(Focused ? 120 : 50, 255, 255, 255))) g.DrawEllipse(pen, x1 - r, cy - r, r * 2, r * 2);
+            using (var b = new SolidBrush(acc)) g.FillEllipse(b, x1 - ri, cy - ri, ri * 2, ri * 2);
+        }
+    }
+
+    // Окно «Вручную»: разгон, мощность, вентиляторы и турбобуст — ползунками
+    class TuneDialog : Form
+    {
+        public int Core, Mem, PowerW, FanPct;
+        public string Fan, Cpu;
+        readonly FluentSlider sCore, sMem, sPower, sFan;
+        readonly ComboBox cFan, cCpu;
+        static readonly string[] FanKeys = { "auto", "quiet", "turbo", "fixed" };
+        static readonly string[] CpuKeys = { "keep", "quiet", "turbo" };
+
+        public TuneDialog(GpuOcInfo oc, OcPreset preset, string gpuName)
+        {
+            Text = "Разгон и охлаждение — вручную";
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
+            BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
+            Load += delegate { Native.DarkTitle(Handle); };
+            int W = Ui.Px(660);
+
+            var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(Ui.Px(22), Ui.Px(16), Ui.Px(22), Ui.Px(8)) };
+            Native.DarkControl(layout);
+            Controls.Add(layout);
+
+            bool hasOc = oc != null && oc.Ok;
+            int cur, mn, mx, df;
+            bool hasPw = Nvml.PowerInfo(out cur, out mn, out mx, out df);
+            bool hasFan = Nvml.Ready && Nvml.FanCount > 0;
+
+            // Разгон
+            Head(layout, "Разгон видеокарты" + (gpuName != null ? " · " + gpuName : ""), W);
+            Note(layout, preset.Family + ": по отзывам владельцев (обзоры, Reddit, форумы) обычно держат " + preset.Typical +
+                ". Напряжение программа не трогает. Разгон действует до перезагрузки.", W);
+            sCore = SliderRow(layout, "Ядро", hasOc ? (int)Math.Max(oc.CoreMinMHz, -300) : 0, hasOc ? (int)Math.Min(oc.CoreMaxMHz, 600) : 0, 5,
+                hasOc ? (int)Math.Round(oc.CoreMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", W);
+            sMem = SliderRow(layout, "Память", hasOc ? (int)Math.Max(oc.MemMinMHz, -500) : 0, hasOc ? (int)oc.MemMaxMHz : 0, 50,
+                hasOc ? (int)Math.Round(oc.MemMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", W);
+            sCore.Enabled = sMem.Enabled = hasOc;
+
+            // Мощность
+            Head(layout, "Мощность видеокарты", W);
+            Note(layout, hasPw ? (mx <= df ? "Выше заводских " + df + " Вт эта карта не даёт — можно только снизить: тише и холоднее, FPS чуть ниже."
+                                           : "Заводская — " + df + " Вт, можно от " + mn + " до " + mx + " Вт.")
+                               : "Недоступно для этой видеокарты.", W);
+            sPower = SliderRow(layout, "Лимит", hasPw ? mn : 0, hasPw ? mx : 0, 5, hasPw ? (Tuning.ManPowerW > 0 ? Tuning.ManPowerW : cur) : 0,
+                v => v + " Вт" + (hasPw && df > 0 ? " (" + Math.Round(v * 100.0 / df) + " %)" : ""), W);
+            sPower.Enabled = hasPw;
+
+            // Вентиляторы
+            Head(layout, "Вентиляторы видеокарты", W);
+            Note(layout, hasFan ? "Кривая работает, пока программа открыта (можно свернуть). Страховка: при 80 °C — не меньше 75 %, при 85 °C — всегда 100 %."
+                                : "Недоступно для этой видеокарты.", W);
+            cFan = Combo(layout, new[] { "Автоматика производителя", "Тихая кривая", "Турбо-кривая", "Постоянные обороты" }, Array.IndexOf(FanKeys, Tuning.ManFan), W);
+            sFan = SliderRow(layout, "Обороты", hasFan ? Nvml.FanMin() : 30, 100, 5, Tuning.ManFanPct, v => v + " %", W);
+            cFan.Enabled = hasFan;
+            Action syncFan = delegate { sFan.Enabled = hasFan && cFan.SelectedIndex == 3; };
+            cFan.SelectedIndexChanged += delegate { syncFan(); };
+            syncFan();
+
+            // Процессор
+            Head(layout, "Процессор", W);
+            Note(layout, CpuInfo.Name + ". " + CpuInfo.OcNote(CpuInfo.Name), W);
+            cCpu = Combo(layout, new[] { "Турбобуст как в Windows", "Без турбобуста — тише и холоднее", "Агрессивный турбобуст" }, Array.IndexOf(CpuKeys, Tuning.ManCpu), W);
+
+            var row = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(Ui.Px(22), Ui.Px(10), Ui.Px(22), Ui.Px(16)), BackColor = Theme.Bg };
+            var cancel = Ui.NewButton("Отмена", "#4B5563", 120, 10.5f);
+            var ok = Ui.NewButton("Применить", "accent", 200, 10.5f);
+            cancel.Margin = new Padding(Ui.Px(8), 0, 0, 0); ok.Margin = new Padding(0);
+            cancel.DialogResult = DialogResult.Cancel;
+            ok.Click += delegate
+            {
+                Core = sCore.Value; Mem = sMem.Value; PowerW = sPower.Value; FanPct = sFan.Value;
+                Fan = FanKeys[Math.Max(0, cFan.SelectedIndex)];
+                Cpu = CpuKeys[Math.Max(0, cCpu.SelectedIndex)];
+                DialogResult = DialogResult.OK;
+            };
+            row.Controls.Add(cancel);
+            row.Controls.Add(ok);
+            Controls.Add(row);
+            CancelButton = cancel;
+
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            ClientSize = new Size(W + Ui.Px(44) + SystemInformation.VerticalScrollBarWidth, Math.Min(Ui.Px(760), wa.Height - 60));
+        }
+
+        static void Head(Control parent, string text, int w)
+        {
+            var l = Ui.NewLabel(text, 11f, "#FFFFFF", true, 10, w);
+            parent.Controls.Add(l);
+        }
+
+        static void Note(Control parent, string text, int w)
+        {
+            var l = Ui.NewLabel(text, 9.5f, "#9D9D9D", false, 2, w);
+            parent.Controls.Add(l);
+        }
+
+        static FluentSlider SliderRow(Control parent, string title, int min, int max, int step, int value, Func<int, string> fmt, int w)
+        {
+            var head = new Panel { Size = new Size(w, Ui.Px(24)), BackColor = Theme.Bg, Margin = new Padding(0, Ui.Px(6), 0, 0) };
+            var l1 = new Label { Text = title, Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, Location = new Point(0, Ui.Px(2)) };
+            var l2 = new Label { Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Bounds = new Rectangle(w - Ui.Px(220), 0, Ui.Px(220), Ui.Px(24)) };
+            head.Controls.Add(l1); head.Controls.Add(l2);
+            var s = new FluentSlider { Width = w, Margin = new Padding(0) };
+            s.Setup(min, max, step, value);
+            l2.Text = fmt(s.Value);
+            s.ValueChanged += delegate { l2.Text = fmt(s.Value); };
+            parent.Controls.Add(head);
+            parent.Controls.Add(s);
+            return s;
+        }
+
+        static ComboBox Combo(Control parent, string[] items, int index, int w)
+        {
+            var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(360), Margin = new Padding(0, Ui.Px(6), 0, Ui.Px(2)) };
+            Native.DarkControl(cb, "DarkMode_CFD");
+            cb.Items.AddRange(items);
+            cb.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, index));
+            parent.Controls.Add(cb);
+            return cb;
+        }
+    }
+
+    // Окно с текстом и несколькими кнопками-вариантами (например, «Выше среднего» / «Осторожно» / «Отмена»)
+    class ButtonsDialog : Form
+    {
+        public int Choice = -1;
+
+        public ButtonsDialog(string title, string text, string[] buttons, int accent)
+        {
+            Text = title;
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
+            BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
+            Load += delegate { Native.DarkTitle(Handle); };
+            int W = Ui.Px(620);
+            var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(Ui.Px(22), Ui.Px(18), Ui.Px(22), Ui.Px(8)) };
+            Controls.Add(layout);
+            var lbl = Ui.NewLabel(text, 10f, "#E0E0E0", false, 0, W);
+            layout.Controls.Add(lbl);
+
+            var row = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(Ui.Px(22), Ui.Px(8), Ui.Px(22), Ui.Px(16)), BackColor = Theme.Bg };
+            var cancel = Ui.NewButton("Отмена", "#4B5563", 110, 10.5f);
+            cancel.Margin = new Padding(Ui.Px(8), 0, 0, 0);
+            cancel.DialogResult = DialogResult.Cancel;
+            row.Controls.Add(cancel);
+            for (int i = buttons.Length - 1; i >= 0; i--)
+            {
+                int idx = i;
+                var b = Ui.NewButton(buttons[i], i == accent ? "accent" : "#4B5563", 120, 10.5f);
+                ((RoundButton)b).FitWidth(120);
+                b.Margin = new Padding(Ui.Px(8), 0, 0, 0);
+                b.Click += delegate { Choice = idx; DialogResult = DialogResult.OK; };
+                row.Controls.Add(b);
+            }
+            Controls.Add(row);
+            CancelButton = cancel;
+            int h = lbl.GetPreferredSize(new Size(W, 0)).Height;
+            ClientSize = new Size(W + Ui.Px(44), h + Ui.Px(18 + 8 + 16 + 8) + Ui.Px(36) + Ui.Px(30));
+        }
+
+        public static int Show(IWin32Window owner, string title, string text, string[] buttons, int accent)
+        {
+            using (var d = new ButtonsDialog(title, text, buttons, accent))
+                return d.ShowDialog(owner) == DialogResult.OK ? d.Choice : -1;
+        }
+    }
+}

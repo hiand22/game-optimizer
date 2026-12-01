@@ -13,8 +13,9 @@ namespace VrOptimizer
         public bool HasCore, HasMem;
     }
 
-    // Разгон: программа только ЧИТАЕТ текущий разгон (официальная функция NvAPI_GPU_GetPstates20).
-    // Менять частоты официальный NVAPI не даёт — для этого открываем NVIDIA App или MSI Afterburner.
+    // Разгон видеокарты: смещение частот ядра и памяти в режиме P0 — так же, как это делают MSI Afterburner и NVIDIA Inspector
+    // (функции драйвера NvAPI_GPU_GetPstates20 / NvAPI_GPU_SetPstates20). Напряжение не меняется, границы задаёт сам драйвер,
+    // после перезагрузки компьютера частоты снова заводские.
     static class Overclock
     {
         [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
@@ -23,6 +24,63 @@ namespace VrOptimizer
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FnVoid();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FnEnumGpus(IntPtr handles, out int count);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FnGetPstates(IntPtr gpu, IntPtr info);
+
+        static string NvErr(int st)
+        {
+            switch (st)
+            {
+                case -137: return "нужны права администратора";
+                case -104: return "драйвер этого не поддерживает";
+                case -5: return "драйвер не принял значения";
+                default: return "ошибка драйвера (код " + st + ")";
+            }
+        }
+
+        // Поставить смещение частот (МГц, как в MSI Afterburner). Значения ограничиваются пределами драйвера.
+        public static string SetOffsets(double coreMHz, double memMHz)
+        {
+            var r = Read();
+            if (!r.Ok) return r.Error;
+            if (r.HasCore) coreMHz = Math.Max(r.CoreMinMHz, Math.Min(r.CoreMaxMHz, coreMHz));
+            if (r.HasMem) memMHz = Math.Max(r.MemMinMHz, Math.Min(r.MemMaxMHz, memMHz));
+            IntPtr handles = IntPtr.Zero, buf = IntPtr.Zero;
+            try
+            {
+                Fn<FnVoid>(0x0150E828)();
+                handles = Marshal.AllocHGlobal(IntPtr.Size * 64);
+                int count;
+                int st = Fn<FnEnumGpus>(0xE5AC921F)(handles, out count);
+                if (st != 0 || count < 1) return "видеокарта не найдена";
+                IntPtr gpu = Marshal.ReadIntPtr(handles, 0);
+                buf = Marshal.AllocHGlobal(InfoSize);
+                var set = Fn<FnGetPstates>(0x0F4DAE6B);                                    // NvAPI_GPU_SetPstates20
+                foreach (var c in new[] { new[] { ClockGraphics, (int)Math.Round(coreMHz * 1000) }, new[] { ClockMemory, (int)Math.Round(memMHz * 1000) } })
+                {
+                    if ((c[0] == ClockGraphics && !r.HasCore) || (c[0] == ClockMemory && !r.HasMem)) continue;
+                    Marshal.Copy(new byte[InfoSize], 0, buf, InfoSize);
+                    Marshal.WriteInt32(buf, 0, unchecked((int)InfoVer));
+                    Marshal.WriteInt32(buf, OffNumPstates, 1);
+                    Marshal.WriteInt32(buf, OffNumClocks, 1);
+                    Marshal.WriteInt32(buf, OffPstates, 0);                                  // P0
+                    int cb = OffPstates + OffClocks;
+                    Marshal.WriteInt32(buf, cb, c[0]);                                       // частота: ядро или память
+                    Marshal.WriteInt32(buf, cb + 4, 0);                                      // тип «одно значение»
+                    Marshal.WriteInt32(buf, cb + 12, c[1]);                                  // смещение, кГц
+                    st = set(gpu, buf);
+                    if (st != 0) return NvErr(st);
+                }
+            }
+            catch (Exception ex) { return ex.Message; }
+            finally
+            {
+                if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+                if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
+            }
+            var after = Read();
+            if (after.Ok && (Math.Abs(after.CoreMHz - coreMHz) > 1 || Math.Abs(after.MemMHz - memMHz) > 1))
+                return string.Format("драйвер поставил другие значения (ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц)", after.CoreMHz, after.MemMHz);
+            return null;
+        }
 
         // NV_GPU_PERF_PSTATES20_INFO_V2 (nvapi.h): 20 байт заголовка + 16 P-state по 456 байт + блок ov (100 байт)
         // P-state: id (4) + флаги (4) + 8 частот по 44 байта + 4 напряжения по 24 байта
@@ -101,7 +159,8 @@ namespace VrOptimizer
             if (r.HasCore) Log.Info("Ядро: " + Signed(r.CoreMHz) + (r.CoreMaxMHz > r.CoreMinMHz ? string.Format("   (драйвер допускает от {0} до {1})", Signed(r.CoreMinMHz), Signed(r.CoreMaxMHz)) : ""));
             if (r.HasMem) Log.Info("Память: " + Signed(r.MemMHz) + (r.MemMaxMHz > r.MemMinMHz ? string.Format("   (драйвер допускает от {0} до {1})", Signed(r.MemMinMHz), Signed(r.MemMaxMHz)) : ""));
             if (Math.Abs(r.CoreMHz) < 1 && Math.Abs(r.MemMHz) < 1) Log.Ok("Видеокарта работает на заводских частотах — разгона нет.");
-            else Log.Ok("Видеокарта разогнана. Если игры вылетают или зависают — сначала сбрось разгон в NVIDIA App или MSI Afterburner.");
+            else Log.Ok("Видеокарта разогнана. Если игры вылетают или зависают — нажми «Сбросить к заводским» (или перезагрузи компьютер).");
+            if (Tuning.AfterburnerRunning) Log.Warn("Работает MSI Afterburner — он может перебивать разгон и вентиляторы этой программы. Лучше закрыть его (или удалить, если больше не нужен).");
             ShowHeadroom(r);
         }
 
@@ -126,76 +185,19 @@ namespace VrOptimizer
                     Log.Info(string.Format("Запас по температуре: {0:0} °C до того, как карта начнёт сбрасывать частоты (сейчас {1:0} °C).", g.TempHeadroom, g.Temp));
             }
 
-            string name = g.Ok ? g.Name : "";
-            if (name.IndexOf("RTX 5070", StringComparison.OrdinalIgnoreCase) >= 0 && name.IndexOf("Ti", StringComparison.OrdinalIgnoreCase) < 0)
-            {
-                Log.Tip("По обзорам (TechPowerUp, KitGuru, The FPS Review) RTX 5070 держала ядро +375…+430 МГц (часто с поднятым напряжением) и память +375…+2000 МГц.");
-                Log.Tip("Каждая карта своя: точный стабильный разгон найдёт автонастройка NVIDIA или OC Scanner. Если разгоняешь вручную — начни с ядра +150 и памяти +500 МГц.");
-            }
-            else
-            {
-                Log.Tip("Безопасный старт ручного разгона: ядро +100…+150 МГц, память +300…+500 МГц, дальше шагами по +15…+25 МГц с проверкой в игре.");
-                Log.Tip("Точный стабильный разгон для твоей карты найдёт автонастройка NVIDIA или OC Scanner в MSI Afterburner.");
-            }
-            Log.Tip("Прирост от разгона обычно 3–8% FPS. Если игра вылетает, мерцает или появляются артефакты — верни шаг назад.");
+            var p = OcPresets.For(g.Ok ? g.Name : Nvml.Name);
+            Log.Tip(p.Family + ": по отзывам владельцев (обзоры, Reddit, форумы) обычно держат " + p.Typical + ".");
+            Log.Tip(string.Format("Программа предложит «Выше среднего» — ядро +{0}, память +{1} МГц, или «Осторожно» — ядро +{2}, память +{3} МГц.", p.AboveCore, p.AboveMem, p.SafeCore, p.SafeMem));
+            Log.Tip("Прирост от разгона обычно 4–8% FPS. Если игра вылетает, мерцает или появляются артефакты — сбрось разгон или сделай шаг меньше.");
+            Log.Head("Что дальше");
+            Log.Info("Выше есть кнопки: «Разогнать автоматически» (значения выше) или «Вручную…» — ползунками.");
         }
 
-        // ---------- программы для разгона
-        public static string NvidiaAppPath
-        {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVIDIA app\CEF\NVIDIA app.exe"); }
-        }
-
-        public static string AfterburnerPath
-        {
-            get
-            {
-                foreach (var pf in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
-                {
-                    string p = Path.Combine(pf, @"MSI Afterburner\MSIAfterburner.exe");
-                    if (File.Exists(p)) return p;
-                }
-                return null;
-            }
-        }
-
-        public const string AfterburnerSite = "https://www.msi.com/Landing/afterburner/graphics-cards";
-
-        public static void OpenNvidiaApp()
-        {
-            Log.Head("Автонастройка разгона NVIDIA");
-            if (!File.Exists(NvidiaAppPath)) { Log.Warn("NVIDIA App не найден. Его можно скачать на официальном сайте NVIDIA (nvidia.com → NVIDIA App)."); return; }
-            try { Process.Start(NvidiaAppPath); Log.Ok("Открываю NVIDIA App."); }
-            catch (Exception ex) { Log.Bad("Не получилось открыть NVIDIA App: " + ex.Message); return; }
-            Log.Tip("В NVIDIA App: «Система» → «Производительность» → включи «Автоматическая настройка» (Automatic Tuning).");
-            Log.Tip("NVIDIA сама найдёт стабильный разгон именно для твоей видеокарты. Проверка займёт около 20 минут — не играй и не запускай тяжёлые программы в это время.");
-            Log.Tip("Отменить разгон можно там же: выключи автоматическую настройку или нажми «Сбросить».");
-        }
-
-        public static void OpenAfterburner()
-        {
-            Log.Head("MSI Afterburner");
-            string p = AfterburnerPath;
-            if (p == null)
-            {
-                Log.Info("MSI Afterburner не установлен. Открываю официальный сайт MSI — скачивай только оттуда.");
-                if (!Util.OpenUrl(AfterburnerSite)) Log.Info(AfterburnerSite);
-                return;
-            }
-            try { Process.Start(p); Log.Ok("Открываю MSI Afterburner."); }
-            catch (Exception ex) { Log.Bad("Не получилось открыть MSI Afterburner: " + ex.Message); return; }
-            Log.Tip("Автоматически: кнопка OC Scanner (значок с графиком) → Scan. Он сам подберёт стабильные частоты.");
-            Log.Tip("Вручную: поднимай Core Clock шагами по +15…+25 МГц и проверяй в игре. Вылет или артефакты — шаг назад.");
-            Log.Tip("Сбросить разгон: кнопка Reset (↺) в Afterburner.");
-        }
-
-        public const string WhyHelp =
-            "Почему программа не разгоняет видеокарту сама?\n\n" +
-            "В официальном наборе функций NVIDIA для программ (NVAPI) есть только чтение частот — менять их нельзя. " +
-            "MSI Afterburner и NVIDIA App используют закрытые функции драйвера.\n\n" +
-            "Менять частоты наугад, без официальной функции, — риск вылетов, зависаний и синих экранов, особенно в VR. " +
-            "Поэтому программа показывает текущий разгон и открывает проверенные инструменты:\n\n" +
-            "• Автонастройка NVIDIA — сама подбирает и проверяет стабильные частоты (рекомендую).\n" +
-            "• MSI Afterburner — ручной разгон и OC Scanner.";
+        public const string HowItWorks =
+            "Как программа разгоняет и почему это безопасно\n\n" +
+            "• Поднимается только частота ядра и памяти — так же, как в MSI Afterburner. Напряжение не меняется.\n" +
+            "• Границы задаёт сам драйвер NVIDIA, мощность — не выше заводской. Перегреться карте не даст её собственная защита.\n" +
+            "• Худшее, что может случиться при слишком сильном разгоне, — вылет игры, мерцание или полосы на экране. Это лечится кнопкой «Сбросить к заводским» или перезагрузкой: после неё частоты снова заводские.\n" +
+            "• Проверка: 10–15 минут в тяжёлой игре (или 3DMark). Всё ровно — оставляй; вылетело — сделай шаг меньше.";
     }
 }

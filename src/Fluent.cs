@@ -221,6 +221,65 @@ namespace VrOptimizer
         }
     }
 
+    // Переключатель из нескольких вариантов в одну строку (как режимы в G-Helper)
+    class Segmented : Control
+    {
+        readonly string[] items;
+        int sel = -1, hover = -1;
+        public int Clicked = -1;
+        public event EventHandler ItemClicked;
+
+        public Segmented(string[] items)
+        {
+            this.items = items;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Font = Theme.Body;
+            BackColor = Theme.Card;
+            Cursor = Cursors.Hand;
+            int w = 0;
+            foreach (var s in items) w = Math.Max(w, TextRenderer.MeasureText(s, Font).Width);
+            Size = new Size((w + Ui.Px(26)) * items.Length + Ui.Px(8), Ui.Px(36));
+        }
+
+        public int Selected { get { return sel; } set { if (sel != value) { sel = value; Invalidate(); } } }
+
+        int ItemW { get { return (Width - Ui.Px(8)) / items.Length; } }
+        int IndexAt(int x) { int i = (x - Ui.Px(4)) / Math.Max(1, ItemW); return x < Ui.Px(4) || i >= items.Length ? -1 : i; }
+
+        protected override void OnMouseMove(MouseEventArgs e) { int h = IndexAt(e.X); if (h != hover) { hover = h; Invalidate(); } base.OnMouseMove(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            Clicked = IndexAt(e.X);
+            if (Clicked >= 0 && ItemClicked != null) ItemClicked(this, EventArgs.Empty);
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : BackColor);
+            using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Ui.Px(5)))
+            {
+                using (var b = new SolidBrush(Theme.Control)) g.FillPath(b, p);
+                using (var pen = new Pen(Color.FromArgb(28, 255, 255, 255))) g.DrawPath(pen, p);
+            }
+            int iw = ItemW;
+            for (int i = 0; i < items.Length; i++)
+            {
+                var r = new Rectangle(Ui.Px(4) + i * iw, Ui.Px(4), iw, Height - Ui.Px(8));
+                Color bg = Theme.Control, fg = Enabled ? Theme.Text : Theme.TextDim;
+                if (i == sel) { bg = Enabled ? Theme.Accent : Theme.TextDim; fg = Color.Black; }
+                else if (i == hover && Enabled) bg = Theme.ControlHover;
+                if (bg != Theme.Control)
+                    using (var p = Theme.Round(new RectangleF(r.X + 1, r.Y, r.Width - 2, r.Height), Ui.Px(4))) using (var b = new SolidBrush(bg)) g.FillPath(b, p);
+                TextRenderer.DrawText(g, items[i], Font, r, fg, bg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+        }
+    }
+
     // Перенос строк строго по словам. Перенос Windows (DrawText) иногда режет русские слова посередине,
     // поэтому строки разбиваем сами, а Windows только рисует готовые строки.
     static class TextWrap

@@ -33,7 +33,7 @@ namespace VrOptimizer
             }
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
-            bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null || args.Contains("--instance-test");
+            bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null || args.Contains("--instance-test") || args.Contains("--tune-test");
 
             // Проверка обновления без окна (для самопроверки)
             if (updateTestDone != null)
@@ -109,7 +109,12 @@ namespace VrOptimizer
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e) { ErrorLog.Write("окно", e.Exception); ShowCrash(e.Exception); };
-            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { ErrorLog.Write("фон", e.ExceptionObject as Exception); };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+            {
+                ErrorLog.Write("фон", e.ExceptionObject as Exception);
+                if (!testMode) Tuning.Shutdown();   // вентиляторы — обратно автоматике
+            };
+            if (!testMode) AppDomain.CurrentDomain.ProcessExit += delegate { Tuning.Shutdown(); };
             Ui.InitScale();
             Theme.Init();
 
@@ -151,6 +156,50 @@ namespace VrOptimizer
                 catch { Updater.CleanupOld(waitPid); }
             }
             else Updater.CleanupOld(waitPid);
+
+            // Самопроверка разгона и охлаждения (с правами администратора): включает «Тихий», небольшой разгон
+            // и постоянные обороты на несколько секунд, потом возвращает всё как было. Настройки программы — во временной папке.
+            int tt = Array.IndexOf(args, "--tune-test");
+            if (tt >= 0 && tt + 1 < args.Length)
+            {
+                var log = new StringBuilder();
+                Action<string> L = s => log.AppendLine(s);
+                Func<string> state = delegate
+                {
+                    int c, mn, mx, df; Nvml.PowerInfo(out c, out mn, out mx, out df);
+                    string sc; int ac, dc; CpuBoost.Read(out sc, out ac, out dc);
+                    var o = Overclock.Read();
+                    return string.Format("power={0}W fan={1}% fanKind={2} temp={3} cpuBoost={4}/{5} oc={6:0}/{7:0}", c, Nvml.FanPct(), FanController.Kind, Nvml.TempC(), ac, dc, o.CoreMHz, o.MemMHz);
+                };
+                Backup.OverrideDir = Path.Combine(Path.GetTempPath(), "game-optimizer-tune-test");
+                try
+                {
+                    try { Directory.Delete(Backup.OverrideDir, true); } catch { }
+                    L("admin=" + Util.IsAdmin());
+                    string before = state();
+                    L("before:      " + before);
+                    Tuning.Load();
+                    Tuning.ApplyMode("quiet", (t, k) => L("  [" + k + "] " + t));
+                    Util.Wait(5);
+                    L("quiet:       " + state());
+                    L("  oc set: " + (Tuning.SetOc(50, 100) ?? "ok"));
+                    L("oc +50/+100: " + state());
+                    L("  fixed fan: " + (FanController.Set("fixed", 45) ?? "ok"));
+                    Util.Wait(4);
+                    L("fixed 45%:   " + state());
+                    Tuning.ResetAll(true, (t, k) => L("  [" + k + "] " + t));
+                    Util.Wait(3);
+                    string after = state();
+                    L("after reset: " + after);
+                    L("tuning file left: " + Tuning.FileHasChanges());
+                    Func<string, string> core = s => System.Text.RegularExpressions.Regex.Replace(s, @"fan=\d+% |temp=\S+ ", "");
+                    L(core(before) == core(after) ? "RESULT: PASS — всё вернулось как было" : "RESULT: FAIL — состояние отличается");
+                }
+                catch (Exception ex) { L("EXCEPTION " + ex); try { Tuning.ResetAll(true, (t, k) => { }); } catch { } }
+                finally { try { Directory.Delete(Backup.OverrideDir, true); } catch { } Backup.OverrideDir = null; }
+                File.WriteAllText(args[tt + 1], log.ToString(), new UTF8Encoding(true));
+                return 0;
+            }
 
             // Самопроверка «одной копии» без окон: первый ждёт сигнал, второй его подаёт
             int it = Array.IndexOf(args, "--instance-test");
@@ -527,7 +576,7 @@ namespace VrOptimizer
             AddNav(side, Glyph.List, "Профили игр", "profiles");
             AddNav(side, Glyph.Memory, "Память", "memory");
             AddNav(side, Glyph.Display, "NVIDIA", "nvidia");
-            AddNav(side, Glyph.Power, "Разгон", "oc");
+            AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");
             AddNav(side, Glyph.View, "VR", "vr");
             AddNav(side, Glyph.History, "Откат и обновления", "restore");
 
@@ -618,6 +667,10 @@ namespace VrOptimizer
             hubTimer.Interval = 2000;
             hubTimer.Tick += delegate { if (currentPage == "home") RefreshHubLive(); };
 
+            tuneTimer = new Timer();
+            tuneTimer.Interval = 2000;
+            tuneTimer.Tick += delegate { if (currentPage == "oc") RefreshTuneLive(); };
+
             Profiles.LoadSettings();
             Profiles.RecoverAfterCrash();
 
@@ -629,7 +682,7 @@ namespace VrOptimizer
             {
                 try { BeginInvoke(new Action(delegate { WriteLine(text, kind); RefreshSessionRow(); })); } catch { }
             };
-            FormClosing += delegate { Profiles.Shutdown(); };
+            FormClosing += delegate { Profiles.Shutdown(); Tuning.Shutdown(); };
 
             // Второй запуск программы просит показать это окно
             try
@@ -667,6 +720,10 @@ namespace VrOptimizer
                         if (line.Trim().Length > 0) WriteLine(line.Trim(), "ok");
                 }
                 else WriteLine("Привет! Сейчас проверю, что мешает играм на этом компьютере…", "dim");
+                // режим работы (Тихий/Турбо/…) — как в прошлый раз; если программа закрылась аварийно — вентиляторы снова в авто
+                if (!noSideEffects)
+                    try { string note = Tuning.Startup(); if (note != null) WriteLine(note, "dim"); }
+                catch (Exception ex) { ErrorLog.Write("режим работы", ex); }
                 CheckForUpdate();
                 CheckOnlineInBackground();
                 // заранее найти игры в фоне — тогда раздел «Профили игр» откроется сразу
@@ -1008,7 +1065,7 @@ namespace VrOptimizer
             AddTile("profiles", Glyph.List, "Профили игр", "Настройки под каждую игру");
             AddTile("memory", Glyph.Memory, "Память", "Автозагрузка, фоновые службы, частота ОЗУ");
             AddTile("nvidia", Glyph.Display, "NVIDIA", "Настройки драйвера и DLSS");
-            AddTile("oc", Glyph.Power, "Разгон", "Сколько можно разогнать видеокарту");
+            AddTile("oc", Glyph.Power, "Разгон и охлаждение", "Режимы, разгон, вентиляторы");
             AddTile("vr", Glyph.View, "VR", "Шлем, сеть и VR-программы");
             AddTile("restore", Glyph.History, "Откат и обновления", "Версия " + BuildInfo.Version);
             pages["home"] = new Control[] {
@@ -1085,22 +1142,26 @@ namespace VrOptimizer
                     Btn("Поднять", true, delegate { Busy(delegate { ClearOut(); Actions.GamePrep(new List<AppUsage>()); }); }))
             };
 
-            string ab = Overclock.AfterburnerPath;
-            pageTitles["oc"] = "Разгон видеокарты";
+            // Разгон и охлаждение: режимы как в G-Helper, разгон автоматически или ползунками
+            modeSeg = new Segmented(Tuning.ModeNames);
+            modeSeg.ItemClicked += delegate { OnModeClicked(modeSeg.Clicked); };
+            buttons.Add(modeSeg);
+            modeRow = new SettingRow(Glyph.Speed, "Режим работы", "…", modeSeg);
+            ocRow = new SettingRow(Glyph.Power, "Разгон видеокарты", "…",
+                Pair(Btn("Разогнать автоматически", true, StartAutoOc), Btn("Вручную…", false, StartManualTune)));
+            cpuRow = new SettingRow(Glyph.Chip, "Процессор", "…", null);
+            pageTitles["oc"] = "Разгон и охлаждение";
             pages["oc"] = new Control[] {
-                new SettingRow(Glyph.Info, "Текущий разгон и сколько можно",
-                    "Насколько сейчас подняты частоты, пределы драйвера, запас по мощности и температуре и сколько обычно держит твоя модель. Ничего не меняет.",
-                    Btn("Показать", true, delegate { Busy(delegate { ClearOut(); Overclock.ShowStatus(); }); })),
-                new SettingRow(Glyph.Power, "Автонастройка NVIDIA — рекомендую",
-                    "NVIDIA сама подберёт и проверит стабильный разгон именно для твоей видеокарты. Безопасно, отключается в один клик.",
-                    Btn("Открыть NVIDIA App", true, delegate { Busy(delegate { ClearOut(); Overclock.OpenNvidiaApp(); }); })),
-                new SettingRow(Glyph.Speed, "MSI Afterburner — вручную или OC Scanner",
-                    ab != null ? "Ручной разгон ползунками и автоматический подбор частот (OC Scanner)."
-                               : "Ручной разгон и автоматический подбор частот (OC Scanner). Не установлен — откроется официальный сайт MSI.",
-                    Btn(ab != null ? "Открыть" : "Скачать с сайта MSI", false, delegate { Busy(delegate { ClearOut(); Overclock.OpenAfterburner(); }); })),
-                new SettingRow(Glyph.Help, "Почему программа не разгоняет сама?",
-                    "Коротко о том, как устроен разгон и почему так безопаснее.",
-                    Btn("Подробнее", false, delegate { MessageBox.Show(this, Overclock.WhyHelp, "Разгон видеокарты", MessageBoxButtons.OK, MessageBoxIcon.Information); }))
+                modeRow,
+                ocRow,
+                new SettingRow(Glyph.Info, "Сколько можно разогнать",
+                    "Текущий разгон, пределы драйвера, запас по мощности и температуре и что держат такие же карты у других. Ничего не меняет.",
+                    Pair(Btn("Показать", false, delegate { Busy(delegate { ClearOut(); Overclock.ShowStatus(); }); }),
+                         Btn("Безопасно ли?", false, delegate { MessageBox.Show(this, Overclock.HowItWorks, "Разгон видеокарты", MessageBoxButtons.OK, MessageBoxIcon.Information); }))),
+                cpuRow,
+                new SettingRow(Glyph.History, "Сбросить к заводским",
+                    "Разгон 0, мощность и вентиляторы — заводские, турбобуст — как был. Разгон сбрасывает и перезагрузка.",
+                    Btn("Сбросить", false, StartTuneReset))
             };
 
             pageTitles["memory"] = "Память";
@@ -1220,9 +1281,10 @@ namespace VrOptimizer
                 try
                 {
                     var oc = Overclock.Read();
-                    if (!oc.Ok) put("oc", "Разгон — через NVIDIA App или MSI Afterburner", Theme.TextDim);
-                    else if (Math.Abs(oc.CoreMHz) < 1 && Math.Abs(oc.MemMHz) < 1) put("oc", "Без разгона — покажу, сколько можно добавить", Theme.TextDim);
-                    else put("oc", string.Format("Разогнана: ядро {0:+0;-0;0} МГц, память {1:+0;-0;0} МГц", oc.CoreMHz, oc.MemMHz), Good);
+                    bool hasOc = oc.Ok && (Math.Abs(oc.CoreMHz) >= 1 || Math.Abs(oc.MemMHz) >= 1);
+                    string mode = "Режим «" + Tuning.ModeName(Tuning.Mode) + "»";
+                    put("oc", mode + (hasOc ? string.Format(" · разгон ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц", oc.CoreMHz, oc.MemMHz) : " · без разгона"),
+                        hasOc || Tuning.Mode != "balance" ? Good : Theme.TextDim);
                 }
                 catch { }
                 try
@@ -1380,6 +1442,193 @@ namespace VrOptimizer
 
         void OpenReport() { Report.ShowDialog(this, rtb.Text); }
 
+        bool noSideEffects;   // снимки окна для проверки — ничего не включать
+
+        // ---------- «Разгон и охлаждение»
+        Segmented modeSeg;
+        SettingRow modeRow, ocRow, cpuRow;
+        Timer tuneTimer;
+        GpuOcInfo tuneOc;
+        int tuneCpuBoost = -1;
+        bool tuneSlowBusy;
+
+        // Несколько кнопок в одной карточке
+        Panel Pair(params Control[] cs)
+        {
+            var p = new Panel { BackColor = Theme.Card };
+            int x = 0, h = 0;
+            foreach (var c in cs)
+            {
+                c.Location = new Point(x, 0);
+                x += c.Width + Ui.Px(8);
+                h = Math.Max(h, c.Height);
+                p.Controls.Add(c);
+            }
+            p.Size = new Size(Math.Max(0, x - Ui.Px(8)), h);
+            return p;
+        }
+
+        // Медленное (в фоне): текущий разгон и турбобуст
+        void RefreshTuneSlow()
+        {
+            if (tuneSlowBusy) return;
+            tuneSlowBusy = true;
+            var t = new System.Threading.Thread(delegate ()
+            {
+                GpuOcInfo oc = null;
+                int boost = -1;
+                try { oc = Overclock.Read(); } catch { }
+                try { string s; int ac, dc; if (CpuBoost.Read(out s, out ac, out dc)) boost = ac; } catch { }
+                string cpuName = CpuInfo.Name;
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        tuneSlowBusy = false;
+                        tuneOc = oc;
+                        tuneCpuBoost = boost;
+                        RefreshTuneLive();
+                    }));
+                }
+                catch { tuneSlowBusy = false; }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Быстрое (раз в 2 секунды, пока открыт раздел): температура, вентилятор, мощность
+        void RefreshTuneLive()
+        {
+            modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode);
+            var live = new List<string>();
+            double temp = Nvml.TempC();
+            if (!double.IsNaN(temp)) live.Add(temp.ToString("0") + " °C");
+            int fan = Nvml.FanPct();
+            if (fan >= 0) live.Add("вентилятор " + fan + " %" + (FanController.Kind == "auto" ? " (авто)" : " (программа)"));
+            int cur, mn, mx, df;
+            if (Nvml.PowerInfo(out cur, out mn, out mx, out df)) live.Add("до " + cur + " Вт");
+            if (tuneCpuBoost >= 0) live.Add("турбобуст " + CpuBoost.Name(tuneCpuBoost));
+            modeRow.Description = Tuning.Describe(Tuning.Mode) +
+                (live.Count > 0 ? "\nСейчас: " + string.Join(", ", live) + "." : "") +
+                (Tuning.AfterburnerRunning ? "\n⚠ Работает MSI Afterburner — он перебивает разгон и вентиляторы. Закрой его." : "");
+            modeRow.Invalidate();
+
+            var p = OcPresets.For(Nvml.Name);
+            string now;
+            if (!NvDrsSession.Available) now = "Видеокарта NVIDIA не найдена — разгон недоступен.";
+            else if (tuneOc == null) now = "Читаю текущий разгон…";
+            else if (!tuneOc.Ok) now = "Не получилось прочитать разгон: " + tuneOc.Error + ".";
+            else if (Math.Abs(tuneOc.CoreMHz) < 1 && Math.Abs(tuneOc.MemMHz) < 1) now = "Сейчас: заводские частоты, разгона нет.";
+            else now = string.Format("Сейчас: ядро {0:+0;-0;0} МГц, память {1:+0;-0;0} МГц.", tuneOc.CoreMHz, tuneOc.MemMHz);
+            string back = tuneOc != null && tuneOc.Ok && Math.Abs(tuneOc.CoreMHz) < 1 && Math.Abs(tuneOc.MemMHz) < 1 && (Tuning.OcCore != 0 || Tuning.OcMem != 0)
+                ? string.Format("\nПосле перезагрузки разгон сбросился (был ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц) — «Разогнать автоматически» вернёт его.", Tuning.OcCore, Tuning.OcMem) : "";
+            ocRow.Description = now + " " + p.Family + ": по отзывам владельцев (обзоры, Reddit, форумы) обычно держат " + p.Typical + "." + back;
+            ocRow.Invalidate();
+
+            string cpu = CpuInfo.Name;
+            cpuRow.Title = string.IsNullOrEmpty(cpu) ? "Процессор" : "Процессор: " + cpu.Replace("(R)", "").Replace("(TM)", "").Replace("  ", " ");
+            cpuRow.Description = CpuInfo.OcNote(cpu);
+            cpuRow.Invalidate();
+            if (currentPage == "oc") content.PerformLayout();
+        }
+
+        bool TuneAllowed()
+        {
+            if (Util.IsAdmin()) return true;
+            ShowMsg(Tuning.AdminNote);
+            return false;
+        }
+
+        void OnModeClicked(int i)
+        {
+            if (i < 0) return;
+            string key = Tuning.Modes[i];
+            if (key == "manual") { StartManualTune(); return; }
+            if (key == Tuning.Mode) return;
+            if (!TuneAllowed()) return;
+            if (!AskYesNo("Режим «" + Tuning.ModeNames[i] + "»\n\n" + Tuning.Describe(key) +
+                          (key == "balance" ? "" : "\n\nВентиляторами программа управляет, пока она открыта (можно свернуть). Закроешь — снова автоматика производителя.") +
+                          "\n\nВключить?")) return;
+            Busy(delegate { ClearOut(); Log.Head("Режим «" + Tuning.ModeNames[i] + "»"); Tuning.ApplyMode(key, Log.Line); });
+            RefreshTuneSlow();
+            RefreshTuneLive();
+        }
+
+        void StartAutoOc()
+        {
+            if (!NvDrsSession.Available) { ShowMsg("Видеокарта NVIDIA не найдена — разгонять нечего."); return; }
+            if (!TuneAllowed()) return;
+            GpuOcInfo oc = null;
+            Busy(delegate { oc = Overclock.Read(); });
+            if (oc == null || !oc.Ok) { ShowMsg("Не получилось прочитать разгон: " + (oc != null ? oc.Error : "ошибка") + "."); return; }
+            var p = OcPresets.For(Nvml.Name);
+            var options = new List<int[]> { new[] { p.AboveCore, p.AboveMem }, new[] { p.SafeCore, p.SafeMem } };
+            var labels = new List<string> { string.Format("Выше среднего (+{0} / +{1})", p.AboveCore, p.AboveMem), string.Format("Осторожно (+{0} / +{1})", p.SafeCore, p.SafeMem) };
+            bool prev = (Tuning.OcCore != 0 || Tuning.OcMem != 0) && (Tuning.OcCore != p.AboveCore || Tuning.OcMem != p.AboveMem) && (Tuning.OcCore != p.SafeCore || Tuning.OcMem != p.SafeMem);
+            if (prev) { options.Add(new[] { Tuning.OcCore, Tuning.OcMem }); labels.Add(string.Format("Как было ({0:+0;-0;0} / {1:+0;-0;0})", Tuning.OcCore, Tuning.OcMem)); }
+            string text = (Nvml.Name ?? "Видеокарта") + " — по отзывам владельцев (обзоры, Reddit, форумы) обычно держат " + p.Typical + ".\n\n" +
+                string.Format("•  «Выше среднего» — ядро +{0}, память +{1} МГц. Держит большинство карт, прирост обычно 4–8% FPS.\n", p.AboveCore, p.AboveMem) +
+                string.Format("•  «Осторожно» — ядро +{0}, память +{1} МГц. Почти наверняка стабильно.\n\n", p.SafeCore, p.SafeMem) +
+                "Напряжение не меняется, мощность — не выше заводской. Худшее, что бывает, — вылет игры или мерцание.\n" +
+                "Разгон действует до перезагрузки. После включения поиграй 10–15 минут в тяжёлую игру. Вылетело или появились полосы — нажми «Сбросить к заводским» (или просто перезагрузи ПК).";
+            int choice = ButtonsDialog.Show(this, "Разогнать автоматически", text, labels.ToArray(), 0);
+            if (choice < 0) return;
+            int core = options[choice][0], mem = options[choice][1];
+            Busy(delegate
+            {
+                ClearOut();
+                Log.Head("Разгон видеокарты");
+                string err = Tuning.SetOc(core, mem);
+                if (err != null) { Log.Bad("Не получилось: " + err + "."); return; }
+                Log.Ok(string.Format("Разгон включён: ядро +{0}, память +{1} МГц.", core, mem));
+                Log.Tip("Теперь поиграй 10–15 минут в тяжёлую игру. Всё ровно — оставляй.");
+                Log.Tip("Вылет, зависание, полосы или мерцание — «Сбросить к заводским» и попробуй «Осторожно».");
+                Log.Tip("После перезагрузки частоты снова заводские — включить разгон можно здесь же в один клик.");
+            });
+            RefreshTuneSlow();
+        }
+
+        void StartManualTune()
+        {
+            if (!TuneAllowed()) { modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode); return; }
+            GpuOcInfo oc = null;
+            Busy(delegate { oc = Overclock.Read(); });
+            TuneDialog d = null;
+            try
+            {
+                d = new TuneDialog(oc, OcPresets.For(Nvml.Name), Nvml.Name);
+                if (d.ShowDialog(this) != DialogResult.OK) { modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode); return; }
+                int core = d.Core, mem = d.Mem;
+                bool ocChanged = oc != null && oc.Ok && (Math.Abs(oc.CoreMHz - core) >= 1 || Math.Abs(oc.MemMHz - mem) >= 1);
+                Tuning.ManPowerW = d.PowerW; Tuning.ManFan = d.Fan; Tuning.ManFanPct = d.FanPct; Tuning.ManCpu = d.Cpu;
+                Busy(delegate
+                {
+                    ClearOut();
+                    Log.Head("Свои настройки");
+                    if (ocChanged)
+                    {
+                        string err = Tuning.SetOc(core, mem);
+                        if (err != null) Log.Bad("Разгон: не получилось — " + err + ".");
+                        else Log.Ok(string.Format("Разгон: ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц.", core, mem));
+                    }
+                    Tuning.ApplyMode("manual", Log.Line);
+                    if (ocChanged && (core != 0 || mem != 0)) Log.Tip("Проверь 10–15 минут в тяжёлой игре. Вылетело — сделай шаг меньше или «Сбросить к заводским».");
+                });
+            }
+            finally { if (d != null) d.Dispose(); }
+            RefreshTuneSlow();
+            RefreshTuneLive();
+        }
+
+        void StartTuneReset()
+        {
+            if (!TuneAllowed()) return;
+            if (!AskYesNo("Вернуть заводские настройки?\n\n•  разгон видеокарты — 0\n•  мощность — заводская\n•  вентиляторы — автоматика производителя\n•  турбобуст процессора — как был до программы")) return;
+            Busy(delegate { ClearOut(); Log.Head("Заводские настройки"); Tuning.ResetAll(true, Log.Line); });
+            RefreshTuneSlow();
+            RefreshTuneLive();
+        }
+
         void ShowPage(string key)
         {
             if (key != currentPage)
@@ -1393,9 +1642,11 @@ namespace VrOptimizer
                 if (!monNow && monNext) SysMonitor.Acquire();
                 if (currentPage == "monitor") monTimer.Stop();
                 if (currentPage == "home") hubTimer.Stop();
+                if (currentPage == "oc") tuneTimer.Stop();
                 stack.AutoScrollPosition = Point.Empty;
             }
             currentPage = key;
+            if (key == "oc") { RefreshTuneSlow(); RefreshTuneLive(); tuneTimer.Start(); }
             if (key == "monitor") { RefreshMonitor(); monTimer.Start(); }
             if (key == "home") { RefreshHubLive(); RefreshHubSlow(false); hubTimer.Start(); }
             if (key == "profiles") { pages[key] = ProfilesPage(); RefreshSessionRow(); }
@@ -1558,6 +1809,7 @@ namespace VrOptimizer
         {
             var b = Backup.Load();
             var groups = b.Groups();
+            if (Tuning.FileHasChanges()) groups.Add("tune");
             if (groups.Count == 0) { ShowMsg("Возвращать нечего — программа ещё ничего не меняла (или всё уже возвращено)."); return; }
             var titles = groups.Select(g => b.GroupTitle(g)).ToList();
             var sel = ChoiceDialog.Show(this, "Вернуть как было",
@@ -1585,7 +1837,26 @@ namespace VrOptimizer
                 BuildInfo.Version, BuildInfo.Stamp, Updater.BuildDate, diskOk, dv, ds, Updater.NewerAvailable(out nv0)));
 
             var oc = Overclock.Read();
-            sb.AppendLine(string.Format("overclock read: ok={0} err={1} core={2:0} ({3:0}..{4:0}) mem={5:0} ({6:0}..{7:0}) afterburner={8} nvidiaApp={9}", oc.Ok, oc.Error, oc.CoreMHz, oc.CoreMinMHz, oc.CoreMaxMHz, oc.MemMHz, oc.MemMinMHz, oc.MemMaxMHz, Overclock.AfterburnerPath ?? "-", File.Exists(Overclock.NvidiaAppPath)));
+            sb.AppendLine(string.Format("overclock read: ok={0} err={1} core={2:0} ({3:0}..{4:0}) mem={5:0} ({6:0}..{7:0}) afterburnerRunning={8}", oc.Ok, oc.Error, oc.CoreMHz, oc.CoreMinMHz, oc.CoreMaxMHz, oc.MemMHz, oc.MemMinMHz, oc.MemMaxMHz, Tuning.AfterburnerRunning));
+
+            // Разгон и охлаждение — только чтение, ничего не меняется
+            int pc, pmn, pmx, pdf;
+            bool pwOk = Nvml.PowerInfo(out pc, out pmn, out pmx, out pdf);
+            sb.AppendLine(string.Format("nvml: ready={0} name={1} temp={2} fans={3} fan%={4} min={5} | power ok={6} {7} W ({8}..{9}, default {10})",
+                Nvml.Ready, Nvml.Name, Nvml.TempC(), Nvml.FanCount, Nvml.FanPct(), Nvml.FanMin(), pwOk, pc, pmn, pmx, pdf));
+            string cs; int cac, cdc;
+            bool cbOk = CpuBoost.Read(out cs, out cac, out cdc);
+            sb.AppendLine("cpu: " + CpuInfo.Name + " | boost read=" + cbOk + " ac=" + cac + " (" + CpuBoost.Name(cac) + ") dc=" + cdc);
+            sb.AppendLine("cpu note: " + CpuInfo.OcNote(CpuInfo.Name));
+            sb.AppendLine("cpu note K: " + CpuInfo.OcNote("Intel(R) Core(TM) i7-14700KF CPU @ 3.40GHz").Substring(0, 40) + "… | AMD: " + CpuInfo.OcNote("AMD Ryzen 7 7800X3D").Substring(0, 40) + "…");
+            var pr = OcPresets.For(Nvml.Name);
+            sb.AppendLine("preset: " + pr.Family + " safe +" + pr.SafeCore + "/+" + pr.SafeMem + " above +" + pr.AboveCore + "/+" + pr.AboveMem + " | 5070 Ti → " + OcPresets.For("NVIDIA GeForce RTX 5070 Ti").Family + " | 4060 → " + OcPresets.For("NVIDIA GeForce RTX 4060").Family + " | GTX 1080 → " + OcPresets.For("NVIDIA GeForce GTX 1080").Family);
+            Func<string, double, int> fanT = (k, t) => FanController.Target(k, 40, 30, t);
+            sb.AppendLine(string.Format("fan curve quiet: 40→{0} 60→{1} 70→{2} 79→{3} 81→{4} 86→{5} | turbo: 40→{6} 65→{7} 76→{8} | fixed 40%: 60→{9} 82→{10} 90→{11} | no temp→{12}",
+                fanT("quiet", 40), fanT("quiet", 60), fanT("quiet", 70), fanT("quiet", 79), fanT("quiet", 81), fanT("quiet", 86),
+                fanT("turbo", 40), fanT("turbo", 65), fanT("turbo", 76), fanT("fixed", 60), fanT("fixed", 82), fanT("fixed", 90), fanT("quiet", double.NaN)));
+            foreach (var m in Tuning.Modes) sb.AppendLine("mode " + m + ": " + Tuning.Describe(m));
+            sb.AppendLine("tuning file present: " + Tuning.FileHasChanges());
             sb.AppendLine("online updates configured: " + Updater.OnlineConfigured + " repo=" + Updater.Repo + " | newer(1.10 vs current)=" + Updater.IsNewerThanCurrent("1.10") + " newer(0.9)=" + Updater.IsNewerThanCurrent("0.9"));
             Func<Action, string> capture = delegate(Action a)
             {
@@ -1681,6 +1952,7 @@ namespace VrOptimizer
         public void Screenshots(string dir)
         {
             Directory.CreateDirectory(dir);
+            noSideEffects = true;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(-30000, -30000);
             ShowInTaskbar = false;
@@ -1724,6 +1996,26 @@ namespace VrOptimizer
             ShowPage("home");
             Application.DoEvents();
             Snap(this, Path.Combine(dir, "page-home-error.png"));
+            using (var td = new TuneDialog(Overclock.Read(), OcPresets.For(Nvml.Name), Nvml.Name))
+            {
+                td.StartPosition = FormStartPosition.Manual;
+                td.Location = new Point(-30000, -30000);
+                td.Show();
+                Application.DoEvents();
+                Snap(td, Path.Combine(dir, "tune-dialog.png"));
+                td.Close();
+            }
+            var pre = OcPresets.For(Nvml.Name);
+            using (var bd = new ButtonsDialog("Разогнать автоматически", "RTX 5070 — по отзывам владельцев обычно держат " + pre.Typical + ".\n\n•  «Выше среднего» — …\n•  «Осторожно» — …\n\nНапряжение не меняется.",
+                new[] { "Выше среднего (+300 / +2000)", "Осторожно (+200 / +1500)" }, 0))
+            {
+                bd.StartPosition = FormStartPosition.Manual;
+                bd.Location = new Point(-30000, -30000);
+                bd.Show();
+                Application.DoEvents();
+                Snap(bd, Path.Combine(dir, "auto-oc-dialog.png"));
+                bd.Close();
+            }
             using (var rd = new ReportDialog(Report.Build(rtb.Text)))
             {
                 rd.StartPosition = FormStartPosition.Manual;

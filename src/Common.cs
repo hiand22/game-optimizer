@@ -310,7 +310,8 @@ namespace VrOptimizer
             { "nv:texq",     "NVIDIA: фильтрация текстур — качество" },
             { "nv:aniso",    "NVIDIA: анизотропная фильтрация" },
             { "nv:vsync",    "NVIDIA: вертикальная синхронизация" },
-            { "nv:dlaa",     "NVIDIA: DLAA вместо DLSS" }
+            { "nv:dlaa",     "NVIDIA: DLAA вместо DLSS" },
+            { "tune",        "Разгон и охлаждение: разгон 0, мощность и вентиляторы — заводские, турбобуст — как был" }
         };
 
         static string Str(IDictionary<string, object> d, string k)

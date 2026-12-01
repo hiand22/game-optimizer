@@ -85,7 +85,11 @@ namespace VrOptimizer
         {
             Log.Head("Возврат настроек");
             var b = Backup.Load();
-            if (groups == null || groups.Count == 0) groups = b.Groups();
+            if (groups == null || groups.Count == 0)
+            {
+                groups = b.Groups();
+                if (Tuning.FileHasChanges()) groups.Add("tune");
+            }
             if (groups.Count == 0)
             {
                 Log.Info("Возвращать нечего — программа ещё ничего не меняла (или всё уже возвращено).");
@@ -94,6 +98,19 @@ namespace VrOptimizer
             var titles = new Dictionary<string, string>();
             foreach (var g in groups) titles[g] = b.GroupTitle(g);
             var failedGroups = new List<string>();
+
+            // Разгон и охлаждение (свой файл tuning.json)
+            if (groups.Contains("tune"))
+            {
+                try
+                {
+                    var warn = new List<string>();
+                    Tuning.ResetAll(false, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); });
+                    foreach (var w in warn) Log.Warn(w);
+                    if (warn.Count > 0) failedGroups.Add("tune");
+                }
+                catch (Exception ex) { Log.Bad("Разгон и охлаждение — не получилось: " + ex.Message); failedGroups.Add("tune"); }
+            }
 
             // Схема питания
             if (groups.Contains("power") && !string.IsNullOrEmpty(b.PowerPlanNew))
