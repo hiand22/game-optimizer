@@ -373,13 +373,42 @@ namespace VrOptimizer
             return null;
         }
 
+        // Все схемы «VR Optimizer», что есть в Windows (бывает несколько: старые версии, потерянная резервная копия)
+        public static List<string> OwnPlans() { return ParseOwnPlans(Util.Run("powercfg.exe", "/list")); }
+
+        public static List<string> ParseOwnPlans(string list)
+        {
+            var r = new List<string>();
+            foreach (Match m in Regex.Matches(list ?? "",
+                @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+\(" + Regex.Escape(PlanName) + @"\)"))
+            {
+                string g = m.Groups[1].Value.ToLowerInvariant();
+                if (!r.Contains(g)) r.Add(g);
+            }
+            return r;
+        }
+
+        // Схема «на максимум»: своя, «Максимальная» или «Высокая производительность» (по GUID или по названию)
+        public static bool IsHigh(string guid, string name)
+        {
+            if (string.IsNullOrEmpty(guid)) return false;
+            if (guid.Equals(High, StringComparison.OrdinalIgnoreCase) || guid.Equals(Ultimate, StringComparison.OrdinalIgnoreCase)) return true;
+            return Regex.IsMatch(name ?? "", "VR Optimizer|Ultimate|High perf|Максимальн|Высокая производ|Висока продуктив", RegexOptions.IgnoreCase);
+        }
+
         public static bool Enable(Backup b, bool laptop)
         {
             string active = ActiveGuid();
             string guid = null;
+            var own = OwnPlans();
             if (!string.IsNullOrEmpty(b.PowerPlanNew) && Exists(b.PowerPlanNew))
             {
                 guid = b.PowerPlanNew;
+            }
+            else if (own.Count > 0)
+            {
+                guid = active != null && own.Contains(active) ? active : own[0];   // своя схема уже есть — новую не плодим
+                b.PowerPlanNew = guid;
             }
             else
             {
@@ -394,7 +423,7 @@ namespace VrOptimizer
                 Util.Run("powercfg.exe", "/changename " + guid + " \"" + PlanName + "\" \"Max performance for VR games. Created by VR Optimizer.\"");
                 b.PowerPlanNew = guid;
             }
-            if (string.IsNullOrEmpty(b.PowerPlanOld) && active != null && active != guid) b.PowerPlanOld = active;
+            if (string.IsNullOrEmpty(b.PowerPlanOld) && active != null && active != guid && !own.Contains(active)) b.PowerPlanOld = active;
             b.Save();
 
             foreach (var t in Tweaks)
@@ -408,12 +437,16 @@ namespace VrOptimizer
 
         public static void Restore(Backup b)
         {
+            var own = OwnPlans();   // все свои схемы, включая лишние копии
+            if (!string.IsNullOrEmpty(b.PowerPlanNew) && !own.Contains(b.PowerPlanNew.ToLowerInvariant())) own.Add(b.PowerPlanNew.ToLowerInvariant());
             string target = Balanced;
-            if (!string.IsNullOrEmpty(b.PowerPlanOld) && Exists(b.PowerPlanOld)) target = b.PowerPlanOld;
+            if (!string.IsNullOrEmpty(b.PowerPlanOld) && !own.Contains(b.PowerPlanOld.ToLowerInvariant()) && Exists(b.PowerPlanOld)) target = b.PowerPlanOld;
             string active = ActiveGuid();
             // Если человек сам уже выбрал другую схему — её не трогаем
-            if (active == null || active == b.PowerPlanNew) Util.Run("powercfg.exe", "/setactive " + target);
-            if (Exists(b.PowerPlanNew)) Util.Run("powercfg.exe", "/delete " + b.PowerPlanNew);
+            if (active == null || own.Contains(active.ToLowerInvariant())) Util.Run("powercfg.exe", "/setactive " + target);
+            string now = ActiveGuid();
+            foreach (var g in own)
+                if (Exists(g) && !g.Equals(now, StringComparison.OrdinalIgnoreCase)) Util.Run("powercfg.exe", "/delete " + g);
         }
     }
 }

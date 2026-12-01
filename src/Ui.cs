@@ -174,8 +174,8 @@ namespace VrOptimizer
                     string sc; int ac, dc; CpuBoost.Read(out sc, out ac, out dc);
                     int fa, fd, fa1, fd1; CpuBoost.ReadSetting(CpuBoost.FreqP, out sc, out fa, out fd); CpuBoost.ReadSetting(CpuBoost.FreqE, out sc, out fa1, out fd1);
                     var o = Overclock.Read();
-                    return string.Format("power={0}W fan={1}% fanKind={2} temp={3} cpuBoost={4}/{5} freqP={8}/{9} freqE={10}/{11} oc={6:0}/{7:0}",
-                        c, Nvml.FanPct(), FanController.Kind, Nvml.TempC(), ac, dc, o.CoreMHz, o.MemMHz, fa, fd, fa1, fd1);
+                    return string.Format("power={0}W fan={1}% fanKind={2} temp={3} cpuBoost={4}/{5} freqP={8}/{9} freqE={10}/{11} oc={6:0}/{7:0} plan={12} overlay={13}",
+                        c, Nvml.FanPct(), FanController.Kind, Nvml.TempC(), ac, dc, o.CoreMHz, o.MemMHz, fa, fd, fa1, fd1, Power.ActiveGuid(), WinPowerMode.OverlayNow());
                 };
                 Backup.OverrideDir = Path.Combine(Path.GetTempPath(), "game-optimizer-tune-test");
                 try
@@ -193,9 +193,11 @@ namespace VrOptimizer
                     L("  fixed fan: " + (FanController.Set("fixed", 45) ?? "ok"));
                     Util.Wait(4);
                     L("fixed 45%:   " + state());
-                    Tuning.ManCpu = "4"; Tuning.ManCpuMHz = 3000; Tuning.ManFan = "auto";
+                    Tuning.ManCpu = "4"; Tuning.ManCpuMHz = 3000; Tuning.ManFan = "custom";
+                    Tuning.ManCurve = new[] { 40, 45, 50, 55, 65, 80, 95, 100 }; Tuning.ManPowerMode = 2;
                     Tuning.ApplyMode("manual", (t, k) => L("  [" + k + "] " + t));
-                    L("manual cpu:  " + state() + " watts=" + CpuPower.Watts());
+                    Util.Wait(3);
+                    L("manual:      " + state() + " watts=" + CpuPower.Watts());
                     Tuning.ResetAll(true, (t, k) => L("  [" + k + "] " + t));
                     Util.Wait(3);
                     string after = state();
@@ -1228,7 +1230,7 @@ namespace VrOptimizer
                 modeRow,
                 ocRow,
                 new SettingRow(Glyph.Info, "Сколько можно разогнать",
-                    "Текущий разгон, пределы драйвера, запас по мощности и температуре и что держат такие же карты у других. Ничего не меняет.",
+                    "Пределы драйвера, запас по мощности и температуре. Ничего не меняет.",
                     Pair(Btn("Показать", false, delegate { Busy(delegate { ClearOut(); Overclock.ShowStatus(); }); }),
                          Btn("Безопасно ли?", false, delegate { MessageBox.Show(this, Lang.T(Overclock.HowItWorks), Lang.T("Разгон видеокарты"), MessageBoxButtons.OK, MessageBoxIcon.Information); }))),
                 cpuRow,
@@ -1651,7 +1653,7 @@ namespace VrOptimizer
             else now = string.Format("Сейчас: ядро {0:+0;-0;0} МГц, память {1:+0;-0;0} МГц.", tuneOc.CoreMHz, tuneOc.MemMHz);
             string back = tuneOc != null && tuneOc.Ok && Math.Abs(tuneOc.CoreMHz) < 1 && Math.Abs(tuneOc.MemMHz) < 1 && (Tuning.OcCore != 0 || Tuning.OcMem != 0)
                 ? string.Format("\nПосле перезагрузки разгон сбросился (был ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц) — «Разогнать автоматически» вернёт его.", Tuning.OcCore, Tuning.OcMem) : "";
-            ocRow.Description = now + " " + p.Family + ": по отзывам владельцев (обзоры, Reddit, форумы) обычно держат " + p.Typical + "." + back;
+            ocRow.Description = now + " " + p.Family + " обычно держит " + p.Typical + " (по отзывам владельцев)." + back;
             ocRow.Invalidate();
 
             string cpu = CpuInfo.Name;
@@ -1735,6 +1737,8 @@ namespace VrOptimizer
                 int core = d.Core, mem = d.Mem;
                 bool ocChanged = oc != null && oc.Ok && (Math.Abs(oc.CoreMHz - core) >= 1 || Math.Abs(oc.MemMHz - mem) >= 1);
                 Tuning.ManPowerW = d.PowerW; Tuning.ManFan = d.Fan; Tuning.ManFanPct = d.FanPct; Tuning.ManCpu = d.Cpu; Tuning.ManCpuMHz = d.CpuMHz;
+                Tuning.ManPowerMode = d.PowerMode;
+                if (d.Curve != null) Tuning.ManCurve = d.Curve;
                 Busy(delegate
                 {
                     ClearOut();
@@ -2142,6 +2146,15 @@ namespace VrOptimizer
                 td.Show();
                 Application.DoEvents();
                 Snap(td, Path.Combine(dir, "tune-dialog.png"));
+                td.ShowCpuTab(false);
+                Application.DoEvents();
+                Snap(td, Path.Combine(dir, "tune-dialog-gpu.png"));
+                td.Size = td.MinimumSize;
+                Application.DoEvents();
+                Snap(td, Path.Combine(dir, "tune-dialog-min-gpu.png"));
+                td.ShowCpuTab(true);
+                Application.DoEvents();
+                Snap(td, Path.Combine(dir, "tune-dialog-min-cpu.png"));
                 td.Close();
             }
             var pre = OcPresets.For(Nvml.Name);
@@ -2232,6 +2245,13 @@ namespace VrOptimizer
                 b2.SetReg(K, "A", 1, RegistryValueKind.DWord, "gamemode", "");   // повторное ускорение не портит сохранённое
 
                 check(Reg.GetInt(K, "A") == 1, "A changed to 1");
+
+                // свои схемы питания узнаются по названию, даже если их несколько
+                var own = Power.ParseOwnPlans("GUID: 381B4222-F694-41F0-9685-FF5BB260DF2E  (Balanced)\r\nGUID: 79345493-fbf8-456e-b222-f5b0cce09d1a  (VR Optimizer)\r\n" +
+                                              "GUID: d06d3ebc-d69d-491f-83c9-63c011c2bea7  (VR Optimizer) *\r\nGUID: e20f8cab-f0f2-40cb-a318-87285f238bce  (VR Optimizer copy)");
+                check(own.Count == 2 && own[0] == "79345493-fbf8-456e-b222-f5b0cce09d1a" && own[1] == "d06d3ebc-d69d-491f-83c9-63c011c2bea7", "own power plans found by name (duplicates too)");
+                check(Power.IsHigh("e20f8cab-f0f2-40cb-a318-87285f238bce", "Максимальна продуктивність") && !Power.IsHigh("a1841308-3541-4fab-bc81-f71556f20b4a", "Економія енергії"),
+                    "high-performance plan recognised by name");
                 check(Reg.GetInt(K, "B") == 0, "B created = 0");
                 check((Reg.Get(K, @"C:\Games\x y\vr.exe") as string) == "GpuPreference=2;", "exe-path value created");
                 check(string.Join(",", Backup.Load().Groups()) == "gamemode,dvr,gpu", "groups: " + string.Join(",", Backup.Load().Groups()));
