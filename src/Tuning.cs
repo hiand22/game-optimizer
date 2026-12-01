@@ -197,11 +197,15 @@ namespace VrOptimizer
             }
         }
 
+        static int same;
+
         static int ApplyNow()
         {
             int want = Target(kind, fixedPct, minPct, Nvml.TempC());
             if (last >= 0 && want < last) want = Math.Max(want, last - 4);   // вниз — плавно, без «качелей»
-            if (want == last) return 0;
+            // то же значение — раз в 30 секунд всё равно повторяем: после сна компьютера драйвер сам возвращает автоматику
+            if (want == last && ++same < 15) return 0;
+            same = 0;
             int rc = Nvml.SetFans(want);
             if (rc == 0) last = want;
             return rc;
@@ -362,7 +366,12 @@ namespace VrOptimizer
                 OcCore = i("OcCore", 0); OcMem = i("OcMem", 0);
                 FanTaken = g("FanTaken") is bool && (bool)g("FanTaken");
                 PowerChanged = g("PowerChanged") is bool && (bool)g("PowerChanged");
-                CpuScheme = g("CpuScheme") as string; CpuAc = i("CpuAc", -1); CpuDc = i("CpuDc", -1);
+                CpuScheme = Util.Guid(g("CpuScheme") as string);   // только настоящий GUID схемы и значения 0…6
+                CpuAc = i("CpuAc", -1); CpuDc = i("CpuDc", -1);
+                if (CpuAc < 0 || CpuAc > 6 || CpuDc < 0 || CpuDc > 6) { CpuScheme = null; CpuAc = CpuDc = -1; }
+                if (ManPowerW < 0 || ManPowerW > 2000) ManPowerW = 0;
+                if (ManFanPct < 0 || ManFanPct > 100) ManFanPct = 60;
+                if (Math.Abs(OcCore) > 1000 || Math.Abs(OcMem) > 6000) OcCore = OcMem = 0;
             }
             catch { }
         }
@@ -378,7 +387,7 @@ namespace VrOptimizer
                     { "OcCore", OcCore }, { "OcMem", OcMem }, { "FanTaken", FanTaken }, { "PowerChanged", PowerChanged },
                     { "CpuScheme", CpuScheme }, { "CpuAc", CpuAc }, { "CpuDc", CpuDc }
                 };
-                File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+                Util.WriteAllTextSafe(FilePath, new JavaScriptSerializer().Serialize(d));
             }
             catch { }
         }

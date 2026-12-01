@@ -59,7 +59,7 @@ namespace VrOptimizer
                 var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsPath, Encoding.UTF8));
                 object v;
                 if (d.TryGetValue("AutoEnabled", out v) && v is bool) AutoEnabled = (bool)v;
-                if (d.TryGetValue("RestorePlan", out v)) restorePlan = v as string;
+                if (d.TryGetValue("RestorePlan", out v)) restorePlan = Util.Guid(v as string);
                 if (d.TryGetValue("Games", out v) && v is Dictionary<string, object>)
                     foreach (var kv in (Dictionary<string, object>)v) chosen[kv.Key] = kv.Value as string;
                 if (d.TryGetValue("VrCache", out v) && v is Dictionary<string, object>)
@@ -78,7 +78,7 @@ namespace VrOptimizer
                     { "Games", chosen.ToDictionary(k => k.Key, k => (object)k.Value) },
                     { "VrCache", vrCache.ToDictionary(k => k.Key, k => (object)k.Value) }
                 };
-                File.WriteAllText(SettingsPath, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+                Util.WriteAllTextSafe(SettingsPath, new JavaScriptSerializer().Serialize(d));
             }
             catch { }
         }

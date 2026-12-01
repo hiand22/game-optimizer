@@ -48,6 +48,7 @@ namespace VrOptimizer
             try
             {
                 Directory.CreateDirectory(Backup.DirPath);
+                if (!Util.SafeToWrite(FilePath)) return;
                 var fi = new FileInfo(FilePath);
                 if (fi.Exists && fi.Length > 1024 * 1024) fi.Delete();   // не даём файлу разрастаться
                 File.AppendAllText(FilePath, string.Format("{0:yyyy-MM-dd HH:mm:ss}  версия {1}  {2}\r\n{3}\r\n\r\n",
@@ -65,13 +66,26 @@ namespace VrOptimizer
             catch { return false; }
         }
 
+        // Системная программа — только из папки Windows\System32 (а не «первая попавшаяся» рядом с программой)
+        public static string SysPath(string exe)
+        {
+            if (string.IsNullOrEmpty(exe) || exe.IndexOfAny(new[] { '\\', '/' }) >= 0) return exe;
+            string p = Path.Combine(Environment.SystemDirectory, exe);
+            if (File.Exists(p)) return p;
+            p = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0", exe);
+            if (File.Exists(p)) return p;
+            p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), exe);
+            return File.Exists(p) ? p : exe;
+        }
+
         // Запуск консольной программы без окна, с чтением вывода
         public static int Run(string exe, string args, out string output)
         {
             output = "";
             try
             {
-                var psi = new ProcessStartInfo(exe, args);
+                var psi = new ProcessStartInfo(SysPath(exe), args);
+                psi.WorkingDirectory = Environment.SystemDirectory;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -159,7 +173,8 @@ namespace VrOptimizer
         // Открыть ссылку в браузере. Через explorer.exe — чтобы браузер не запустился с правами администратора
         public static bool OpenUrl(string url)
         {
-            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + url + "\"") { UseShellExecute = false }); return true; }
+            if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return false;
+            try { Process.Start(new ProcessStartInfo(SysPath("explorer.exe"), "\"" + url + "\"") { UseShellExecute = false }); return true; }
             catch
             {
                 try { Process.Start(url); return true; }
@@ -177,6 +192,47 @@ namespace VrOptimizer
                 if (any) return true;
             }
             return false;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint Attributes; public long Created, Accessed, Written;
+            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+
+        // Папка и файл не подменены ссылкой на чужой файл (программа работает с правами администратора,
+        // а папка настроек доступна обычным программам — нельзя дать ей писать «сквозь» ссылку в системные файлы)
+        public static bool SafeToWrite(string path)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(path);
+                if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return false;
+                if (!File.Exists(path)) return true;
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) { File.Delete(path); return true; }
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    BY_HANDLE_FILE_INFORMATION fi;
+                    if (GetFileInformationByHandle(fs.SafeFileHandle, out fi) && fi.Links > 1) { fs.Dispose(); File.Delete(path); }
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // Записать файл целиком и надёжно: сначала во временный, потом заменить (сбой посередине не испортит старый)
+        public static void WriteAllTextSafe(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            if (!SafeToWrite(path)) throw new IOException("папка настроек подменена ссылкой — запись отменена");
+            string tmp = path + ".tmp";
+            if (File.Exists(tmp)) File.Delete(tmp);
+            File.WriteAllText(tmp, text, new UTF8Encoding(false));
+            if (File.Exists(path)) File.Replace(tmp, path, null);
+            else File.Move(tmp, path);
         }
 
         // Пауза, во время которой окно продолжает отвечать
@@ -353,8 +409,8 @@ namespace VrOptimizer
             {
                 var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath, Encoding.UTF8));
                 if (d == null) return b;
-                b.PowerPlanOld = Str(d, "PowerPlanOld");
-                b.PowerPlanNew = Str(d, "PowerPlanNew");
+                b.PowerPlanOld = Util.Guid(Str(d, "PowerPlanOld"));   // только настоящий GUID схемы питания
+                b.PowerPlanNew = Util.Guid(Str(d, "PowerPlanNew"));
                 b.CopilotRemoved = Bool(d, "CopilotRemoved");
                 foreach (var r in Items(d, "Registry"))
                 {
@@ -405,7 +461,7 @@ namespace VrOptimizer
                 { "PowerPlanOld", PowerPlanOld }, { "PowerPlanNew", PowerPlanNew }, { "CopilotRemoved", CopilotRemoved },
                 { "Registry", regs }, { "Nvidia", nvs }
             };
-            File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(root), new UTF8Encoding(false));
+            Util.WriteAllTextSafe(FilePath, new JavaScriptSerializer().Serialize(root));
         }
 
         public bool IsEmpty
@@ -501,8 +557,37 @@ namespace VrOptimizer
             Reg.Set(path, name, value, kind);
         }
 
+        // Возвращать можно только то, что программа сама меняет. Файл с копией лежит в папке, доступной обычным
+        // программам, — подложенные в него «чужие» разделы реестра программа с правами администратора писать не будет.
+        static readonly string[] AllowedKeys = {
+            @"HKCU:\Software\Microsoft\GameBar", @"HKCU:\System\GameConfigStore", @"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR",
+            @"HKCU:\Software\Microsoft\DirectX\UserGpuPreferences", @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
+            @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            @"HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot", @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot"
+        };
+        const string StorePrefix = @"HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\";
+        const string SvcPrefix = @"HKLM:\SYSTEM\CurrentControlSet\Services\";
+
+        public static bool IsAllowed(RegEntry e)
+        {
+            string p = (e.Path ?? "").TrimEnd('\\');
+            if (p.Contains("..")) return false;
+            if (OverrideDir != null && p.Equals(@"HKCU:\Software\VR-Optimizer-SelfTest", StringComparison.OrdinalIgnoreCase)) return true;   // самопроверка
+            if (AllowedKeys.Any(a => a.Equals(p, StringComparison.OrdinalIgnoreCase))) return true;
+            if (p.StartsWith(StorePrefix, StringComparison.OrdinalIgnoreCase)) return e.Name == "State";
+            if (p.StartsWith(SvcPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string svc = p.Substring(SvcPrefix.Length);
+                long v = 0;
+                try { v = Convert.ToInt64(e.Value); } catch { }
+                return e.Name == "Start" && svc.IndexOf('\\') < 0 && Memory.IsKnownService(svc) && v >= 2 && v <= 4;
+            }
+            return false;
+        }
+
         public static void RestoreEntry(RegEntry e)
         {
+            if (!IsAllowed(e)) throw new InvalidOperationException("этот раздел реестра программа не меняет — пропущено");
             if (e.Existed)
             {
                 var kind = ParseKind(e.Kind);

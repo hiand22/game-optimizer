@@ -212,6 +212,14 @@ namespace VrOptimizer
                     }
                 }
                 if (rel.Version == null || rel.Url == null) { error = "в последнем выпуске нет файла " + ExeName; return null; }
+                // скачиваем только с GitHub этого проекта и только с контрольной суммой
+                Uri u;
+                if (!Uri.TryCreate(rel.Url, UriKind.Absolute, out u) || u.Scheme != Uri.UriSchemeHttps ||
+                    !u.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                    !u.AbsolutePath.StartsWith("/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
+                { error = "ссылка на файл обновления ведёт не туда — обновление отменено"; return null; }
+                if (rel.Sha256 == null) { error = "в описании выпуска нет контрольной суммы — без неё обновлять небезопасно"; return null; }
+                if (rel.Size > 100L * 1024 * 1024) { error = "файл обновления подозрительно большой — обновление отменено"; return null; }
                 return rel;
             }
             catch (WebException ex)
@@ -248,6 +256,7 @@ namespace VrOptimizer
                 int n;
                 while ((n = input.Read(buf, 0, buf.Length)) > 0)
                 {
+                    if (done + n > 100L * 1024 * 1024) throw new IOException("файл обновления подозрительно большой — обновление отменено");
                     output.Write(buf, 0, n);
                     sha.TransformBlock(buf, 0, n, null, 0);
                     done += n;
@@ -263,7 +272,7 @@ namespace VrOptimizer
                 sha.TransformFinalBlock(new byte[0], 0, 0);
                 splash.SetProgress(1, string.Format("{0:N1} МБ", done / 1048576.0));
                 if (total > 0 && done != total) throw new IOException("файл скачался не полностью");
-                if (rel.Sha256 != null)
+                if (rel.Sha256 == null) throw new IOException("нет контрольной суммы — обновление отменено");
                 {
                     string got = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
                     if (got != rel.Sha256) throw new IOException("файл повреждён (контрольная сумма не совпала) — обновление отменено");

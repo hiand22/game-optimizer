@@ -394,6 +394,8 @@ namespace VrOptimizer
         public static List<NvEntry> Restore(List<NvEntry> entries)
         {
             var failed = new List<NvEntry>();
+            var known = new HashSet<uint>(AllIds());
+            entries = entries.Where(e => e.Id >= 0 && e.Id <= uint.MaxValue && known.Contains((uint)e.Id)).ToList();   // только настройки, которые меняет программа
             if (entries.Count == 0) return failed;
             if (!NvDrsSession.Available) throw new InvalidOperationException("драйвер NVIDIA не найден");
             using (var s = new NvDrsSession())

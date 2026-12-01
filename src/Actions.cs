@@ -130,6 +130,11 @@ namespace VrOptimizer
             foreach (var r in b.Registry)
             {
                 string g = r.Group ?? "";
+                if ((groups.Contains(g) || g.Length == 0) && !Backup.IsAllowed(r))
+                {
+                    Log.Warn("Пропущено: " + r.Path + " — этот раздел программа не меняет (запись в файле копии подозрительная).");
+                    continue;   // не возвращаем и не храним дальше
+                }
                 if (groups.Contains(g) || g.Length == 0)
                 {
                     try
@@ -288,6 +293,11 @@ namespace VrOptimizer
         };
 
         // Фоновые службы, без которых игры и VR работают
+        public static bool IsKnownService(string name)
+        {
+            return KnownServices.Any(k => Regex.IsMatch(name ?? "", k.Pattern, RegexOptions.IgnoreCase));
+        }
+
         static readonly KnownSvc[] KnownServices = {
             new KnownSvc("intel-dsa",   false, "^(DSAService|DSAUpdateService)$",                "Intel Driver & Support Assistant (проверка драйверов Intel)", "DSAService", "DSAUpdateService", "DSATray"),
             new KnownSvc("intel-sur",   true,  "^(ESRV_SVC_.+|SystemUsageReportSvc_.+)$",        "Intel Energy Server и System Usage Report (телеметрия Intel)", "esrv_svc", "esrv", "SurSvc"),

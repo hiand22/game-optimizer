@@ -15,7 +15,8 @@ using Microsoft.Win32;
 namespace VrOptimizer
 {
     // Установка и удаление программы.
-    // Ставим для текущего пользователя (без прав администратора): так программа сама себя обновляет.
+    // Ставим в Program Files: программа работает с правами администратора, и её файл не должен лежать там,
+    // куда может писать любая программа без прав (иначе его можно незаметно подменить). Поэтому установщику нужны права администратора.
     static class Install
     {
         public const string AppName = "Игровой оптимизатор";
@@ -26,7 +27,93 @@ namespace VrOptimizer
         public static string UninstallKey { get { return TestRoot == null ? RealKey : RealKey + "-SelfTest"; } }
         public static string DefaultDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppName); }
+        }
+        // Где программа лежала до версии 1.5.1
+        public static string LegacyDir
+        {
+            get { return TestRoot != null ? Path.Combine(TestRoot, "legacy") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName); }
+        }
+
+        public static bool SameDir(string a, string b)
+        {
+            try { return string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }
+
+        // Папка внутри профиля пользователя — туда может писать любая программа без прав администратора
+        public static bool IsUserLocation(string dir)
+        {
+            try
+            {
+                string full = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+                string prof = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\') + "\\";
+                return full.StartsWith(prof, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        // Установленная копия лежит в папке пользователя — предложить переезд в Program Files (один раз)
+        public static bool NeedsMove()
+        {
+            if (TestRoot != null) return false;
+            string reg = InstalledDir();
+            if (reg == null || !SameDir(reg, Updater.Dir) || !IsUserLocation(Updater.Dir)) return false;
+            try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey)) if (k != null && Convert.ToInt32(k.GetValue("MoveDeclined", 0)) == 1) return false; }
+            catch { }
+            return true;
+        }
+
+        public static void DeclineMove()
+        {
+            try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true)) if (k != null) k.SetValue("MoveDeclined", 1, RegistryValueKind.DWord); }
+            catch { }
+        }
+
+        // Переезд в Program Files: копия программы, ярлыки (рабочий стол, «Пуск», панель задач) и запись в «Установленных приложениях»
+        public static string MoveToProgramFiles(string to = null)
+        {
+            string from = Updater.Dir;
+            to = to ?? DefaultDir;
+            Directory.CreateDirectory(to);
+            string newExe = Path.Combine(to, Updater.ExeName), oldExe = Path.Combine(from, Updater.ExeName);
+            if (File.Exists(newExe)) File.Delete(newExe);
+            File.Copy(Application.ExecutablePath, newExe);
+            RepointShortcuts(oldExe, newExe, to);
+            using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true))
+                if (k != null)
+                {
+                    k.SetValue("DisplayIcon", newExe + ",0");
+                    k.SetValue("InstallLocation", to);
+                    k.SetValue("UninstallString", "\"" + newExe + "\" --uninstall");
+                }
+            return newExe;
+        }
+
+        static void RepointShortcuts(string oldExe, string newExe, string dir)
+        {
+            var lnks = new List<string> { DesktopLnk, StartLnk };
+            try
+            {
+                string pins = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+                if (TestRoot == null && Directory.Exists(pins)) lnks.AddRange(Directory.GetFiles(pins, "*.lnk"));
+            }
+            catch { }
+            foreach (var l in lnks.Distinct(StringComparer.OrdinalIgnoreCase))
+                try { if (string.Equals(ShortcutTarget(l), oldExe, StringComparison.OrdinalIgnoreCase)) CreateShortcut(l, newExe, dir); } catch { }
+        }
+
+        // После переезда: удалить старую копию из папки пользователя (когда она уже закрыта)
+        public static void CleanupLegacy()
+        {
+            try
+            {
+                string reg = InstalledDir(), legacy = LegacyDir;
+                if (reg == null || SameDir(reg, legacy) || SameDir(Updater.Dir, legacy) || !Directory.Exists(legacy)) return;
+                foreach (var f in Directory.GetFiles(legacy, "GameOptimizer*.exe")) { try { File.Delete(f); } catch { } }
+                if (!Directory.EnumerateFileSystemEntries(legacy).Any()) Directory.Delete(legacy);
+            }
+            catch { }
         }
         public static string DesktopLnk
         {
@@ -93,6 +180,7 @@ namespace VrOptimizer
         public static string Run(string dir, bool desktop, Action<string, double> progress)
         {
             progress("Подготовка…", 0.05);
+            string oldDir = InstalledDir();
             Directory.CreateDirectory(dir);
             string exe = Path.Combine(dir, Updater.ExeName);
 
@@ -135,6 +223,20 @@ namespace VrOptimizer
                 k.SetValue("EstimatedSize", (int)(new FileInfo(exe).Length / 1024), RegistryValueKind.DWord);
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+
+            // Переезд из старой папки: ярлыки на панели задач — на новое место, старую копию — удалить (если не открыта)
+            if (oldDir != null && !SameDir(oldDir, dir))
+            {
+                progress("Убираю старую копию…", 0.9);
+                RepointShortcuts(Path.Combine(oldDir, Updater.ExeName), exe, dir);
+                if (IsUserLocation(oldDir))
+                    try
+                    {
+                        foreach (var f in Directory.GetFiles(oldDir, "GameOptimizer*.exe")) { try { File.Delete(f); } catch { } }
+                        if (!Directory.EnumerateFileSystemEntries(oldDir).Any()) Directory.Delete(oldDir);
+                    }
+                    catch { }
             }
             progress("Готово!", 1);
             return exe;
@@ -202,7 +304,7 @@ namespace VrOptimizer
             {
                 // удаляем сами себя: после выхода программы
                 string cmd = "/c ping 127.0.0.1 -n 3 > nul & del /f /q \"" + Path.Combine(dir, "GameOptimizer*.exe") + "\" & rmdir \"" + dir + "\"";
-                var psi = new ProcessStartInfo("cmd.exe", cmd) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+                var psi = new ProcessStartInfo(Util.SysPath("cmd.exe"), cmd) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory };
                 Process.Start(psi);
             }
             else
@@ -223,7 +325,7 @@ namespace VrOptimizer
         readonly ProgressLine progress;
         readonly RoundButton btnMain, btnCancel, btnChange;
         string installedExe;
-        bool done, busy, appRunning;
+        bool done, busy, appRunning, moving;
 
         public SetupForm()
         {
@@ -238,7 +340,9 @@ namespace VrOptimizer
             try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); Icon = appIcon; } catch { }
             Load += delegate { Native.DarkTitle(Handle); };
 
-            dir = Install.InstalledDir() ?? Install.DefaultDir;
+            string reg = Install.InstalledDir();
+            moving = reg != null && Install.IsUserLocation(reg);   // старая установка в папке пользователя — переезжаем в Program Files
+            dir = reg != null && !moving ? reg : Install.DefaultDir;
             int pad = Ui.Px(28), w = ClientSize.Width - pad * 2;
 
             if (appIcon != null)
@@ -256,7 +360,9 @@ namespace VrOptimizer
             string installed = Install.InstalledVersion();
             appRunning = Process.GetProcessesByName("GameOptimizer").Length > 0;
             string note = installed != null ? "Уже установлена версия " + installed + " — установщик заменит её на " + BuildInfo.Version + ". Настройки сохранятся." : "";
-            if (appRunning) note = (note + " Программа сейчас открыта — после установки она сама предложит перезапуститься в новую версию.").Trim();
+            if (moving) note += " Программа переедет в Program Files — там её файл нельзя подменить без прав администратора. Ярлыки обновятся сами.";
+            if (appRunning) note = (note + (moving ? " Программа сейчас открыта — после установки закрой её и открой снова из меню «Пуск»."
+                                                   : " Программа сейчас открыта — после установки она сама предложит перезапуститься в новую версию.")).Trim();
             noteLabel = new TextLabel
             {
                 Text = note,
@@ -294,6 +400,15 @@ namespace VrOptimizer
             Controls.Add(btnMain);
             Controls.Add(btnCancel);
             AcceptButton = btnMain;
+
+            // длинная надпись (например, про переезд) — сдвигаем всё ниже и растягиваем окно, чтобы ничего не наезжало
+            int noteH = string.IsNullOrEmpty(note) ? 0 : noteLabel.GetPreferredSize(new Size(w, 0)).Height;
+            int extra = Math.Max(0, noteLabel.Top + noteH + Ui.Px(10) - Ui.Px(178));
+            if (extra > 0)
+            {
+                foreach (Control c in Controls) if (c.Top >= Ui.Px(178)) c.Top += extra;
+                ClientSize = new Size(ClientSize.Width, ClientSize.Height + extra);
+            }
         }
 
         void ChooseFolder()
@@ -354,7 +469,8 @@ namespace VrOptimizer
             if (appRunning)
             {
                 // вторую копию не запускаем: открытая программа сама предложит перезапуститься
-                SetStatus("Готово! В открытой программе слева появится «Вышла новая версия» — нажми «Обновить сейчас».", 1);
+                SetStatus(moving ? "Готово! Закрой открытую программу и открой её снова из меню «Пуск» — теперь она в Program Files."
+                                 : "Готово! В открытой программе слева появится «Вышла новая версия» — нажми «Обновить сейчас».", 1);
                 btnMain.Visible = false;
                 btnCancel.Text = "Закрыть";
                 btnCancel.Invalidate();
@@ -400,6 +516,7 @@ namespace VrOptimizer
         [STAThread]
         static int Main(string[] args)
         {
+            Native.HardenDllSearch();
             try { Native.SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -435,6 +552,18 @@ namespace VrOptimizer
             if (args.Length >= 2 && args[0] == "--screenshot")
             {
                 using (var f = new SetupForm()) f.Snap(args[1]);
+                return 0;
+            }
+
+            // Ставим в Program Files — нужны права администратора
+            if (!Util.IsAdmin())
+            {
+                try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" }); }
+                catch
+                {
+                    MessageBox.Show("Без прав администратора установить нельзя: программа ставится в Program Files, чтобы её файл нельзя было подменить.\n\nЗапусти установщик ещё раз и нажми «Да».",
+                        "Установка: " + Install.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
                 return 0;
             }
 

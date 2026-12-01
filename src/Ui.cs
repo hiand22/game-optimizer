@@ -18,6 +18,7 @@ namespace VrOptimizer
         [STAThread]
         static int Main(string[] args)
         {
+            Native.HardenDllSearch();
             string selfTestOut = null, shotsDir = null, updateTest = null, updateTestDone = null, onlineTest = null;
             int waitPid = 0;
             for (int i = 0; i < args.Length; i++)
@@ -33,7 +34,7 @@ namespace VrOptimizer
             }
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
-            bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null || args.Contains("--instance-test") || args.Contains("--tune-test");
+            bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null || args.Contains("--instance-test") || args.Contains("--tune-test") || args.Contains("--move-test");
 
             // Проверка обновления без окна (для самопроверки)
             if (updateTestDone != null)
@@ -201,6 +202,41 @@ namespace VrOptimizer
                 return 0;
             }
 
+            // Самопроверка переезда в Program Files — всё в тестовой папке (запускать копию из <root>\legacy)
+            int mt = Array.IndexOf(args, "--move-test");
+            if (mt >= 0 && mt + 2 < args.Length)
+            {
+                var log = new StringBuilder();
+                try
+                {
+                    string root = args[mt + 1];
+                    Install.TestRoot = root;
+                    string legacyExe = Application.ExecutablePath;
+                    using (var k = Registry.CurrentUser.CreateSubKey(Install.UninstallKey))
+                    {
+                        k.SetValue("InstallLocation", Updater.Dir);
+                        k.SetValue("DisplayIcon", legacyExe + ",0");
+                        k.SetValue("UninstallString", "\"" + legacyExe + "\" --uninstall");
+                    }
+                    Install.CreateShortcut(Install.DesktopLnk, legacyExe, Updater.Dir);
+                    Install.CreateShortcut(Install.StartLnk, legacyExe, Updater.Dir);
+                    log.AppendLine("before: userLocation=" + Install.IsUserLocation(Updater.Dir) + " registered=" + Install.SameDir(Install.InstalledDir(), Updater.Dir) +
+                                   " realDefaultDir=" + Install.DefaultDir);
+                    string newExe = Install.MoveToProgramFiles(Path.Combine(root, "pf"));
+                    log.AppendLine("new exe exists: " + File.Exists(newExe) + " same size: " + (new FileInfo(newExe).Length == new FileInfo(legacyExe).Length));
+                    log.AppendLine("desktop -> " + Install.ShortcutTarget(Install.DesktopLnk));
+                    log.AppendLine("start   -> " + Install.ShortcutTarget(Install.StartLnk));
+                    log.AppendLine("registry InstallLocation=" + Install.InstalledDir());
+                    bool ok = Install.SameDir(Install.ShortcutTarget(Install.DesktopLnk), newExe) && Install.SameDir(Install.ShortcutTarget(Install.StartLnk), newExe) &&
+                              Install.SameDir(Install.InstalledDir(), Path.Combine(root, "pf"));
+                    log.AppendLine(ok ? "RESULT: PASS" : "RESULT: FAIL");
+                }
+                catch (Exception ex) { log.AppendLine("EXCEPTION " + ex); }
+                finally { try { Registry.CurrentUser.DeleteSubKeyTree(Install.UninstallKey, false); } catch { } }
+                File.WriteAllText(args[mt + 2], log.ToString(), new UTF8Encoding(true));
+                return 0;
+            }
+
             // Самопроверка «одной копии» без окон: первый ждёт сигнал, второй его подаёт
             int it = Array.IndexOf(args, "--instance-test");
             if (it >= 0 && it + 1 < args.Length)
@@ -236,6 +272,7 @@ namespace VrOptimizer
                 ShowExistingWindow();
                 return 0;
             }
+            if (!testMode) Install.CleanupLegacy();   // после переезда в Program Files — убрать старую копию
 
             try
             {
@@ -330,6 +367,19 @@ namespace VrOptimizer
     static class Native
     {
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibraryW(string path);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool SetDllDirectoryW(string path);
+
+        // Библиотеки Windows и драйвера NVIDIA — только из System32, а не из папки программы или текущей папки
+        public static void HardenDllSearch()
+        {
+            try { SetDllDirectoryW(""); } catch { }
+            string sys = Environment.SystemDirectory;
+            foreach (var n in new[] { "nvapi64.dll", "nvml.dll", "dwmapi.dll", "uxtheme.dll", "pdh.dll" })
+            {
+                try { string p = Path.Combine(sys, n); if (File.Exists(p)) LoadLibraryW(p); } catch { }
+            }
+        }
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
 
@@ -669,7 +719,16 @@ namespace VrOptimizer
 
             tuneTimer = new Timer();
             tuneTimer.Interval = 2000;
-            tuneTimer.Tick += delegate { if (currentPage == "oc") RefreshTuneLive(); };
+            tuneTimer.Tick += delegate { if (currentPage == "oc" && WindowState != FormWindowState.Minimized) RefreshTuneLive(); };
+
+            // Окно свёрнуто — показатели для экрана не собираем (меньше нагрузки во время игры)
+            Resize += delegate
+            {
+                bool min = WindowState == FormWindowState.Minimized;
+                bool needs = currentPage == "monitor" || currentPage == "home";
+                if (min && needs && !monPaused) { SysMonitor.Release(); monPaused = true; }
+                else if (!min && monPaused) { SysMonitor.Acquire(); monPaused = false; }
+            };
 
             Profiles.LoadSettings();
             Profiles.RecoverAfterCrash();
@@ -721,6 +780,8 @@ namespace VrOptimizer
                 }
                 else WriteLine("Привет! Сейчас проверю, что мешает играм на этом компьютере…", "dim");
                 // режим работы (Тихий/Турбо/…) — как в прошлый раз; если программа закрылась аварийно — вентиляторы снова в авто
+                // безопасность: старая установка в папке пользователя — предложить переезд в Program Files (один раз)
+                if (!noSideEffects && Util.IsAdmin() && Install.NeedsMove()) BeginInvoke(new Action(OfferMove));
                 if (!noSideEffects)
                     try { string note = Tuning.Startup(); if (note != null) WriteLine(note, "dim"); }
                 catch (Exception ex) { ErrorLog.Write("режим работы", ex); }
@@ -1443,6 +1504,31 @@ namespace VrOptimizer
         void OpenReport() { Report.ShowDialog(this, rtb.Text); }
 
         bool noSideEffects;   // снимки окна для проверки — ничего не включать
+        bool monPaused;       // окно свёрнуто — сбор показателей для экрана остановлен
+
+        void OfferMove()
+        {
+            if (!AskYesNo("Безопасность: перенести программу в Program Files?\n\n" +
+                          "Сейчас она лежит в папке пользователя — туда может писать любая программа без прав администратора, и её файл можно незаметно подменить. В Program Files так нельзя.\n\n" +
+                          "Ярлыки (рабочий стол, «Пуск», панель задач) обновятся сами, настройки сохранятся. Программа перезапустится."))
+            {
+                Install.DeclineMove();
+                return;
+            }
+            try
+            {
+                string exe = Install.MoveToProgramFiles();
+                int pid;
+                using (var me = Process.GetCurrentProcess()) pid = me.Id;
+                Process.Start(new ProcessStartInfo(exe, "--elevated --wait-pid " + pid) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
+                Close();
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("переезд в Program Files", ex);
+                ShowMsg("Не получилось перенести: " + ex.Message + "\n\nПрограмма продолжит работать на старом месте.");
+            }
+        }
 
         // ---------- «Разгон и охлаждение»
         Segmented modeSeg;
