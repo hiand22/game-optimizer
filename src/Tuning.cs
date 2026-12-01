@@ -212,32 +212,50 @@ namespace VrOptimizer
         }
     }
 
-    // Турбобуст процессора — обычная настройка схемы питания Windows (PERFBOOSTMODE)
+    // Процессор через схему питания Windows: турбобуст (PERFBOOSTMODE, 7 режимов как в G-Helper)
+    // и ограничение частоты (PROCFREQMAX — производительные ядра, PROCFREQMAX1 — энергоэффективные)
     static class CpuBoost
     {
-        const string Sub = "54533251-82be-4824-96c1-47b60b740d00", Setting = "be337238-0d82-4146-a960-4f3749d470c7";
+        const string Sub = "54533251-82be-4824-96c1-47b60b740d00";
+        public const string Boost = "be337238-0d82-4146-a960-4f3749d470c7";
+        public const string FreqP = "75b0ae3f-bce0-45a7-8c89-c9611c25e100", FreqE = "75b0ae3f-bce0-45a7-8c89-c9611c25e101";
 
-        public static bool Read(out string scheme, out int ac, out int dc)
+        public static bool Read(out string scheme, out int ac, out int dc) { return ReadSetting(Boost, out scheme, out ac, out dc); }
+        public static bool Write(string scheme, int ac, int dc) { return WriteSetting(scheme, Boost, ac, dc); }
+
+        public static bool ReadSetting(string setting, out string scheme, out int ac, out int dc)
         {
             ac = dc = -1;
             scheme = Power.ActiveGuid();
             if (scheme == null) return false;
-            string o = Util.Run("powercfg.exe", "/qh " + scheme + " " + Sub + " " + Setting);
+            string o = Util.Run("powercfg.exe", "/qh " + scheme + " " + Sub + " " + setting);
             var m = Regex.Matches(o, "0x([0-9a-fA-F]{8})");
             if (m.Count < 2) return false;
-            ac = Convert.ToInt32(m[m.Count - 2].Groups[1].Value, 16);
-            dc = Convert.ToInt32(m[m.Count - 1].Groups[1].Value, 16);
+            ac = (int)Math.Min(int.MaxValue, Convert.ToInt64(m[m.Count - 2].Groups[1].Value, 16));
+            dc = (int)Math.Min(int.MaxValue, Convert.ToInt64(m[m.Count - 1].Groups[1].Value, 16));
             return true;
         }
 
-        public static bool Write(string scheme, int ac, int dc)
+        public static bool WriteSetting(string scheme, string setting, int ac, int dc)
         {
+            if (Util.Guid(scheme) == null || ac < 0 || dc < 0) return false;
             string o;
-            int c1 = Util.Run("powercfg.exe", "/setacvalueindex " + scheme + " " + Sub + " " + Setting + " " + ac, out o);
-            int c2 = Util.Run("powercfg.exe", "/setdcvalueindex " + scheme + " " + Sub + " " + Setting + " " + dc, out o);
+            int c1 = Util.Run("powercfg.exe", "/setacvalueindex " + scheme + " " + Sub + " " + setting + " " + ac, out o);
+            int c2 = Util.Run("powercfg.exe", "/setdcvalueindex " + scheme + " " + Sub + " " + setting + " " + dc, out o);
             if (string.Equals(scheme, Power.ActiveGuid(), StringComparison.OrdinalIgnoreCase)) Util.Run("powercfg.exe", "/setactive " + scheme, out o);
             return c1 == 0 && c2 == 0;
         }
+
+        // Варианты для выпадающего списка (как в G-Helper)
+        public static readonly string[] Titles = {
+            "Выключен — тихо и холодно, но медленнее",
+            "Включён — обычный",
+            "Агрессивный — максимум частоты (для игр)",
+            "Экономный — включается реже",
+            "Экономный агрессивный",
+            "Агрессивный, если гарантирован",
+            "Экономный агрессивный, если гарантирован"
+        };
 
         public static string Name(int v)
         {
@@ -331,12 +349,14 @@ namespace VrOptimizer
         public static readonly string[] ModeNames = { "Тихий", "Баланс", "Турбо", "Вручную" };
 
         public static string Mode = "balance";
-        public static int ManPowerW, ManFanPct = 60;
-        public static string ManFan = "auto", ManCpu = "keep";
+        public static int ManPowerW, ManFanPct = 60, ManCpuMHz;
+        public static string ManFan = "auto", ManCpu = "keep";   // ManCpu: «keep» или режим турбобуста 0…6
         public static int OcCore, OcMem;
         public static bool FanTaken, PowerChanged;
         public static string CpuScheme;
         public static int CpuAc = -1, CpuDc = -1;
+        public static string FreqScheme;                         // ограничение частоты: как было до программы
+        public static int FreqAc = -1, FreqDc = -1, Freq1Ac = -1, Freq1Dc = -1;
 
         public const string AdminNote = "Для этого нужны права администратора: закрой программу, открой снова и нажми «Да» в окне Windows.";
 
@@ -344,15 +364,16 @@ namespace VrOptimizer
 
         static string FilePath { get { return Path.Combine(Backup.DirPath, "tuning.json"); } }
 
-        public static bool HasChanges { get { return Mode != "balance" || OcCore != 0 || OcMem != 0 || PowerChanged || CpuScheme != null || FanTaken; } }
+        public static bool HasChanges { get { return Mode != "balance" || OcCore != 0 || OcMem != 0 || PowerChanged || CpuScheme != null || FreqScheme != null || FanTaken; } }
 
         // Есть ли что возвращать (по файлу в текущей папке настроек — самопроверка подменяет папку)
         public static bool FileHasChanges() { return File.Exists(FilePath); }
 
         public static void Load()
         {
-            Mode = "balance"; ManPowerW = 0; ManFanPct = 60; ManFan = "auto"; ManCpu = "keep";
+            Mode = "balance"; ManPowerW = 0; ManFanPct = 60; ManFan = "auto"; ManCpu = "keep"; ManCpuMHz = 0;
             OcCore = OcMem = 0; FanTaken = PowerChanged = false; CpuScheme = null; CpuAc = CpuDc = -1;
+            FreqScheme = null; FreqAc = FreqDc = Freq1Ac = Freq1Dc = -1;
             try
             {
                 if (!File.Exists(FilePath)) return;
@@ -372,9 +393,20 @@ namespace VrOptimizer
                 if (ManPowerW < 0 || ManPowerW > 2000) ManPowerW = 0;
                 if (ManFanPct < 0 || ManFanPct > 100) ManFanPct = 60;
                 if (Math.Abs(OcCore) > 1000 || Math.Abs(OcMem) > 6000) OcCore = OcMem = 0;
+                if (ManCpu == "quiet") ManCpu = "0";        // так было в версии 1.5
+                if (ManCpu == "turbo") ManCpu = "2";
+                if (CpuVal(ManCpu) < 0) ManCpu = "keep";
+                ManCpuMHz = i("ManCpuMHz", 0);
+                if (ManCpuMHz < 0 || ManCpuMHz > 10000) ManCpuMHz = 0;
+                FreqScheme = Util.Guid(g("FreqScheme") as string);
+                FreqAc = i("FreqAc", -1); FreqDc = i("FreqDc", -1); Freq1Ac = i("Freq1Ac", -1); Freq1Dc = i("Freq1Dc", -1);
+                if (FreqAc < 0 || FreqDc < 0 || Freq1Ac < 0 || Freq1Dc < 0 || FreqAc > 100000 || FreqDc > 100000 || Freq1Ac > 100000 || Freq1Dc > 100000)
+                { FreqScheme = null; FreqAc = FreqDc = Freq1Ac = Freq1Dc = -1; }
             }
             catch { }
         }
+
+        public static int CpuVal(string cpu) { int v; return cpu != null && int.TryParse(cpu, out v) && v >= 0 && v <= 6 ? v : -1; }
 
         public static void Save()
         {
@@ -385,22 +417,23 @@ namespace VrOptimizer
                 var d = new Dictionary<string, object> {
                     { "Mode", Mode }, { "ManPowerW", ManPowerW }, { "ManFanPct", ManFanPct }, { "ManFan", ManFan }, { "ManCpu", ManCpu },
                     { "OcCore", OcCore }, { "OcMem", OcMem }, { "FanTaken", FanTaken }, { "PowerChanged", PowerChanged },
-                    { "CpuScheme", CpuScheme }, { "CpuAc", CpuAc }, { "CpuDc", CpuDc }
+                    { "CpuScheme", CpuScheme }, { "CpuAc", CpuAc }, { "CpuDc", CpuDc }, { "ManCpuMHz", ManCpuMHz },
+                    { "FreqScheme", FreqScheme }, { "FreqAc", FreqAc }, { "FreqDc", FreqDc }, { "Freq1Ac", Freq1Ac }, { "Freq1Dc", Freq1Dc }
                 };
                 Util.WriteAllTextSafe(FilePath, new JavaScriptSerializer().Serialize(d));
             }
             catch { }
         }
 
-        class Plan { public int PowerPct = 100, PowerW, FanPct; public string Fan = "auto", Cpu = "keep"; }
+        class Plan { public int PowerPct = 100, PowerW, FanPct, CpuMHz; public string Fan = "auto", Cpu = "keep"; }
 
         static Plan PlanFor(string mode)
         {
             switch (mode)
             {
-                case "quiet": return new Plan { PowerPct = 80, Fan = "quiet", Cpu = "quiet" };
-                case "turbo": return new Plan { PowerPct = 1000, Fan = "turbo", Cpu = "turbo" };
-                case "manual": return new Plan { PowerW = ManPowerW, Fan = ManFan, FanPct = ManFanPct, Cpu = ManCpu };
+                case "quiet": return new Plan { PowerPct = 80, Fan = "quiet", Cpu = "0" };
+                case "turbo": return new Plan { PowerPct = 1000, Fan = "turbo", Cpu = "2" };
+                case "manual": return new Plan { PowerW = ManPowerW, Fan = ManFan, FanPct = ManFanPct, Cpu = ManCpu, CpuMHz = ManCpuMHz };
                 default: return new Plan();
             }
         }
@@ -416,9 +449,11 @@ namespace VrOptimizer
             }
         }
 
-        public static string CpuText(string cpu)
+        public static string CpuText(string cpu, int mhz)
         {
-            return cpu == "quiet" ? "турбобуст выключен — холоднее и тише, но медленнее" : cpu == "turbo" ? "агрессивный турбобуст" : "турбобуст как в Windows";
+            int v = CpuVal(cpu);
+            string s = v < 0 ? "турбобуст как в Windows" : v == 0 ? "турбобуст выключен — холоднее и тише, но медленнее" : "турбобуст «" + CpuBoost.Name(v) + "»";
+            return s + (mhz > 0 ? ", частота не выше " + mhz + " МГц" : "");
         }
 
         static string FanShort(string fan, int pct)
@@ -432,7 +467,12 @@ namespace VrOptimizer
             }
         }
 
-        static string CpuShort(string cpu) { return cpu == "quiet" ? "без турбобуста" : cpu == "turbo" ? "агрессивный турбобуст" : "турбобуст как в Windows"; }
+        static string CpuShort(string cpu, int mhz)
+        {
+            int v = CpuVal(cpu);
+            string s = v < 0 ? "турбобуст как в Windows" : v == 0 ? "без турбобуста" : v == 2 ? "агрессивный турбобуст" : "турбобуст «" + CpuBoost.Name(v) + "»";
+            return s + (mhz > 0 ? ", до " + mhz + " МГц" : "");
+        }
 
         // Что режим сделает на этом компьютере (коротко)
         public static string Describe(string mode)
@@ -447,9 +487,9 @@ namespace VrOptimizer
             string gpu = pw ? "Видеокарта: " + power + ", " + FanShort(p.Fan, p.FanPct) + ". " : "";
             switch (mode)
             {
-                case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu) + ". Для работы и кино — в тяжёлых играх FPS ниже.";
-                case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu) + ". Для тяжёлых игр и VR.";
-                case "manual": return gpu + "Процессор: " + CpuShort(p.Cpu) + ".";
+                case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для работы и кино — в тяжёлых играх FPS ниже.";
+                case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для тяжёлых игр и VR.";
+                case "manual": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ".";
                 default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "турбобуст как в Windows.";
             }
         }
@@ -481,18 +521,52 @@ namespace VrOptimizer
             }
 
             string cerr = ApplyCpu(p.Cpu);
-            if (cerr != null) say("Процессор: не получилось — " + cerr + ".", "warn");
-            else say("Процессор: " + CpuText(p.Cpu) + ".", "ok");
+            string ferr = ApplyFreq(p.CpuMHz);
+            if (cerr != null || ferr != null) say("Процессор: не получилось — " + (cerr ?? ferr) + ".", "warn");
+            else say("Процессор: " + CpuText(p.Cpu, p.CpuMHz) + ".", "ok");
 
             Mode = mode;
             Save();
+        }
+
+        // Ограничение частоты процессора (МГц; 0 — без ограничения, как было до программы)
+        static string ApplyFreq(int mhz)
+        {
+            try
+            {
+                if (mhz <= 0)
+                {
+                    if (FreqScheme == null) return null;
+                    if (Power.Exists(FreqScheme))
+                    {
+                        bool ok = CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqP, FreqAc, FreqDc);
+                        CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqE, Freq1Ac, Freq1Dc);
+                        if (!ok) return "Windows не принял настройку";
+                    }
+                    FreqScheme = null; FreqAc = FreqDc = Freq1Ac = Freq1Dc = -1;
+                    return null;
+                }
+                string scheme, s1; int ac, dc, ac1, dc1;
+                if (!CpuBoost.ReadSetting(CpuBoost.FreqP, out scheme, out ac, out dc)) return "не получилось прочитать схему питания";
+                CpuBoost.ReadSetting(CpuBoost.FreqE, out s1, out ac1, out dc1);   // энергоэффективных ядер может не быть
+                if (FreqScheme != null && !string.Equals(FreqScheme, scheme, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Power.Exists(FreqScheme)) { CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqP, FreqAc, FreqDc); CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqE, Freq1Ac, Freq1Dc); }
+                    FreqScheme = null;
+                }
+                if (FreqScheme == null) { FreqScheme = scheme; FreqAc = ac; FreqDc = dc; Freq1Ac = Math.Max(0, ac1); Freq1Dc = Math.Max(0, dc1); }
+                bool w = CpuBoost.WriteSetting(scheme, CpuBoost.FreqP, mhz, mhz);
+                CpuBoost.WriteSetting(scheme, CpuBoost.FreqE, mhz, mhz);
+                return w ? null : "Windows не принял настройку";
+            }
+            catch (Exception ex) { return ex.Message; }
         }
 
         static string ApplyCpu(string cpu)
         {
             try
             {
-                if (cpu == "keep")
+                if (CpuVal(cpu) < 0)
                 {
                     if (CpuScheme == null) return null;
                     if (Power.Exists(CpuScheme) && !CpuBoost.Write(CpuScheme, CpuAc, CpuDc)) return "Windows не принял настройку";
@@ -507,7 +581,7 @@ namespace VrOptimizer
                     CpuScheme = null;
                 }
                 if (CpuScheme == null) { CpuScheme = scheme; CpuAc = ac; CpuDc = dc; }    // запомнить, как было, — один раз
-                int v = cpu == "quiet" ? 0 : 2;
+                int v = CpuVal(cpu);
                 return CpuBoost.Write(scheme, v, v) ? null : "Windows не принял настройку";
             }
             catch (Exception ex) { return ex.Message; }
@@ -646,12 +720,12 @@ namespace VrOptimizer
     // Окно «Вручную»: разгон, мощность, вентиляторы и турбобуст — ползунками
     class TuneDialog : Form
     {
-        public int Core, Mem, PowerW, FanPct;
+        public int Core, Mem, PowerW, FanPct, CpuMHz;
         public string Fan, Cpu;
-        readonly FluentSlider sCore, sMem, sPower, sFan;
+        readonly FluentSlider sCore, sMem, sPower, sFan, sCpuMHz;
         readonly ComboBox cFan, cCpu;
         static readonly string[] FanKeys = { "auto", "quiet", "turbo", "fixed" };
-        static readonly string[] CpuKeys = { "keep", "quiet", "turbo" };
+        const int NoCap = 6000;   // крайнее правое положение ползунка — «без ограничения частоты»
 
         public TuneDialog(GpuOcInfo oc, OcPreset preset, string gpuName)
         {
@@ -706,7 +780,14 @@ namespace VrOptimizer
             // Процессор
             Head(layout, "Процессор", W);
             Note(layout, CpuInfo.Name + ". " + CpuInfo.OcNote(CpuInfo.Name), W);
-            cCpu = Combo(layout, new[] { "Турбобуст как в Windows", "Без турбобуста — тише и холоднее", "Агрессивный турбобуст" }, Array.IndexOf(CpuKeys, Tuning.ManCpu), W);
+            var cpuItems = new List<string> { "Турбобуст как в Windows (не менять)" };
+            cpuItems.AddRange(CpuBoost.Titles);
+            cCpu = Combo(layout, cpuItems.ToArray(), Tuning.CpuVal(Tuning.ManCpu) + 1, W);
+            double watts = CpuPower.Watts();
+            Note(layout, "Ватты процессора (PL1/PL2) у настольных Intel меняются только в BIOS или Intel XTU. Здесь можно ограничить частоту — " +
+                         "это тоже снижает ватты, температуру и шум." + (double.IsNaN(watts) ? "" : " Сейчас процессор берёт " + Math.Round(watts) + " Вт."), W);
+            sCpuMHz = SliderRow(layout, "Частота не выше", 1500, NoCap, 100, Tuning.ManCpuMHz > 0 ? Tuning.ManCpuMHz : NoCap,
+                v => v >= NoCap ? "без ограничения" : v + " МГц", W);
 
             var row = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(Ui.Px(22), Ui.Px(10), Ui.Px(22), Ui.Px(16)), BackColor = Theme.Bg };
             var cancel = Ui.NewButton("Отмена", "#4B5563", 120, 10.5f);
@@ -717,7 +798,8 @@ namespace VrOptimizer
             {
                 Core = sCore.Value; Mem = sMem.Value; PowerW = sPower.Value; FanPct = sFan.Value;
                 Fan = FanKeys[Math.Max(0, cFan.SelectedIndex)];
-                Cpu = CpuKeys[Math.Max(0, cCpu.SelectedIndex)];
+                Cpu = cCpu.SelectedIndex <= 0 ? "keep" : (cCpu.SelectedIndex - 1).ToString();
+                CpuMHz = sCpuMHz.Value >= NoCap ? 0 : sCpuMHz.Value;
                 DialogResult = DialogResult.OK;
             };
             row.Controls.Add(cancel);

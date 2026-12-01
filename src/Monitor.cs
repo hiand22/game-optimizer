@@ -87,7 +87,7 @@ namespace VrOptimizer
     class MonSnapshot
     {
         public GpuSample Gpu = new GpuSample();
-        public double CpuUsage = double.NaN, CpuMHz = double.NaN, CpuBaseMHz = double.NaN, CpuTemp = double.NaN;
+        public double CpuUsage = double.NaN, CpuMHz = double.NaN, CpuBaseMHz = double.NaN, CpuTemp = double.NaN, CpuWatts = double.NaN;
         public double[] Cores = new double[0];
         public double RamTotalGB, RamUsedGB, RamPct;
         public double DiskPct = double.NaN, DiskReadMBs = double.NaN, DiskWriteMBs = double.NaN;
@@ -218,6 +218,45 @@ namespace VrOptimizer
         }
     }
 
+    // Мощность процессора в ваттах — встроенный счётчик Windows «Energy Meter» (RAPL), без сторонних драйверов
+    static class CpuPower
+    {
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhOpenQuery(string source, IntPtr user, out IntPtr query);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhAddEnglishCounter(IntPtr query, string path, IntPtr user, out IntPtr counter);
+        [DllImport("pdh.dll")] static extern int PdhCollectQueryData(IntPtr query);
+        [DllImport("pdh.dll")] static extern int PdhGetFormattedCounterValue(IntPtr counter, uint format, IntPtr type, out FmtValue value);
+        [StructLayout(LayoutKind.Sequential)] struct FmtValue { public uint Status; public double Value; }
+
+        static readonly object sync = new object();
+        static IntPtr query, counter;
+        static bool failed;
+        static DateTime last = DateTime.MinValue;
+        static double lastValue = double.NaN;
+
+        public static double Watts()
+        {
+            lock (sync)
+            {
+                if (failed) return double.NaN;
+                if ((DateTime.Now - last).TotalMilliseconds < 900) return lastValue;   // зовут из разных мест — не чаще раза в секунду
+                try
+                {
+                    if (query == IntPtr.Zero)
+                    {
+                        if (PdhOpenQuery(null, IntPtr.Zero, out query) != 0 ||
+                            PdhAddEnglishCounter(query, @"\Energy Meter(RAPL_Package0_PKG)\Power", IntPtr.Zero, out counter) != 0) { failed = true; return double.NaN; }
+                    }
+                    last = DateTime.Now;
+                    if (PdhCollectQueryData(query) != 0) return lastValue = double.NaN;
+                    FmtValue v;
+                    if (PdhGetFormattedCounterValue(counter, 0x200 | 0x8000, IntPtr.Zero, out v) != 0 || (v.Status != 0 && v.Status != 1)) return lastValue = double.NaN;
+                    return lastValue = v.Value / 1000.0;   // в счётчике — милливатты
+                }
+                catch { failed = true; return double.NaN; }
+            }
+        }
+    }
+
     // Загрузка видеокарты по процессам — те же счётчики «GPU Engine», что у диспетчера задач
     static class GpuEngines
     {
@@ -292,7 +331,7 @@ namespace VrOptimizer
         public const int HistoryLen = 60;
         public static readonly Queue<double> HistGpuTemp = new Queue<double>(), HistGpuUtil = new Queue<double>(),
                                              HistCpu = new Queue<double>(), HistRam = new Queue<double>(), HistNet = new Queue<double>();
-        public static double PeakGpuTemp, PeakGpuUtil, PeakGpuPower, PeakCpu, PeakRam, PeakVram;
+        public static double PeakGpuTemp, PeakGpuUtil, PeakGpuPower, PeakCpu, PeakRam, PeakVram, PeakCpuWatts;
         public static DateTime PeakSince = DateTime.Now;
 
         static readonly object sync = new object();
@@ -324,7 +363,7 @@ namespace VrOptimizer
 
         public static void ResetPeaks()
         {
-            lock (sync) { PeakGpuTemp = PeakGpuUtil = PeakGpuPower = PeakCpu = PeakRam = PeakVram = 0; PeakSince = DateTime.Now; }
+            lock (sync) { PeakGpuTemp = PeakGpuUtil = PeakGpuPower = PeakCpu = PeakRam = PeakVram = PeakCpuWatts = 0; PeakSince = DateTime.Now; }
         }
 
         static void Push(Queue<double> q, double v)
@@ -380,6 +419,8 @@ namespace VrOptimizer
                     s.Cores = cores.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => c.Value).ToArray();
                 }
                 catch { }
+
+                try { s.CpuWatts = CpuPower.Watts(); } catch { }
 
                 // Температура процессора: Windows отдаёт только датчик ACPI (и то не везде, нужны права администратора)
                 if (!cpuTempTried || !double.IsNaN(latest.CpuTemp))
@@ -449,6 +490,7 @@ namespace VrOptimizer
                     if (!double.IsNaN(s.Gpu.PowerW)) PeakGpuPower = Math.Max(PeakGpuPower, s.Gpu.PowerW);
                     if (!double.IsNaN(s.Gpu.VramUsedMB)) PeakVram = Math.Max(PeakVram, s.Gpu.VramUsedMB);
                     if (!double.IsNaN(s.CpuUsage)) PeakCpu = Math.Max(PeakCpu, s.CpuUsage);
+                    if (!double.IsNaN(s.CpuWatts)) PeakCpuWatts = Math.Max(PeakCpuWatts, s.CpuWatts);
                     PeakRam = Math.Max(PeakRam, s.RamPct);
                 }
                 tick++;

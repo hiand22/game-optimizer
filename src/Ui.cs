@@ -169,8 +169,10 @@ namespace VrOptimizer
                 {
                     int c, mn, mx, df; Nvml.PowerInfo(out c, out mn, out mx, out df);
                     string sc; int ac, dc; CpuBoost.Read(out sc, out ac, out dc);
+                    int fa, fd, fa1, fd1; CpuBoost.ReadSetting(CpuBoost.FreqP, out sc, out fa, out fd); CpuBoost.ReadSetting(CpuBoost.FreqE, out sc, out fa1, out fd1);
                     var o = Overclock.Read();
-                    return string.Format("power={0}W fan={1}% fanKind={2} temp={3} cpuBoost={4}/{5} oc={6:0}/{7:0}", c, Nvml.FanPct(), FanController.Kind, Nvml.TempC(), ac, dc, o.CoreMHz, o.MemMHz);
+                    return string.Format("power={0}W fan={1}% fanKind={2} temp={3} cpuBoost={4}/{5} freqP={8}/{9} freqE={10}/{11} oc={6:0}/{7:0}",
+                        c, Nvml.FanPct(), FanController.Kind, Nvml.TempC(), ac, dc, o.CoreMHz, o.MemMHz, fa, fd, fa1, fd1);
                 };
                 Backup.OverrideDir = Path.Combine(Path.GetTempPath(), "game-optimizer-tune-test");
                 try
@@ -188,6 +190,9 @@ namespace VrOptimizer
                     L("  fixed fan: " + (FanController.Set("fixed", 45) ?? "ok"));
                     Util.Wait(4);
                     L("fixed 45%:   " + state());
+                    Tuning.ManCpu = "4"; Tuning.ManCpuMHz = 3000; Tuning.ManFan = "auto";
+                    Tuning.ApplyMode("manual", (t, k) => L("  [" + k + "] " + t));
+                    L("manual cpu:  " + state() + " watts=" + CpuPower.Watts());
                     Tuning.ResetAll(true, (t, k) => L("  [" + k + "] " + t));
                     Util.Wait(3);
                     string after = state();
@@ -1036,7 +1041,8 @@ namespace VrOptimizer
             gpuCard.GraphMax = 100;
             gpuCard.GraphLabel = "температура за минуту";
 
-            cpuCard.Value = N0(s.CpuUsage, " %") + "   ·   " + (double.IsNaN(s.CpuMHz) ? "—" : (s.CpuMHz / 1000).ToString("0.00") + " ГГц");
+            cpuCard.Value = N0(s.CpuUsage, " %") + "   ·   " + (double.IsNaN(s.CpuMHz) ? "—" : (s.CpuMHz / 1000).ToString("0.00") + " ГГц") +
+                            (double.IsNaN(s.CpuWatts) ? "" : "   ·   " + N0(s.CpuWatts, " Вт"));
             cpuCard.Sub = double.IsNaN(s.CpuTemp) ? (SysMonitor.CpuTempNote ?? "Загрузка · частота") : "Датчик ACPI (материнская плата): " + N0(s.CpuTemp, " °C");
             if (cpuCores == 0)
             {
@@ -1046,6 +1052,7 @@ namespace VrOptimizer
             var cd = new List<string[]>();
             cd.Add(new[] { "Ядер / потоков", (cpuCores > 0 ? cpuCores + " / " : "") + Environment.ProcessorCount });
             cd.Add(new[] { "Базовая частота", N0(s.CpuBaseMHz, " МГц") });
+            if (!double.IsNaN(s.CpuWatts)) cd.Add(new[] { "Мощность", N0(s.CpuWatts, " Вт") + " (максимум " + N0(SysMonitor.PeakCpuWatts, " Вт") + ")" });
             cd.Add(new[] { "Максимум", N0(SysMonitor.PeakCpu, " %") });
             if (s.Cores.Length > 0)
             {
@@ -1293,7 +1300,7 @@ namespace VrOptimizer
             {
                 var parts = new List<string>();
                 if (g.Ok) parts.Add("Видеокарта " + N0(g.Temp, " °C") + ", " + N0(g.Util, " %"));
-                parts.Add("Процессор " + N0(s.CpuUsage, " %"));
+                parts.Add("Процессор " + N0(s.CpuUsage, " %") + (double.IsNaN(s.CpuWatts) ? "" : ", " + N0(s.CpuWatts, " Вт")));
                 parts.Add("ОЗУ " + N0(s.RamPct, " %"));
                 Tile("monitor", string.Join(" · ", parts), Theme.TextSecondary);
                 Tile("memory", "Свободно " + N1(s.RamTotalGB - s.RamUsedGB, "") + " из " + N1(s.RamTotalGB, " ГБ") + (memNote ?? ""), Theme.TextSecondary);
@@ -1535,7 +1542,7 @@ namespace VrOptimizer
         SettingRow modeRow, ocRow, cpuRow;
         Timer tuneTimer;
         GpuOcInfo tuneOc;
-        int tuneCpuBoost = -1;
+        int tuneCpuBoost = -1, tuneCpuFreq = -1;
         bool tuneSlowBusy;
 
         // Несколько кнопок в одной карточке
@@ -1565,6 +1572,8 @@ namespace VrOptimizer
                 int boost = -1;
                 try { oc = Overclock.Read(); } catch { }
                 try { string s; int ac, dc; if (CpuBoost.Read(out s, out ac, out dc)) boost = ac; } catch { }
+                int freq = -1;
+                try { string s; int ac, dc; if (CpuBoost.ReadSetting(CpuBoost.FreqP, out s, out ac, out dc)) freq = ac; } catch { }
                 string cpuName = CpuInfo.Name;
                 try
                 {
@@ -1573,6 +1582,7 @@ namespace VrOptimizer
                         tuneSlowBusy = false;
                         tuneOc = oc;
                         tuneCpuBoost = boost;
+                        tuneCpuFreq = freq;
                         RefreshTuneLive();
                     }));
                 }
@@ -1613,7 +1623,12 @@ namespace VrOptimizer
 
             string cpu = CpuInfo.Name;
             cpuRow.Title = string.IsNullOrEmpty(cpu) ? "Процессор" : "Процессор: " + cpu.Replace("(R)", "").Replace("(TM)", "").Replace("  ", " ");
-            cpuRow.Description = CpuInfo.OcNote(cpu);
+            var cpuNow = new List<string>();
+            double watts = CpuPower.Watts();
+            if (!double.IsNaN(watts)) cpuNow.Add(watts.ToString("0") + " Вт");
+            if (tuneCpuBoost >= 0) cpuNow.Add("турбобуст " + CpuBoost.Name(tuneCpuBoost));
+            if (tuneCpuFreq >= 0) cpuNow.Add(tuneCpuFreq == 0 ? "частота без ограничения" : "частота не выше " + tuneCpuFreq + " МГц");
+            cpuRow.Description = CpuInfo.OcNote(cpu) + (cpuNow.Count > 0 ? "\nСейчас: " + string.Join(", ", cpuNow) + ". Турбобуст (7 режимов) и ограничение частоты — в «Вручную»." : "");
             cpuRow.Invalidate();
             if (currentPage == "oc") content.PerformLayout();
         }
@@ -1686,7 +1701,7 @@ namespace VrOptimizer
                 if (d.ShowDialog(this) != DialogResult.OK) { modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode); return; }
                 int core = d.Core, mem = d.Mem;
                 bool ocChanged = oc != null && oc.Ok && (Math.Abs(oc.CoreMHz - core) >= 1 || Math.Abs(oc.MemMHz - mem) >= 1);
-                Tuning.ManPowerW = d.PowerW; Tuning.ManFan = d.Fan; Tuning.ManFanPct = d.FanPct; Tuning.ManCpu = d.Cpu;
+                Tuning.ManPowerW = d.PowerW; Tuning.ManFan = d.Fan; Tuning.ManFanPct = d.FanPct; Tuning.ManCpu = d.Cpu; Tuning.ManCpuMHz = d.CpuMHz;
                 Busy(delegate
                 {
                     ClearOut();
@@ -1932,7 +1947,11 @@ namespace VrOptimizer
                 Nvml.Ready, Nvml.Name, Nvml.TempC(), Nvml.FanCount, Nvml.FanPct(), Nvml.FanMin(), pwOk, pc, pmn, pmx, pdf));
             string cs; int cac, cdc;
             bool cbOk = CpuBoost.Read(out cs, out cac, out cdc);
-            sb.AppendLine("cpu: " + CpuInfo.Name + " | boost read=" + cbOk + " ac=" + cac + " (" + CpuBoost.Name(cac) + ") dc=" + cdc);
+            CpuPower.Watts(); Util.Wait(1.1);
+            string fs; int fac, fdc;
+            bool fOk = CpuBoost.ReadSetting(CpuBoost.FreqP, out fs, out fac, out fdc);
+            sb.AppendLine("cpu: " + CpuInfo.Name + " | boost read=" + cbOk + " ac=" + cac + " (" + CpuBoost.Name(cac) + ") dc=" + cdc +
+                          " | freq cap read=" + fOk + " " + fac + "/" + fdc + " | watts=" + CpuPower.Watts().ToString("0.0"));
             sb.AppendLine("cpu note: " + CpuInfo.OcNote(CpuInfo.Name));
             sb.AppendLine("cpu note K: " + CpuInfo.OcNote("Intel(R) Core(TM) i7-14700KF CPU @ 3.40GHz").Substring(0, 40) + "… | AMD: " + CpuInfo.OcNote("AMD Ryzen 7 7800X3D").Substring(0, 40) + "…");
             var pr = OcPresets.For(Nvml.Name);
