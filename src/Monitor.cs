@@ -138,7 +138,7 @@ namespace VrOptimizer
         // Понятное название программы (описание из exe, как в диспетчере задач)
         static string Describe(int pid)
         {
-            if (pid == 4) return "Система";
+            if (pid == 4) return Lang.T("Система");
             IntPtr h = OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION
             if (h == IntPtr.Zero) return null;
             try
@@ -534,10 +534,10 @@ namespace VrOptimizer
             Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
             int pad = Ui.Px(18);
             TextRenderer.DrawText(g, Icon, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, Title, Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
+            TextRenderer.DrawText(g, Lang.T(Title), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
             using (var big = new Font(Theme.FontTitle, 18f))
-                TextRenderer.DrawText(g, Value, big, new Point(pad, Ui.Px(46)), Theme.Text, Theme.Card, TextWrap.Flags);
-            TextRenderer.DrawText(g, Sub, Theme.Small, new Point(pad, Ui.Px(78)), Theme.TextDim, Theme.Card, TextWrap.Flags);
+                TextRenderer.DrawText(g, Lang.T(Value), big, new Point(pad, Ui.Px(46)), Theme.Text, Theme.Card, TextWrap.Flags);
+            TextRenderer.DrawText(g, Lang.T(Sub), Theme.Small, new Point(pad, Ui.Px(78)), Theme.TextDim, Theme.Card, TextWrap.Flags);
 
             // график справа (если он есть у этой карточки)
             int gw = Math.Min(Ui.Px(360), Width / 2 - Ui.Px(20)), gh = Ui.Px(62);
@@ -559,7 +559,7 @@ namespace VrOptimizer
                 using (var pen = new Pen(Theme.Accent, Math.Max(1.5f, Ui.Scale * 1.5f))) g.DrawLines(pen, pts.ToArray());
             }
             if (GraphLabel.Length > 0)
-                TextRenderer.DrawText(g, GraphLabel, Theme.Small, new Rectangle(gr.Left, gr.Bottom + Ui.Px(2), gr.Width, Ui.Px(18)), Theme.TextDim, Theme.Card, TextFormatFlags.Right | TextWrap.Flags);
+                TextRenderer.DrawText(g, Lang.T(GraphLabel), Theme.Small, new Rectangle(gr.Left, gr.Bottom + Ui.Px(2), gr.Width, Ui.Px(18)), Theme.TextDim, Theme.Card, TextFormatFlags.Right | TextWrap.Flags);
 
             // подробности
             int top = Ui.Px(104), colW = (Width - pad * 2) / Columns;
@@ -568,9 +568,10 @@ namespace VrOptimizer
                 int c = i % Columns, r = i / Columns;
                 int x = pad + c * colW, y = top + r * Ui.Px(22);
                 var d = Details[i];
-                var lw = TextRenderer.MeasureText(d[0] + ": ", Theme.Small, Size.Empty, TextWrap.Flags).Width;
-                TextRenderer.DrawText(g, d[0] + ": ", Theme.Small, new Point(x, y), Theme.TextDim, Theme.Card, TextWrap.Flags);
-                TextRenderer.DrawText(g, d[1], Theme.Small, new Rectangle(x + lw, y, colW - lw - Ui.Px(6), Ui.Px(20)), Theme.Text, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
+                string k = Lang.T(d[0]) + ": ";
+                var lw = TextRenderer.MeasureText(k, Theme.Small, Size.Empty, TextWrap.Flags).Width;
+                TextRenderer.DrawText(g, k, Theme.Small, new Point(x, y), Theme.TextDim, Theme.Card, TextWrap.Flags);
+                TextRenderer.DrawText(g, Lang.T(d[1]), Theme.Small, new Rectangle(x + lw, y, colW - lw - Ui.Px(6), Ui.Px(20)), Theme.Text, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
             }
         }
     }
@@ -636,8 +637,8 @@ namespace VrOptimizer
             Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
             int pad = Ui.Px(18);
             TextRenderer.DrawText(g, Glyph.Apps, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, "Процессы", Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
-            TextRenderer.DrawText(g, Sub, Theme.Small, new Rectangle(pad, Ui.Px(46), Width - pad * 2, Ui.Px(18)), Theme.TextDim, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, Lang.T("Процессы"), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
+            TextRenderer.DrawText(g, Lang.T(Sub), Theme.Small, new Rectangle(pad, Ui.Px(46), Width - pad * 2, Ui.Px(18)), Theme.TextDim, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
 
             int numW = Ui.Px(108), nameW = Width - pad * 2 - numW * 4;
             int[] xs = { pad, pad + nameW, pad + nameW + numW, pad + nameW + numW * 2, pad + nameW + numW * 3 };
@@ -652,7 +653,7 @@ namespace VrOptimizer
                     int tx = xs[i] + Ui.Px(6), tw = ws[i] - Ui.Px(12);
                     if (tots[i].Length > 0)
                         TextRenderer.DrawText(g, tots[i], big, new Rectangle(tx, HeadTop, tw, Ui.Px(24)), Theme.Text, Theme.Card, align | TextWrap.Flags);
-                    TextRenderer.DrawText(g, Heads[i] + (sel ? (i == 0 ? "  ▲" : "  ▼") : ""), Theme.Small, new Rectangle(tx, HeadTop + Ui.Px(25), tw, Ui.Px(18)),
+                    TextRenderer.DrawText(g, Lang.T(Heads[i]) + (sel ? (i == 0 ? "  ▲" : "  ▼") : ""), Theme.Small, new Rectangle(tx, HeadTop + Ui.Px(25), tw, Ui.Px(18)),
                         sel ? Theme.Accent : Theme.TextDim, Theme.Card, align | TextWrap.Flags);
                 }
             int y = HeadTop + HeadH + Ui.Px(2);
@@ -661,7 +662,7 @@ namespace VrOptimizer
 
             var rows = Sorted();
             if (rows.Count == 0)
-                TextRenderer.DrawText(g, "Собираю данные…", Theme.Small, new Rectangle(pad + Ui.Px(6), y, Width - pad * 2, RowH), Theme.TextDim, Theme.Card, TextFormatFlags.VerticalCenter | TextWrap.Flags);
+                TextRenderer.DrawText(g, Lang.T("Собираю данные…"), Theme.Small, new Rectangle(pad + Ui.Px(6), y, Width - pad * 2, RowH), Theme.TextDim, Theme.Card, TextFormatFlags.VerticalCenter | TextWrap.Flags);
             foreach (var row in rows)
             {
                 bool game = GamePids.Count > 0 && row.Pids.Any(GamePids.Contains);
@@ -684,7 +685,7 @@ namespace VrOptimizer
             Color bg = lit ? Theme.Blend(Theme.Card, Theme.Accent, (float)(0.10 + 0.35 * heat)) : Theme.Card;
             var r = new Rectangle(x + Ui.Px(2), y + Ui.Px(1), w - Ui.Px(4), RowH - Ui.Px(2));
             if (lit) using (var b = new SolidBrush(bg)) g.FillRectangle(b, r);
-            TextRenderer.DrawText(g, text, Theme.Small, new Rectangle(r.X + Ui.Px(4), r.Y, r.Width - Ui.Px(8), r.Height), Theme.Text, bg,
+            TextRenderer.DrawText(g, Lang.T(text), Theme.Small, new Rectangle(r.X + Ui.Px(4), r.Y, r.Width - Ui.Px(8), r.Height), Theme.Text, bg,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextWrap.Flags);
         }
     }

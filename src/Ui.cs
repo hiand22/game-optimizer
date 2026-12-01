@@ -19,6 +19,9 @@ namespace VrOptimizer
         static int Main(string[] args)
         {
             Native.HardenDllSearch();
+            Lang.Load();
+            int li = Array.IndexOf(args, "--lang");   // для проверки: показать другой язык, не меняя настройку
+            if (li >= 0 && li + 1 < args.Length && Lang.Codes.Contains(args[li + 1])) Lang.Code = args[li + 1];
             string selfTestOut = null, shotsDir = null, updateTest = null, updateTestDone = null, onlineTest = null;
             int waitPid = 0;
             for (int i = 0; i < args.Length; i++)
@@ -299,8 +302,8 @@ namespace VrOptimizer
 
         static void ShowCrash(Exception ex)
         {
-            var r = MessageBox.Show("Что-то пошло не так: " + ex.Message + "\n\nОтправить отчёт разработчику, чтобы ошибку исправили? " +
-                "Сначала покажу, что в нём (личных данных там нет).", "Игровой оптимизатор", MessageBoxButtons.YesNo, MessageBoxIcon.Error);
+            var r = MessageBox.Show(Lang.T("Что-то пошло не так:") + " " + ex.Message + "\n\n" + Lang.T("Отправить отчёт разработчику, чтобы ошибку исправили? Сначала покажу, что в нём (личных данных там нет)."),
+                Lang.T("Игровой оптимизатор"), MessageBoxButtons.YesNo, MessageBoxIcon.Error);
             if (r == DialogResult.Yes) { try { Report.ShowDialog(null, null); } catch { } }
         }
 
@@ -365,7 +368,7 @@ namespace VrOptimizer
                 if (System.Threading.EventWaitHandle.TryOpenExisting(ShowEvent, out ev)) { ev.Set(); ev.Dispose(); return; }
             }
             catch { }
-            MessageBox.Show("«Игровой оптимизатор» уже открыт — посмотри на панели задач.", "Игровой оптимизатор", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(Lang.T("«Игровой оптимизатор» уже открыт — посмотри на панели задач."), Lang.T("Игровой оптимизатор"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -446,6 +449,7 @@ namespace VrOptimizer
         public static List<int> Show(IWin32Window owner, string title, string text, IList<string> items, IList<bool> checks,
                                      string goText, string goColor, string emptyText, int width)
         {
+            title = Lang.T(title); text = Lang.T(text); goText = Lang.T(goText); emptyText = Lang.T(emptyText);
             using (var dlg = new Form())
             {
                 dlg.Text = title;
@@ -492,7 +496,7 @@ namespace VrOptimizer
                 clb.Font = new Font(Theme.FontText, 11f);
                 Native.DarkControl(clb);
                 for (int i = 0; i < items.Count; i++)
-                    clb.Items.Add(items[i], checks != null && i < checks.Count && checks[i]);
+                    clb.Items.Add(Lang.T(items[i]), checks != null && i < checks.Count && checks[i]);
                 if (items.Count == 0) { clb.Items.Add(emptyText); clb.Enabled = false; }
                 card.Controls.Add(clb);
                 layout.Controls.Add(card, 0, 1);
@@ -568,7 +572,7 @@ namespace VrOptimizer
         public MainForm(bool justUpdated = false)
         {
             this.justUpdated = justUpdated;
-            Text = "Игровой оптимизатор";
+            Text = Lang.T("Игровой оптимизатор");
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Bg;
@@ -618,8 +622,8 @@ namespace VrOptimizer
                 pic.Bounds = new Rectangle(Ui.Px(8), Ui.Px(15), Ui.Px(36), Ui.Px(36));
                 head.Controls.Add(pic);
             }
-            var t1 = new Label { Text = "Игровой оптимизатор", Font = new Font(Theme.FontSemi, 11.5f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(52), Ui.Px(14)) };
-            var t2 = new Label { Text = "Ускорение ПК для игр и VR", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(53), Ui.Px(38)) };
+            var t1 = new Label { Text = Lang.T("Игровой оптимизатор"), Font = new Font(Theme.FontSemi, 11.5f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(52), Ui.Px(14)) };
+            var t2 = new Label { Text = Lang.T("Ускорение ПК для игр и VR"), Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(53), Ui.Px(38)) };
             head.Controls.Add(t1);
             head.Controls.Add(t2);
             side.Controls.Add(head);
@@ -634,6 +638,7 @@ namespace VrOptimizer
             AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");
             AddNav(side, Glyph.View, "VR", "vr");
             AddNav(side, Glyph.History, "Откат и обновления", "restore");
+            AddNav(side, "", "Настройки", "settings");
 
             bool admin = Util.IsAdmin();
             var adm = new TextLabel
@@ -690,7 +695,7 @@ namespace VrOptimizer
             pageTitle = new Label { Font = Theme.Title, ForeColor = Theme.Text, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, BackColor = Theme.Bg };
             stack = new StackPanel();
             Native.DarkControl(stack);   // тёмная полоса прокрутки
-            resultTitle = new Label { Text = "Результат", Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = false, TextAlign = ContentAlignment.BottomLeft, BackColor = Theme.Bg };
+            resultTitle = new Label { Text = Lang.T("Результат"), Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = false, TextAlign = ContentAlignment.BottomLeft, BackColor = Theme.Bg };
             resultCard = new Card();
             resultCard.Padding = new Padding(Ui.Px(20), Ui.Px(14), Ui.Px(8), Ui.Px(14));
             rtb = new RichTextBox();
@@ -1225,7 +1230,7 @@ namespace VrOptimizer
                 new SettingRow(Glyph.Info, "Сколько можно разогнать",
                     "Текущий разгон, пределы драйвера, запас по мощности и температуре и что держат такие же карты у других. Ничего не меняет.",
                     Pair(Btn("Показать", false, delegate { Busy(delegate { ClearOut(); Overclock.ShowStatus(); }); }),
-                         Btn("Безопасно ли?", false, delegate { MessageBox.Show(this, Overclock.HowItWorks, "Разгон видеокарты", MessageBoxButtons.OK, MessageBoxIcon.Information); }))),
+                         Btn("Безопасно ли?", false, delegate { MessageBox.Show(this, Lang.T(Overclock.HowItWorks), Lang.T("Разгон видеокарты"), MessageBoxButtons.OK, MessageBoxIcon.Information); }))),
                 cpuRow,
                 new SettingRow(Glyph.History, "Сбросить к заводским",
                     "Разгон 0, мощность и вентиляторы — заводские, турбобуст — как был. Разгон сбрасывает и перезагрузка.",
@@ -1250,6 +1255,18 @@ namespace VrOptimizer
                 new SettingRow(Glyph.Display, "Настройки видеокарты",
                     "Электропитание, задержка, качество текстур, V-Sync и DLSS 4.5 — каждая настройка отдельно, с подсказками и готовыми профилями.",
                     Btn("Открыть настройки…", true, StartNvidia))
+            };
+
+            // Настройки: язык интерфейса
+            var langBox = new NoWheelCombo { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(200) };
+            Native.DarkControl(langBox, "DarkMode_CFD");
+            langBox.Items.AddRange(Lang.Names);
+            langBox.SelectedIndex = Math.Max(0, Array.IndexOf(Lang.Codes, Lang.Code));
+            langBox.SelectedIndexChanged += delegate { ChangeLanguage(Lang.Codes[Math.Max(0, langBox.SelectedIndex)]); };
+            pageTitles["settings"] = "Настройки";
+            pages["settings"] = new Control[] {
+                new SettingRow("", "Язык", "Язык интерфейса программы. После выбора программа перезапустится.", langBox),
+                new SettingRow(Glyph.Info, "Перевод", "Основной интерфейс переведён. Подробные отчёты в «Результате» и подсказки к настройкам NVIDIA пока частично на русском — переведу в следующих версиях.", null)
             };
 
             updBtn = Btn("Проверить обновления", false, OnUpdateButton);
@@ -1462,8 +1479,8 @@ namespace VrOptimizer
             var panel = new Panel { Size = new Size(Ui.Px(300), Ui.Px(34)), BackColor = Theme.Card };
             var cb = new NoWheelCombo { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(250) };
             Native.DarkControl(cb, "DarkMode_CFD");
-            cb.Items.Add("Авто — " + Profiles.KindNames[g.Kind]);
-            cb.Items.Add("Качество"); cb.Items.Add("Максимум FPS"); cb.Items.Add("VR"); cb.Items.Add("Выключен");
+            cb.Items.Add(Lang.T("Авто — " + Profiles.KindNames[g.Kind]));
+            cb.Items.Add(Lang.T("Качество")); cb.Items.Add(Lang.T("Максимум FPS")); cb.Items.Add("VR"); cb.Items.Add(Lang.T("Выключен"));
             int idx = Array.IndexOf(Profiles.ChoiceKeys, g.Profile ?? "auto");
             cb.SelectedIndex = idx < 0 ? 0 : idx;
             cb.Location = new Point(0, Math.Max(0, (panel.Height - cb.Height) / 2));
@@ -1482,7 +1499,7 @@ namespace VrOptimizer
             };
             help.Click += delegate
             {
-                MessageBox.Show(this, Profiles.AdviceText(g, foundTier), "Советы: " + g.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, Lang.T(Profiles.AdviceText(g, foundTier)), Lang.T("Советы: " + g.Name), MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             return row;
         }
@@ -1511,6 +1528,22 @@ namespace VrOptimizer
         void OpenReport() { Report.ShowDialog(this, rtb.Text); }
 
         bool noSideEffects;   // снимки окна для проверки — ничего не включать
+
+        // Сменить язык: запоминаем и перезапускаем программу (так все надписи и размеры кнопок пересчитаются)
+        void ChangeLanguage(string code)
+        {
+            if (code == Lang.Code || noSideEffects) return;
+            Lang.Save(code);
+            try
+            {
+                int pid;
+                using (var me = Process.GetCurrentProcess()) pid = me.Id;
+                Process.Start(new ProcessStartInfo(Application.ExecutablePath, (Util.IsAdmin() ? "--elevated " : "") + "--wait-pid " + pid)
+                    { UseShellExecute = true, WorkingDirectory = Updater.Dir });
+                Close();
+            }
+            catch (Exception ex) { ErrorLog.Write("смена языка", ex); ShowMsg("Не получилось перезапустить: " + ex.Message); }
+        }
         bool monPaused;       // окно свёрнуто — сбор показателей для экрана остановлен
 
         void OfferMove()
@@ -1603,7 +1636,7 @@ namespace VrOptimizer
             if (fan >= 0) live.Add("вентилятор " + fan + " %" + (FanController.Kind == "auto" ? " (авто)" : " (программа)"));
             int cur, mn, mx, df;
             if (Nvml.PowerInfo(out cur, out mn, out mx, out df)) live.Add("до " + cur + " Вт");
-            if (tuneCpuBoost >= 0) live.Add("турбобуст " + CpuBoost.Name(tuneCpuBoost));
+            if (tuneCpuBoost >= 0) live.Add("CPU Boost " + CpuBoost.Name(tuneCpuBoost));
             modeRow.Description = Tuning.Describe(Tuning.Mode) +
                 (live.Count > 0 ? "\nСейчас: " + string.Join(", ", live) + "." : "") +
                 (Tuning.AfterburnerRunning ? "\n⚠ Работает MSI Afterburner — он перебивает разгон и вентиляторы. Закрой его." : "");
@@ -1626,9 +1659,9 @@ namespace VrOptimizer
             var cpuNow = new List<string>();
             double watts = CpuPower.Watts();
             if (!double.IsNaN(watts)) cpuNow.Add(watts.ToString("0") + " Вт");
-            if (tuneCpuBoost >= 0) cpuNow.Add("турбобуст " + CpuBoost.Name(tuneCpuBoost));
+            if (tuneCpuBoost >= 0) cpuNow.Add("CPU Boost " + CpuBoost.Name(tuneCpuBoost));
             if (tuneCpuFreq >= 0) cpuNow.Add(tuneCpuFreq == 0 ? "частота без ограничения" : "частота не выше " + tuneCpuFreq + " МГц");
-            cpuRow.Description = CpuInfo.OcNote(cpu) + (cpuNow.Count > 0 ? "\nСейчас: " + string.Join(", ", cpuNow) + ". Турбобуст (7 режимов) и ограничение частоты — в «Вручную»." : "");
+            cpuRow.Description = CpuInfo.OcNote(cpu) + (cpuNow.Count > 0 ? "\nСейчас: " + string.Join(", ", cpuNow) + ".\nТурбобуст (7 режимов) и ограничение частоты — в «Вручную»." : "");
             cpuRow.Invalidate();
             if (currentPage == "oc") content.PerformLayout();
         }
@@ -1751,7 +1784,7 @@ namespace VrOptimizer
             if (key == "monitor") { RefreshMonitor(); monTimer.Start(); }
             if (key == "home") { RefreshHubLive(); RefreshHubSlow(false); hubTimer.Start(); }
             if (key == "profiles") { pages[key] = ProfilesPage(); RefreshSessionRow(); }
-            pageTitle.Text = pageTitles[key];
+            pageTitle.Text = Lang.T(pageTitles[key]);
             stack.SuspendLayout();
             stack.Controls.Clear();
             stack.Controls.AddRange(pages[key]);
@@ -1764,6 +1797,7 @@ namespace VrOptimizer
         // ---------- вывод в «Результат»
         void WriteLine(string text, string kind)
         {
+            text = Lang.T(text);
             if (kind == "head" && rtb.TextLength > 0) rtb.AppendText("\n");
             string prefix = kind == "ok" ? "✔  " : kind == "warn" ? "⚠  " : kind == "bad" ? "✖  " : kind == "tip" ? "→  " : "";
             Color color;
@@ -1817,12 +1851,12 @@ namespace VrOptimizer
 
         void ShowMsg(string text)
         {
-            MessageBox.Show(this, text, "Игровой оптимизатор", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, Lang.T(text), Lang.T("Игровой оптимизатор"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         bool AskYesNo(string text)
         {
-            return MessageBox.Show(this, text, "Игровой оптимизатор", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+            return MessageBox.Show(this, Lang.T(text), Lang.T("Игровой оптимизатор"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         }
 
         // ---------- действия
@@ -2064,7 +2098,7 @@ namespace VrOptimizer
             Show();
             Application.DoEvents();
             GamesReady(Profiles.FindGames(), Profiles.GetTier(), false);
-            foreach (var key in new[] { "home", "monitor", "boost", "prep", "profiles", "memory", "nvidia", "oc", "vr", "restore" })
+            foreach (var key in new[] { "home", "monitor", "boost", "prep", "profiles", "memory", "nvidia", "oc", "vr", "restore", "settings" })
             {
                 ShowPage(key);
                 Application.DoEvents();

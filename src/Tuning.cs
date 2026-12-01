@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -248,27 +248,27 @@ namespace VrOptimizer
 
         // Варианты для выпадающего списка (как в G-Helper)
         public static readonly string[] Titles = {
-            "Выключен — тихо и холодно, но медленнее",
-            "Включён — обычный",
-            "Агрессивный — максимум частоты (для игр)",
-            "Экономный — включается реже",
-            "Экономный агрессивный",
-            "Агрессивный, если гарантирован",
-            "Экономный агрессивный, если гарантирован"
+            "Disabled — тихо и холодно, но медленнее",
+            "Enabled — обычный",
+            "Aggressive — максимум частоты (для игр)",
+            "Efficient Enabled — включается реже",
+            "Efficient Aggressive — экономно, но быстро",
+            "Aggressive at Guaranteed — агрессивный, если гарантирован",
+            "Efficient Aggressive at Guaranteed — экономный агрессивный, если гарантирован"
         };
 
         public static string Name(int v)
         {
             switch (v)
             {
-                case 0: return "выключен";
-                case 1: return "включён";
-                case 2: return "агрессивный";
-                case 3: return "экономный";
-                case 4: return "экономный агрессивный";
-                case 5: return "агрессивный (если гарантирован)";
-                case 6: return "экономный агрессивный (если гарантирован)";
-                default: return "неизвестно";
+                case 0: return "Disabled";
+                case 1: return "Enabled";
+                case 2: return "Aggressive";
+                case 3: return "Efficient Enabled";
+                case 4: return "Efficient Aggressive";
+                case 5: return "Aggressive at Guaranteed";
+                case 6: return "Efficient Aggressive at Guaranteed";
+                default: return "Unknown";
             }
         }
     }
@@ -452,8 +452,8 @@ namespace VrOptimizer
         public static string CpuText(string cpu, int mhz)
         {
             int v = CpuVal(cpu);
-            string s = v < 0 ? "турбобуст как в Windows" : v == 0 ? "турбобуст выключен — холоднее и тише, но медленнее" : "турбобуст «" + CpuBoost.Name(v) + "»";
-            return s + (mhz > 0 ? ", частота не выше " + mhz + " МГц" : "");
+            string s = v < 0 ? "CPU Boost: Default" : "CPU Boost: " + CpuBoost.Name(v) + (v == 0 ? " " + Lang.T("(холоднее и тише, но медленнее)") : "");
+            return s + (mhz > 0 ? ", " + Lang.T("частота не выше " + mhz + " МГц") : "");
         }
 
         static string FanShort(string fan, int pct)
@@ -470,8 +470,8 @@ namespace VrOptimizer
         static string CpuShort(string cpu, int mhz)
         {
             int v = CpuVal(cpu);
-            string s = v < 0 ? "турбобуст как в Windows" : v == 0 ? "без турбобуста" : v == 2 ? "агрессивный турбобуст" : "турбобуст «" + CpuBoost.Name(v) + "»";
-            return s + (mhz > 0 ? ", до " + mhz + " МГц" : "");
+            string s = v < 0 ? "CPU Boost: Default" : "CPU Boost: " + CpuBoost.Name(v);
+            return s + (mhz > 0 ? ", " + Lang.T("не выше " + mhz + " МГц") : "");
         }
 
         // Что режим сделает на этом компьютере (коротко)
@@ -490,7 +490,7 @@ namespace VrOptimizer
                 case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для работы и кино — в тяжёлых играх FPS ниже.";
                 case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для тяжёлых игр и VR.";
                 case "manual": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ".";
-                default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "турбобуст как в Windows.";
+                default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "CPU Boost: Default.";
             }
         }
 
@@ -729,7 +729,7 @@ namespace VrOptimizer
 
         public TuneDialog(GpuOcInfo oc, OcPreset preset, string gpuName)
         {
-            Text = "Разгон и охлаждение — вручную";
+            Text = Lang.T("Разгон и охлаждение — вручную");
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -751,42 +751,42 @@ namespace VrOptimizer
             Head(layout, "Разгон видеокарты" + (gpuName != null ? " · " + gpuName : ""), W);
             Note(layout, preset.Family + ": по отзывам владельцев (обзоры, Reddit, форумы) обычно держат " + preset.Typical +
                 ". Напряжение программа не трогает. Разгон действует до перезагрузки.", W);
-            sCore = SliderRow(layout, "Ядро", hasOc ? (int)Math.Max(oc.CoreMinMHz, -300) : 0, hasOc ? (int)Math.Min(oc.CoreMaxMHz, 600) : 0, 5,
+            sCore = SliderRow(layout, "Core Clock", hasOc ? (int)Math.Max(oc.CoreMinMHz, -300) : 0, hasOc ? (int)Math.Min(oc.CoreMaxMHz, 600) : 0, 5,
                 hasOc ? (int)Math.Round(oc.CoreMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", W);
-            sMem = SliderRow(layout, "Память", hasOc ? (int)Math.Max(oc.MemMinMHz, -500) : 0, hasOc ? (int)oc.MemMaxMHz : 0, 50,
+            sMem = SliderRow(layout, "Memory Clock", hasOc ? (int)Math.Max(oc.MemMinMHz, -500) : 0, hasOc ? (int)oc.MemMaxMHz : 0, 50,
                 hasOc ? (int)Math.Round(oc.MemMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", W);
             sCore.Enabled = sMem.Enabled = hasOc;
 
             // Мощность
-            Head(layout, "Мощность видеокарты", W);
+            Head(layout, "Мощность видеокарты (Power Limit)", W);
             Note(layout, hasPw ? (mx <= df ? "Выше заводских " + df + " Вт эта карта не даёт — можно только снизить: тише и холоднее, FPS чуть ниже."
                                            : "Заводская — " + df + " Вт, можно от " + mn + " до " + mx + " Вт.")
                                : "Недоступно для этой видеокарты.", W);
-            sPower = SliderRow(layout, "Лимит", hasPw ? mn : 0, hasPw ? mx : 0, 5, hasPw ? (Tuning.ManPowerW > 0 ? Tuning.ManPowerW : cur) : 0,
+            sPower = SliderRow(layout, "Power Limit", hasPw ? mn : 0, hasPw ? mx : 0, 5, hasPw ? (Tuning.ManPowerW > 0 ? Tuning.ManPowerW : cur) : 0,
                 v => v + " Вт" + (hasPw && df > 0 ? " (" + Math.Round(v * 100.0 / df) + " %)" : ""), W);
             sPower.Enabled = hasPw;
 
             // Вентиляторы
-            Head(layout, "Вентиляторы видеокарты", W);
+            Head(layout, "Вентиляторы видеокарты (Fan Control)", W);
             Note(layout, hasFan ? "Кривая работает, пока программа открыта (можно свернуть). Страховка: при 80 °C — не меньше 75 %, при 85 °C — всегда 100 %."
                                 : "Недоступно для этой видеокарты.", W);
-            cFan = Combo(layout, new[] { "Автоматика производителя", "Тихая кривая", "Турбо-кривая", "Постоянные обороты" }, Array.IndexOf(FanKeys, Tuning.ManFan), W);
-            sFan = SliderRow(layout, "Обороты", hasFan ? Nvml.FanMin() : 30, 100, 5, Tuning.ManFanPct, v => v + " %", W);
+            cFan = Combo(layout, new[] { "Auto — автоматика производителя", "Fan Curve: Silent — тихая", "Fan Curve: Turbo — громче, холоднее", "Fixed Speed — постоянные обороты" }, Array.IndexOf(FanKeys, Tuning.ManFan), W);
+            sFan = SliderRow(layout, "Fan Speed", hasFan ? Nvml.FanMin() : 30, 100, 5, Tuning.ManFanPct, v => v + " %", W);
             cFan.Enabled = hasFan;
             Action syncFan = delegate { sFan.Enabled = hasFan && cFan.SelectedIndex == 3; };
             cFan.SelectedIndexChanged += delegate { syncFan(); };
             syncFan();
 
             // Процессор
-            Head(layout, "Процессор", W);
+            Head(layout, "Процессор (CPU Boost)", W);
             Note(layout, CpuInfo.Name + ". " + CpuInfo.OcNote(CpuInfo.Name), W);
-            var cpuItems = new List<string> { "Турбобуст как в Windows (не менять)" };
+            var cpuItems = new List<string> { "Default — как в Windows (не менять)" };
             cpuItems.AddRange(CpuBoost.Titles);
             cCpu = Combo(layout, cpuItems.ToArray(), Tuning.CpuVal(Tuning.ManCpu) + 1, W);
             double watts = CpuPower.Watts();
             Note(layout, "Ватты процессора (PL1/PL2) у настольных Intel меняются только в BIOS или Intel XTU. Здесь можно ограничить частоту — " +
                          "это тоже снижает ватты, температуру и шум." + (double.IsNaN(watts) ? "" : " Сейчас процессор берёт " + Math.Round(watts) + " Вт."), W);
-            sCpuMHz = SliderRow(layout, "Частота не выше", 1500, NoCap, 100, Tuning.ManCpuMHz > 0 ? Tuning.ManCpuMHz : NoCap,
+            sCpuMHz = SliderRow(layout, "Max CPU Frequency", 1500, NoCap, 100, Tuning.ManCpuMHz > 0 ? Tuning.ManCpuMHz : NoCap,
                 v => v >= NoCap ? "без ограничения" : v + " МГц", W);
 
             var row = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(Ui.Px(22), Ui.Px(10), Ui.Px(22), Ui.Px(16)), BackColor = Theme.Bg };
@@ -826,13 +826,13 @@ namespace VrOptimizer
         static FluentSlider SliderRow(Control parent, string title, int min, int max, int step, int value, Func<int, string> fmt, int w)
         {
             var head = new Panel { Size = new Size(w, Ui.Px(24)), BackColor = Theme.Bg, Margin = new Padding(0, Ui.Px(6), 0, 0) };
-            var l1 = new Label { Text = title, Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, Location = new Point(0, Ui.Px(2)) };
+            var l1 = new Label { Text = Lang.T(title), Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, Location = new Point(0, Ui.Px(2)) };
             var l2 = new Label { Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Bounds = new Rectangle(w - Ui.Px(220), 0, Ui.Px(220), Ui.Px(24)) };
             head.Controls.Add(l1); head.Controls.Add(l2);
             var s = new FluentSlider { Width = w, Margin = new Padding(0) };
             s.Setup(min, max, step, value);
-            l2.Text = fmt(s.Value);
-            s.ValueChanged += delegate { l2.Text = fmt(s.Value); };
+            l2.Text = Lang.T(fmt(s.Value));
+            s.ValueChanged += delegate { l2.Text = Lang.T(fmt(s.Value)); };
             parent.Controls.Add(head);
             parent.Controls.Add(s);
             return s;
@@ -842,7 +842,7 @@ namespace VrOptimizer
         {
             var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(360), Margin = new Padding(0, Ui.Px(6), 0, Ui.Px(2)) };
             Native.DarkControl(cb, "DarkMode_CFD");
-            cb.Items.AddRange(items);
+            cb.Items.AddRange(items.Select(x => (object)Lang.T(x)).ToArray());
             cb.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, index));
             parent.Controls.Add(cb);
             return cb;
@@ -856,7 +856,7 @@ namespace VrOptimizer
 
         public ButtonsDialog(string title, string text, string[] buttons, int accent)
         {
-            Text = title;
+            Text = Lang.T(title);
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;

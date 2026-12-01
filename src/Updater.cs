@@ -346,7 +346,7 @@ namespace VrOptimizer
         {
             this.waitPid = waitPid;
             this.external = external;
-            Text = "Обновление: Игровой оптимизатор";
+            Text = Lang.T("Обновление: Игровой оптимизатор");
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ShowInTaskbar = true;
@@ -356,10 +356,10 @@ namespace VrOptimizer
             Size = new Size(Ui.Px(440), Ui.Px(184));
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            var title = new Label { Text = "Идёт обновление", Font = new Font(Theme.FontTitle, 16f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(28), Ui.Px(24)), BackColor = Theme.Bg };
-            var sub = new Label { Text = "Игровой оптимизатор " + (version ?? BuildInfo.Version) + " · пожалуйста, подождите", Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, Location = new Point(Ui.Px(29), Ui.Px(62)), BackColor = Theme.Bg };
+            var title = new Label { Text = Lang.T("Идёт обновление"), Font = new Font(Theme.FontTitle, 16f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(28), Ui.Px(24)), BackColor = Theme.Bg };
+            var sub = new Label { Text = Lang.T("Игровой оптимизатор") + " " + (version ?? BuildInfo.Version) + " · " + Lang.T("пожалуйста, подождите"), Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, Location = new Point(Ui.Px(29), Ui.Px(62)), BackColor = Theme.Bg };
             progress = new ProgressLine { Bounds = new Rectangle(Ui.Px(28), Ui.Px(104), Ui.Px(384), Ui.Px(4)) };
-            status = new Label { Text = "Подготовка…", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(28), Ui.Px(124)), BackColor = Theme.Bg };
+            status = new Label { Text = Lang.T("Подготовка…"), Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(28), Ui.Px(124)), BackColor = Theme.Bg };
             detail = new Label { Text = "", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, TextAlign = ContentAlignment.TopRight, Bounds = new Rectangle(Ui.Px(212), Ui.Px(124), Ui.Px(200), Ui.Px(20)), BackColor = Theme.Bg };
             Controls.Add(title);
             Controls.Add(sub);
@@ -378,7 +378,7 @@ namespace VrOptimizer
         {
             if (IsDisposed) return;
             if (InvokeRequired) { try { BeginInvoke(new Action<string>(SetStatus), text); } catch { } return; }
-            status.Text = text;
+            status.Text = Lang.T(text);
         }
 
         // Доля 0..1 (или -1 — бегущая полоса) и подпись вида «12,3 из 40,0 МБ · 5,1 МБ/с»
@@ -387,7 +387,7 @@ namespace VrOptimizer
             if (IsDisposed) return;
             if (InvokeRequired) { try { BeginInvoke(new Action<double, string>(SetProgress), fraction, text); } catch { } return; }
             progress.Value = fraction;
-            detail.Text = text ?? "";
+            detail.Text = Lang.T(text ?? "");
         }
 
         public void CloseSafe()

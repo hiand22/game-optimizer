@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -132,7 +132,7 @@ namespace VrOptimizer
         public ReportDialog(string reportText)
         {
             report = reportText;
-            Text = "Сообщить о проблеме";
+            Text = Lang.T("Сообщить о проблеме");
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
@@ -197,7 +197,7 @@ namespace VrOptimizer
             Shown += delegate { box.SelectionStart = 0; box.SelectionLength = 0; ActiveControl = close; };
         }
 
-        void Say(string text, MessageBoxIcon icon) { MessageBox.Show(this, text, Text, MessageBoxButtons.OK, icon); }
+        void Say(string text, MessageBoxIcon icon) { MessageBox.Show(this, Lang.T(text), Text, MessageBoxButtons.OK, icon); }
 
         void SendOnline()
         {

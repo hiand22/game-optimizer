@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -264,11 +264,11 @@ namespace VrOptimizer
         // ---------- удаление (запускается из «Установленных приложений»: GameOptimizer.exe --uninstall)
         public static void UninstallInteractive()
         {
-            var r = MessageBox.Show("Удалить «Игровой оптимизатор»?\n\nПеред удалением программа вернёт настройки Windows и NVIDIA, которые она меняла.",
+            var r = MessageBox.Show(Lang.T("Удалить «Игровой оптимизатор»?\n\nПеред удалением программа вернёт настройки Windows и NVIDIA, которые она меняла."),
                 AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (r != DialogResult.Yes) return;
             string note = UninstallCore(Application.ExecutablePath, true);
-            MessageBox.Show("«Игровой оптимизатор» удалён." + note, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(Lang.T("«Игровой оптимизатор» удалён.") + Lang.T(note), Lang.T(AppName), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         // Возвращает примечание для человека (пусто — всё хорошо)
@@ -329,7 +329,7 @@ namespace VrOptimizer
 
         public SetupForm()
         {
-            Text = "Установка: " + Install.AppName;
+            Text = Lang.T("Установка: " + Install.AppName);
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -347,8 +347,8 @@ namespace VrOptimizer
 
             if (appIcon != null)
                 Controls.Add(new PictureBox { Image = new Icon(appIcon, Ui.Px(48), Ui.Px(48)).ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(pad, Ui.Px(26), Ui.Px(52), Ui.Px(52)) });
-            Controls.Add(new Label { Text = Install.AppName, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(pad + Ui.Px(66), Ui.Px(24)), BackColor = Theme.Bg });
-            Controls.Add(new Label { Text = "Версия " + BuildInfo.Version + " · установка", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(pad + Ui.Px(68), Ui.Px(62)), BackColor = Theme.Bg });
+            Controls.Add(new Label { Text = Lang.T(Install.AppName), Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(pad + Ui.Px(66), Ui.Px(24)), BackColor = Theme.Bg });
+            Controls.Add(new Label { Text = Lang.T("Версия " + BuildInfo.Version + " · установка"), Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(pad + Ui.Px(68), Ui.Px(62)), BackColor = Theme.Bg });
 
             var desc = new TextLabel
             {
@@ -372,7 +372,7 @@ namespace VrOptimizer
 
             // папка установки
             var folder = new Card { Bounds = new Rectangle(pad, Ui.Px(178), w, Ui.Px(74)) };
-            folder.Controls.Add(new Label { Text = "Папка установки", Font = Theme.Body, ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(18), Ui.Px(14)), BackColor = Theme.Card });
+            folder.Controls.Add(new Label { Text = Lang.T("Папка установки"), Font = Theme.Body, ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(18), Ui.Px(14)), BackColor = Theme.Card });
             pathLabel = new TextLabel { Text = dir, Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, Bounds = new Rectangle(Ui.Px(18), Ui.Px(40), w - Ui.Px(170), Ui.Px(20)), BackColor = Theme.Card };
             folder.Controls.Add(pathLabel);
             btnChange = new RoundButton { Accent = false, Text = "Изменить…", Bounds = new Rectangle(w - Ui.Px(140), Ui.Px(20), Ui.Px(122), Ui.Px(34)) };
@@ -517,6 +517,9 @@ namespace VrOptimizer
         static int Main(string[] args)
         {
             Native.HardenDllSearch();
+            Lang.Load();
+            int li = Array.IndexOf(args, "--lang");
+            if (li >= 0 && li + 1 < args.Length && Lang.Codes.Contains(args[li + 1])) Lang.Code = args[li + 1];
             try { Native.SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -561,7 +564,7 @@ namespace VrOptimizer
                 try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" }); }
                 catch
                 {
-                    MessageBox.Show("Без прав администратора установить нельзя: программа ставится в Program Files, чтобы её файл нельзя было подменить.\n\nЗапусти установщик ещё раз и нажми «Да».",
+                    MessageBox.Show(Lang.T("Без прав администратора установить нельзя: программа ставится в Program Files, чтобы её файл нельзя было подменить.\n\nЗапусти установщик ещё раз и нажми «Да»."),
                         "Установка: " + Install.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 return 0;

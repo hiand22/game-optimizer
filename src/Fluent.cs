@@ -153,12 +153,12 @@ namespace VrOptimizer
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             TextRenderer.DrawText(g, Glyph.Chevron, Theme.IconsSmall, new Rectangle(Width - pad - Ui.Px(16), Ui.Px(12), Ui.Px(16), Ui.Px(30)), Theme.TextDim, fill,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, Title, Theme.Semibold, new Rectangle(pad + Ui.Px(32), Ui.Px(12), Width - pad * 2 - Ui.Px(52), Ui.Px(30)), fg, fill,
+            TextRenderer.DrawText(g, Lang.T(Title), Theme.Semibold, new Rectangle(pad + Ui.Px(32), Ui.Px(12), Width - pad * 2 - Ui.Px(52), Ui.Px(30)), fg, fill,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextWrap.Flags);
             if (Status.Length > 0)
             {
                 int tw = Width - pad * 2;
-                var lines = TextWrap.Wrap(Status, Theme.Small, tw).Split('\n');
+                var lines = TextWrap.Wrap(Lang.T(Status), Theme.Small, tw).Split('\n');
                 string two = string.Join("\n", lines.Take(2));
                 if (lines.Length > 2) two = two.TrimEnd('.', ',', ' ') + "…";
                 TextWrap.Draw(g, two, Theme.Small, new Rectangle(pad, Ui.Px(48), tw + Ui.Px(4), Height - Ui.Px(52)), Enabled ? StatusColor : Theme.TextDim, fill);
@@ -237,7 +237,7 @@ namespace VrOptimizer
             BackColor = Theme.Card;
             Cursor = Cursors.Hand;
             int w = 0;
-            foreach (var s in items) w = Math.Max(w, TextRenderer.MeasureText(s, Font).Width);
+            foreach (var s in items) w = Math.Max(w, TextRenderer.MeasureText(Lang.T(s), Font).Width);
             Size = new Size((w + Ui.Px(26)) * items.Length + Ui.Px(8), Ui.Px(36));
         }
 
@@ -275,7 +275,7 @@ namespace VrOptimizer
                 else if (i == hover && Enabled) bg = Theme.ControlHover;
                 if (bg != Theme.Control)
                     using (var p = Theme.Round(new RectangleF(r.X + 1, r.Y, r.Width - 2, r.Height), Ui.Px(4))) using (var b = new SolidBrush(bg)) g.FillPath(b, p);
-                TextRenderer.DrawText(g, items[i], Font, r, fg, bg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                TextRenderer.DrawText(g, Lang.T(items[i]), Font, r, fg, bg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             }
         }
     }
@@ -331,13 +331,13 @@ namespace VrOptimizer
 
         public override Size GetPreferredSize(Size proposed)
         {
-            var s = TextWrap.Measure(TextWrap.Wrap(Text, Font, MaxTextWidth(proposed)), Font);
+            var s = TextWrap.Measure(TextWrap.Wrap(Lang.T(Text), Font, MaxTextWidth(proposed)), Font);
             return new Size(s.Width + Padding.Horizontal + 2, s.Height + Padding.Vertical);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            string wrapped = TextWrap.Wrap(Text, Font, Width - Padding.Horizontal);
+            string wrapped = TextWrap.Wrap(Lang.T(Text), Font, Width - Padding.Horizontal);
             TextRenderer.DrawText(e.Graphics, wrapped, Font,
                 new Rectangle(Padding.Left, Padding.Top, Width - Padding.Horizontal, Height - Padding.Vertical), ForeColor, TextWrap.Flags);
         }
@@ -361,7 +361,7 @@ namespace VrOptimizer
 
         public void FitWidth(int min)
         {
-            Width = Math.Max(Ui.Px(min), TextRenderer.MeasureText(Text, Font).Width + Ui.Px(40));
+            Width = Math.Max(Ui.Px(min), TextRenderer.MeasureText(Lang.T(Text), Font).Width + Ui.Px(40));
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -385,7 +385,7 @@ namespace VrOptimizer
                 using (var b = new SolidBrush(bg)) g.FillPath(b, p);
                 if (!Accent || !Enabled) using (var pen = new Pen(Color.FromArgb(28, 255, 255, 255))) g.DrawPath(pen, p);
             }
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle, fg, bg,
+            TextRenderer.DrawText(g, Lang.T(Text), Font, ClientRectangle, fg, bg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
         }
     }
@@ -440,7 +440,7 @@ namespace VrOptimizer
             g.Clear(BackColor);
             float tw = Ui.Px(40), th = Ui.Px(20);
             var tr = new RectangleF(Width - tw - 1.5f, (Height - th) / 2f, tw, th);
-            TextRenderer.DrawText(g, on ? "Вкл" : "Выкл", Font, new Rectangle(0, 0, (int)tr.X - Ui.Px(10), Height),
+            TextRenderer.DrawText(g, Lang.T(on ? "Вкл" : "Выкл"), Font, new Rectangle(0, 0, (int)tr.X - Ui.Px(10), Height),
                 Enabled ? Theme.Text : Theme.TextDim, BackColor, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             using (var p = Theme.Round(tr, th / 2f))
             {
@@ -506,7 +506,7 @@ namespace VrOptimizer
             Color fg = Enabled ? Theme.Text : Theme.TextDim;
             TextRenderer.DrawText(g, Icon, Theme.IconsSmall, new Rectangle(Ui.Px(12), 0, Ui.Px(28), Height), fg, bg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(Ui.Px(48), 0, Width - Ui.Px(52), Height), fg, bg,
+            TextRenderer.DrawText(g, Lang.T(Text), Font, new Rectangle(Ui.Px(48), 0, Width - Ui.Px(52), Height), fg, bg,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
     }
@@ -535,8 +535,8 @@ namespace VrOptimizer
         public int HeightFor(int width)
         {
             int tw = TextWidth(width);
-            int th = TextWrap.Measure(TextWrap.Wrap(Title, Theme.Body, tw), Theme.Body).Height;
-            int dh = string.IsNullOrEmpty(Description) ? 0 : TextWrap.Measure(TextWrap.Wrap(Description, Theme.Small, tw), Theme.Small).Height;
+            int th = TextWrap.Measure(TextWrap.Wrap(Lang.T(Title), Theme.Body, tw), Theme.Body).Height;
+            int dh = string.IsNullOrEmpty(Description) ? 0 : TextWrap.Measure(TextWrap.Wrap(Lang.T(Description), Theme.Small, tw), Theme.Small).Height;
             int h = Ui.Px(16) + th + (dh > 0 ? Ui.Px(3) + dh : 0) + Ui.Px(16);
             if (RightControl != null) h = Math.Max(h, RightControl.Height + Ui.Px(24));
             return Math.Max(h, Ui.Px(68));
@@ -556,8 +556,8 @@ namespace VrOptimizer
                 TextRenderer.DrawText(g, Icon, Theme.Icons, new Rectangle(Ui.Px(14), 0, Ui.Px(32), Height), Theme.Text, Theme.Card,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             int tw = TextWidth(Width);
-            string title = TextWrap.Wrap(Title, Theme.Body, tw);
-            string desc = string.IsNullOrEmpty(Description) ? "" : TextWrap.Wrap(Description, Theme.Small, tw);
+            string title = TextWrap.Wrap(Lang.T(Title), Theme.Body, tw);
+            string desc = string.IsNullOrEmpty(Description) ? "" : TextWrap.Wrap(Lang.T(Description), Theme.Small, tw);
             int th = TextWrap.Measure(title, Theme.Body).Height;
             int dh = desc.Length == 0 ? 0 : TextWrap.Measure(desc, Theme.Small).Height;
             int total = th + (dh > 0 ? Ui.Px(3) + dh : 0);
