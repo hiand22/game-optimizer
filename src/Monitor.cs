@@ -92,7 +92,188 @@ namespace VrOptimizer
         public double RamTotalGB, RamUsedGB, RamPct;
         public double DiskPct = double.NaN, DiskReadMBs = double.NaN, DiskWriteMBs = double.NaN;
         public double NetDownMbit = double.NaN, NetUpMbit = double.NaN;
-        public List<KeyValuePair<string, double>> TopCpu = new List<KeyValuePair<string, double>>();
+        public List<ProcRow> Procs = new List<ProcRow>();
+    }
+
+    // Строка таблицы процессов: одна программа (все её процессы вместе, как в диспетчере задач)
+    class ProcRow
+    {
+        public string Name, Title;
+        public int Count, FirstPid;
+        public double Cpu, MemMB, DiskMBs, Gpu = double.NaN;
+        public List<int> Pids = new List<int>();
+    }
+
+    // Процессы: процессор, память (личный рабочий набор), диск — одним системным вызовом, как это делает диспетчер задач
+    static class ProcSampler
+    {
+        [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int returnLength);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder path, ref int size);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+        struct Prev { public long Create, Cpu, Io; }
+        static Dictionary<int, Prev> prev = new Dictionary<int, Prev>();
+        static long prevStamp;
+        static IntPtr buf = IntPtr.Zero;
+        static int bufLen;
+        static readonly Dictionary<string, string> titles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        static bool Read()
+        {
+            if (buf == IntPtr.Zero) { bufLen = 1 << 20; buf = Marshal.AllocHGlobal(bufLen); }
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                int need;
+                int st = NtQuerySystemInformation(5, buf, bufLen, out need);   // SystemProcessInformation
+                if (st == 0) return true;
+                if (st != unchecked((int)0xC0000004)) return false;           // буфер мал — увеличим
+                Marshal.FreeHGlobal(buf);
+                bufLen = Math.Max(need + (1 << 16), bufLen * 2);
+                buf = Marshal.AllocHGlobal(bufLen);
+            }
+            return false;
+        }
+
+        // Понятное название программы (описание из exe, как в диспетчере задач)
+        static string Describe(int pid)
+        {
+            if (pid == 4) return "Система";
+            IntPtr h = OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h == IntPtr.Zero) return null;
+            try
+            {
+                var sb = new System.Text.StringBuilder(1024);
+                int size = sb.Capacity;
+                if (!QueryFullProcessImageName(h, 0, sb, ref size)) return null;
+                string d = (FileVersionInfo.GetVersionInfo(sb.ToString()).FileDescription ?? "").Trim();
+                return d.Length > 0 ? d : null;
+            }
+            catch { return null; }
+            finally { CloseHandle(h); }
+        }
+
+        public static List<ProcRow> Sample(Dictionary<int, double> gpuByPid)
+        {
+            if (!Read()) return null;
+            long now = Stopwatch.GetTimestamp();
+            double dt = prevStamp == 0 ? 0 : (now - prevStamp) / (double)Stopwatch.Frequency;
+            bool rates = dt > 0.3 && dt < 8;
+            int cpus = Environment.ProcessorCount;
+            var cur = new Dictionary<int, Prev>();
+            var groups = new Dictionary<string, ProcRow>(StringComparer.OrdinalIgnoreCase);
+            long off = 0;
+            while (true)
+            {
+                // SYSTEM_PROCESS_INFORMATION (x64)
+                IntPtr p = new IntPtr(buf.ToInt64() + off);
+                int next = Marshal.ReadInt32(p, 0);
+                int pid = (int)Marshal.ReadInt64(p, 0x50);
+                if (pid != 0)
+                {
+                    long ws = Marshal.ReadInt64(p, 0x08);                                   // личный рабочий набор
+                    long create = Marshal.ReadInt64(p, 0x20);
+                    long cpu = Marshal.ReadInt64(p, 0x28) + Marshal.ReadInt64(p, 0x30);     // user + kernel, 100 нс
+                    long io = Marshal.ReadInt64(p, 0xE8) + Marshal.ReadInt64(p, 0xF0);      // прочитано + записано, байт
+                    int nlen = Marshal.ReadInt16(p, 0x38) & 0xFFFF;
+                    IntPtr nptr = Marshal.ReadIntPtr(p, 0x40);
+                    string name = nlen > 0 && nptr != IntPtr.Zero ? Marshal.PtrToStringUni(nptr, nlen / 2) : (pid == 4 ? "System" : "pid " + pid);
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4);
+                    cur[pid] = new Prev { Create = create, Cpu = cpu, Io = io };
+                    double cpuPct = 0, disk = 0;
+                    Prev was;
+                    if (rates && prev.TryGetValue(pid, out was) && was.Create == create)
+                    {
+                        cpuPct = Math.Max(0, (cpu - was.Cpu) / (dt * 1e7) / cpus * 100);
+                        disk = Math.Max(0, (io - was.Io) / 1048576.0 / dt);
+                    }
+                    ProcRow row;
+                    if (!groups.TryGetValue(name, out row))
+                    {
+                        row = new ProcRow { Name = name, FirstPid = pid, Gpu = gpuByPid != null ? 0 : double.NaN };
+                        groups[name] = row;
+                    }
+                    row.Count++;
+                    row.Pids.Add(pid);
+                    row.Cpu += cpuPct; row.MemMB += ws / 1048576.0; row.DiskMBs += disk;
+                    double gp;
+                    if (gpuByPid != null && gpuByPid.TryGetValue(pid, out gp)) row.Gpu = Math.Min(100, row.Gpu + gp);
+                }
+                if (next <= 0) break;
+                off += next;
+                if (off >= bufLen) break;
+            }
+            prev = cur;
+            prevStamp = now;
+
+            int resolved = 0;
+            foreach (var r in groups.Values)
+            {
+                r.Cpu = Math.Min(100, r.Cpu);
+                string t;
+                if (!titles.TryGetValue(r.Name, out t) && resolved++ < 200) { t = Describe(r.FirstPid); titles[r.Name] = t; }
+                r.Title = string.IsNullOrEmpty(t) ? r.Name : t;
+            }
+            return groups.Values.ToList();
+        }
+    }
+
+    // Загрузка видеокарты по процессам — те же счётчики «GPU Engine», что у диспетчера задач
+    static class GpuEngines
+    {
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhOpenQuery(string source, IntPtr user, out IntPtr query);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhAddEnglishCounter(IntPtr query, string path, IntPtr user, out IntPtr counter);
+        [DllImport("pdh.dll")] static extern int PdhCollectQueryData(IntPtr query);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhGetFormattedCounterArray(IntPtr counter, uint format, ref int bufferSize, out int itemCount, IntPtr items);
+        const uint Format = 0x200 | 0x8000;   // PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
+        const int MoreData = unchecked((int)0x800007D2);
+        static IntPtr query, counter;
+        static bool failed;
+        static readonly System.Text.RegularExpressions.Regex Inst = new System.Text.RegularExpressions.Regex(@"^pid_(\d+)_(.*)_engtype_");
+
+        public static Dictionary<int, double> Sample()
+        {
+            if (failed) return null;
+            try
+            {
+                if (query == IntPtr.Zero)
+                {
+                    if (PdhOpenQuery(null, IntPtr.Zero, out query) != 0 ||
+                        PdhAddEnglishCounter(query, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out counter) != 0) { failed = true; return null; }
+                    PdhCollectQueryData(query);
+                    return new Dictionary<int, double>();   // первый замер — данных ещё нет
+                }
+                if (PdhCollectQueryData(query) != 0) return null;
+                int size = 0, count;
+                if (PdhGetFormattedCounterArray(counter, Format, ref size, out count, IntPtr.Zero) != MoreData || size <= 0) return new Dictionary<int, double>();
+                IntPtr mem = Marshal.AllocHGlobal(size);
+                try
+                {
+                    if (PdhGetFormattedCounterArray(counter, Format, ref size, out count, mem) != 0) return null;
+                    var engines = new Dictionary<int, Dictionary<string, double>>();
+                    int item = IntPtr.Size + 16;   // PDH_FMT_COUNTERVALUE_ITEM_W: имя, статус, double
+                    for (int i = 0; i < count; i++)
+                    {
+                        IntPtr it = new IntPtr(mem.ToInt64() + (long)i * item);
+                        int status = Marshal.ReadInt32(it, IntPtr.Size);
+                        if (status != 0 && status != 1) continue;
+                        double v = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(it, IntPtr.Size + 8));
+                        var m = Inst.Match(Marshal.PtrToStringUni(Marshal.ReadIntPtr(it, 0)) ?? "");
+                        if (!m.Success) continue;
+                        int pid = int.Parse(m.Groups[1].Value);
+                        Dictionary<string, double> d;
+                        if (!engines.TryGetValue(pid, out d)) engines[pid] = d = new Dictionary<string, double>();
+                        double was;
+                        d.TryGetValue(m.Groups[2].Value, out was);
+                        d[m.Groups[2].Value] = was + v;
+                    }
+                    // как в диспетчере задач: загрузка самого занятого блока видеокарты
+                    return engines.ToDictionary(kv => kv.Key, kv => Math.Min(100, kv.Value.Values.Max()));
+                }
+                finally { Marshal.FreeHGlobal(mem); }
+            }
+            catch { failed = true; return null; }
+        }
     }
 
     // Сбор показателей в фоне (раз в секунду), история для графиков и пиковые значения
@@ -119,6 +300,9 @@ namespace VrOptimizer
         static Thread worker;
         static volatile int users;
         static bool cpuTempTried; static string cpuTempNote;
+
+        public static volatile bool WantProcs;      // собирать таблицу процессов (открыт «Мониторинг»)
+        public static volatile int Interval = 1000; // как часто обновлять, мс
 
         public static MonSnapshot Latest { get { lock (sync) return latest; } }
         public static string CpuTempNote { get { return cpuTempNote; } }
@@ -155,7 +339,6 @@ namespace VrOptimizer
         {
             ulong lastIdle = 0, lastTotal = 0;
             long lastRx = 0, lastTx = 0;
-            var lastProc = new Dictionary<int, TimeSpan>();
             var sw = Stopwatch.StartNew();
             double lastT = 0;
             int tick = 0;
@@ -248,38 +431,13 @@ namespace VrOptimizer
                 }
                 catch { }
 
-                // Самые прожорливые программы по процессору (раз в 2 секунды)
-                if (tick % 2 == 0)
+                // Процессы — как в диспетчере задач (только пока открыт «Мониторинг»), раз в 2 секунды
+                if (WantProcs && (tick % 2 == 0 || latest.Procs.Count == 0))
                 {
-                    try
-                    {
-                        var cur = new Dictionary<int, TimeSpan>();
-                        var usage = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-                        int cpus = Environment.ProcessorCount;
-                        foreach (var p in Process.GetProcesses())
-                        {
-                            try
-                            {
-                                if (p.Id == 0) continue;
-                                var t = p.TotalProcessorTime;
-                                cur[p.Id] = t;
-                                TimeSpan prev;
-                                if (lastProc.TryGetValue(p.Id, out prev))
-                                {
-                                    double pct = (t - prev).TotalSeconds / (dt * 2) / cpus * 100;
-                                    double was;
-                                    usage[p.ProcessName] = (usage.TryGetValue(p.ProcessName, out was) ? was : 0) + pct;
-                                }
-                            }
-                            catch { }
-                            finally { p.Dispose(); }
-                        }
-                        lastProc = cur;
-                        s.TopCpu = usage.OrderByDescending(kv => kv.Value).Take(5).Where(kv => kv.Value >= 0.5).ToList();
-                    }
-                    catch { }
+                    try { s.Procs = ProcSampler.Sample(GpuEngines.Sample()) ?? latest.Procs; }
+                    catch { s.Procs = latest.Procs; }
                 }
-                else s.TopCpu = latest.TopCpu;
+                else s.Procs = WantProcs ? latest.Procs : new List<ProcRow>();
 
                 lock (sync)
                 {
@@ -294,7 +452,7 @@ namespace VrOptimizer
                     PeakRam = Math.Max(PeakRam, s.RamPct);
                 }
                 tick++;
-                int wait = 1000 - (int)((sw.Elapsed.TotalSeconds - now) * 1000);
+                int wait = Interval - (int)((sw.Elapsed.TotalSeconds - now) * 1000);
                 if (wait > 50) Thread.Sleep(wait);
             }
         }
@@ -303,7 +461,7 @@ namespace VrOptimizer
     }
 
     // Карточка показателя: заголовок, большое значение, подробности и график
-    class MetricCard : Control
+    class MetricCard : Control, IMeasured
     {
         public string Icon, Title, Value = "—", Sub = "";
         public List<string[]> Details = new List<string[]>();   // пары «название — значение»
@@ -372,6 +530,120 @@ namespace VrOptimizer
                 TextRenderer.DrawText(g, d[0] + ": ", Theme.Small, new Point(x, y), Theme.TextDim, Theme.Card, TextWrap.Flags);
                 TextRenderer.DrawText(g, d[1], Theme.Small, new Rectangle(x + lw, y, colW - lw - Ui.Px(6), Ui.Px(20)), Theme.Text, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
             }
+        }
+    }
+
+    // Таблица процессов как в диспетчере задач: сверху общая загрузка, по нажатию на столбец — сортировка
+    class ProcessTable : Control, IMeasured
+    {
+        public List<ProcRow> Rows = new List<ProcRow>();
+        public string Sort = "cpu";
+        public double TotCpu = double.NaN, TotMem = double.NaN, TotDisk = double.NaN, TotGpu = double.NaN, RamTotalMB;
+        public HashSet<int> GamePids = new HashSet<int>();
+        public string Sub = "";
+        public int MaxRows = 12;
+        static readonly string[] Keys = { "name", "cpu", "mem", "disk", "gpu" };
+        static readonly string[] Heads = { "Имя", "ЦП", "Память", "Диск", "Видеокарта" };
+        readonly Rectangle[] heads = new Rectangle[5];
+
+        public ProcessTable()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Card;
+        }
+
+        int RowH { get { return Ui.Px(27); } }
+        int HeadTop { get { return Ui.Px(72); } }
+        int HeadH { get { return Ui.Px(46); } }
+
+        public int HeightFor(int width) { return HeadTop + HeadH + Ui.Px(4) + Math.Max(1, Math.Min(MaxRows, Rows.Count)) * RowH + Ui.Px(14); }
+
+        List<ProcRow> Sorted()
+        {
+            IEnumerable<ProcRow> q;
+            switch (Sort)
+            {
+                case "name": q = Rows.OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase); break;
+                case "mem": q = Rows.OrderByDescending(r => r.MemMB); break;
+                case "disk": q = Rows.OrderByDescending(r => r.DiskMBs).ThenByDescending(r => r.Cpu); break;
+                case "gpu": q = Rows.OrderByDescending(r => double.IsNaN(r.Gpu) ? -1 : r.Gpu).ThenByDescending(r => r.Cpu); break;
+                default: q = Rows.OrderByDescending(r => r.Cpu).ThenByDescending(r => r.MemMB); break;
+            }
+            return q.Take(MaxRows).ToList();
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            for (int i = 0; i < heads.Length; i++)
+                if (heads[i].Contains(e.Location)) { Sort = Keys[i]; Invalidate(); }
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            Cursor = heads.Any(h => h.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+            base.OnMouseMove(e);
+        }
+
+        static string Pct(double v) { return double.IsNaN(v) ? "—" : Math.Round(v).ToString("0") + "%"; }
+        static string Mem(double mb) { return mb >= 1024 ? (mb / 1024).ToString("0.00") + " ГБ" : mb.ToString("0.0") + " МБ"; }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
+            int pad = Ui.Px(18);
+            TextRenderer.DrawText(g, Glyph.Apps, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, "Процессы", Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
+            TextRenderer.DrawText(g, Sub, Theme.Small, new Rectangle(pad, Ui.Px(46), Width - pad * 2, Ui.Px(18)), Theme.TextDim, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
+
+            int numW = Ui.Px(108), nameW = Width - pad * 2 - numW * 4;
+            int[] xs = { pad, pad + nameW, pad + nameW + numW, pad + nameW + numW * 2, pad + nameW + numW * 3 };
+            int[] ws = { nameW, numW, numW, numW, numW };
+            string[] tots = { "", Pct(TotCpu), Pct(TotMem), Pct(TotDisk), Pct(TotGpu) };
+            using (var big = new Font(Theme.FontSemi, 12f))
+                for (int i = 0; i < 5; i++)
+                {
+                    heads[i] = new Rectangle(xs[i], HeadTop, ws[i], HeadH);
+                    bool sel = Sort == Keys[i];
+                    var align = i == 0 ? TextFormatFlags.Left : TextFormatFlags.Right;
+                    int tx = xs[i] + Ui.Px(6), tw = ws[i] - Ui.Px(12);
+                    if (tots[i].Length > 0)
+                        TextRenderer.DrawText(g, tots[i], big, new Rectangle(tx, HeadTop, tw, Ui.Px(24)), Theme.Text, Theme.Card, align | TextWrap.Flags);
+                    TextRenderer.DrawText(g, Heads[i] + (sel ? (i == 0 ? "  ▲" : "  ▼") : ""), Theme.Small, new Rectangle(tx, HeadTop + Ui.Px(25), tw, Ui.Px(18)),
+                        sel ? Theme.Accent : Theme.TextDim, Theme.Card, align | TextWrap.Flags);
+                }
+            int y = HeadTop + HeadH + Ui.Px(2);
+            using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255))) g.DrawLine(pen, pad, y - 1, Width - pad, y - 1);
+            y += Ui.Px(2);
+
+            var rows = Sorted();
+            if (rows.Count == 0)
+                TextRenderer.DrawText(g, "Собираю данные…", Theme.Small, new Rectangle(pad + Ui.Px(6), y, Width - pad * 2, RowH), Theme.TextDim, Theme.Card, TextFormatFlags.VerticalCenter | TextWrap.Flags);
+            foreach (var row in rows)
+            {
+                bool game = GamePids.Count > 0 && row.Pids.Any(GamePids.Contains);
+                string name = row.Title + (row.Count > 1 ? "  (" + row.Count + ")" : "");
+                TextRenderer.DrawText(g, name, Theme.Small, new Rectangle(xs[0] + Ui.Px(6), y, ws[0] - Ui.Px(12), RowH), game ? Theme.Accent : Theme.Text, Theme.Card,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextWrap.Flags);
+                Cell(g, xs[1], y, ws[1], row.Cpu / 50, row.Cpu < 0.05 ? "0%" : row.Cpu.ToString("0.0") + "%");
+                Cell(g, xs[2], y, ws[2], RamTotalMB > 0 ? row.MemMB / RamTotalMB * 5 : 0, Mem(row.MemMB));
+                Cell(g, xs[3], y, ws[3], row.DiskMBs / 50, row.DiskMBs < 0.05 ? "0 МБ/с" : row.DiskMBs.ToString("0.0") + " МБ/с");
+                Cell(g, xs[4], y, ws[4], double.IsNaN(row.Gpu) ? 0 : row.Gpu / 60, double.IsNaN(row.Gpu) ? "—" : row.Gpu.ToString("0") + "%");
+                y += RowH;
+            }
+        }
+
+        // Ячейка с подсветкой: чем больше нагрузка, тем ярче (как в диспетчере задач)
+        void Cell(Graphics g, int x, int y, int w, double heat, string text)
+        {
+            heat = Math.Max(0, Math.Min(1, heat));
+            bool lit = heat > 0.01;
+            Color bg = lit ? Theme.Blend(Theme.Card, Theme.Accent, (float)(0.10 + 0.35 * heat)) : Theme.Card;
+            var r = new Rectangle(x + Ui.Px(2), y + Ui.Px(1), w - Ui.Px(4), RowH - Ui.Px(2));
+            if (lit) using (var b = new SolidBrush(bg)) g.FillRectangle(b, r);
+            TextRenderer.DrawText(g, text, Theme.Small, new Rectangle(r.X + Ui.Px(4), r.Y, r.Width - Ui.Px(8), r.Height), Theme.Text, bg,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextWrap.Flags);
         }
     }
 }

@@ -156,6 +156,17 @@ namespace VrOptimizer
 
         public static string S(object v) { return v == null ? "" : v.ToString(); }
 
+        // Открыть ссылку в браузере. Через explorer.exe — чтобы браузер не запустился с правами администратора
+        public static bool OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + url + "\"") { UseShellExecute = false }); return true; }
+            catch
+            {
+                try { Process.Start(url); return true; }
+                catch { return false; }
+            }
+        }
+
         public static bool Running(params string[] names)
         {
             foreach (var n in names)

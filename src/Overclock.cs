@@ -179,7 +179,7 @@ namespace VrOptimizer
             if (p == null)
             {
                 Log.Info("MSI Afterburner не установлен. Открываю официальный сайт MSI — скачивай только оттуда.");
-                try { Process.Start(AfterburnerSite); } catch { Log.Info(AfterburnerSite); }
+                if (!Util.OpenUrl(AfterburnerSite)) Log.Info(AfterburnerSite);
                 return;
             }
             try { Process.Start(p); Log.Ok("Открываю MSI Afterburner."); }

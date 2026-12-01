@@ -100,10 +100,125 @@ namespace VrOptimizer
 
     static class Glyph
     {
+        public const string Chevron = "", Bug = "", Apps = "", Send = "";
         public const string Home = "", Speed = "", Game = "", Memory = "", Display = "",
                             History = "", Refresh = "", Copy = "", Power = "", Video = "", Shield = "",
                             View = "", Info = "", Help = "", Download = "",
                             Chart = "", List = "", Chip = "", Restart = "", Network = "";
+    }
+
+    // Элемент, высота которого зависит от ширины (для столбика карточек)
+    interface IMeasured
+    {
+        int HeightFor(int width);
+    }
+
+    // Плитка раздела на странице «Главное»: значок, название, короткое состояние; по нажатию — переход в раздел
+    class HubTile : Control
+    {
+        public string Icon, Title, Status = "";
+        public Color StatusColor = Theme.TextDim;
+        bool hover, down;
+
+        public HubTile(string icon, string title, string status)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Icon = icon; Title = title; Status = status ?? "";
+            Cursor = Cursors.Hand;
+            BackColor = Theme.Card;
+            Font = Theme.Body;
+        }
+
+        public void SetStatus(string text, Color color)
+        {
+            if (text == Status && color == StatusColor) return;
+            Status = text ?? ""; StatusColor = color;
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Color fill = !Enabled ? Theme.Card : down ? Theme.Blend(Theme.Card, Theme.Bg, 0.6f) : hover ? Theme.Blend(Theme.Card, Color.White, 0.05f) : Theme.Card;
+            Theme.FillCard(g, this, fill, Ui.Px(6));
+            int pad = Ui.Px(16);
+            Color fg = Enabled ? Theme.Text : Theme.TextDim;
+            TextRenderer.DrawText(g, Icon, Theme.Icons, new Rectangle(pad - Ui.Px(4), Ui.Px(12), Ui.Px(30), Ui.Px(30)), fg, fill,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, Glyph.Chevron, Theme.IconsSmall, new Rectangle(Width - pad - Ui.Px(16), Ui.Px(12), Ui.Px(16), Ui.Px(30)), Theme.TextDim, fill,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, Title, Theme.Semibold, new Rectangle(pad + Ui.Px(32), Ui.Px(12), Width - pad * 2 - Ui.Px(52), Ui.Px(30)), fg, fill,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextWrap.Flags);
+            if (Status.Length > 0)
+            {
+                int tw = Width - pad * 2;
+                var lines = TextWrap.Wrap(Status, Theme.Small, tw).Split('\n');
+                string two = string.Join("\n", lines.Take(2));
+                if (lines.Length > 2) two = two.TrimEnd('.', ',', ' ') + "…";
+                TextWrap.Draw(g, two, Theme.Small, new Rectangle(pad, Ui.Px(48), tw + Ui.Px(4), Height - Ui.Px(52)), Enabled ? StatusColor : Theme.TextDim, fill);
+            }
+        }
+    }
+
+    // Сетка плиток (3 в ряд, на узком окне — 2)
+    class TileGrid : Control, IMeasured
+    {
+        public readonly List<HubTile> Tiles = new List<HubTile>();
+        public int TileHeight, Gap;
+
+        public TileGrid()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            BackColor = Theme.Bg;
+            TileHeight = Ui.Px(90);
+            Gap = Ui.Px(6);
+        }
+
+        public void Add(HubTile t) { Tiles.Add(t); Controls.Add(t); }
+
+        int Cols(int width) { return width >= Ui.Px(620) ? 3 : 2; }
+
+        public int HeightFor(int width)
+        {
+            int c = Cols(width), rows = (Tiles.Count + c - 1) / c;
+            return rows == 0 ? 0 : rows * TileHeight + (rows - 1) * Gap;
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            int c = Cols(Width);
+            int w = (Width - (c - 1) * Gap) / c;
+            for (int i = 0; i < Tiles.Count; i++)
+                Tiles[i].SetBounds((i % c) * (w + Gap), (i / c) * (TileHeight + Gap), w, TileHeight);
+        }
+
+        protected override void OnPaint(PaintEventArgs e) { e.Graphics.Clear(Theme.Bg); }
+    }
+
+    // Выпадающий список, который не меняет значение от колёсика мыши — колёсико прокручивает страницу
+    class NoWheelCombo : ComboBox
+    {
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (DroppedDown) { base.OnMouseWheel(e); return; }
+            var he = e as HandledMouseEventArgs;
+            if (he != null) he.Handled = true;
+            for (Control p = Parent; p != null; p = p.Parent)
+            {
+                var sc = p as ScrollableControl;
+                if (sc != null && sc.AutoScroll)
+                {
+                    sc.AutoScrollPosition = new Point(0, Math.Max(0, -sc.AutoScrollPosition.Y - e.Delta));
+                    break;
+                }
+            }
+        }
     }
 
     // Перенос строк строго по словам. Перенос Windows (DrawText) иногда режет русские слова посередине,
@@ -338,7 +453,7 @@ namespace VrOptimizer
     }
 
     // Строка-карточка: иконка, название, пояснение и справа переключатель или кнопка
-    class SettingRow : Control
+    class SettingRow : Control, IMeasured
     {
         public string Icon, Title, Description;
         public Control RightControl;
@@ -408,11 +523,8 @@ namespace VrOptimizer
 
         static int ChildHeight(Control c, int width)
         {
-            var r = c as SettingRow;
-            if (r != null) return r.HeightFor(width);
-            var m = c as MetricCard;
-            if (m != null) return m.HeightFor(width);
-            return c.Height;
+            var m = c as IMeasured;
+            return m != null ? m.HeightFor(width) : c.Height;
         }
 
         public int Measure(int width)
@@ -430,7 +542,8 @@ namespace VrOptimizer
 
         protected override void OnLayout(LayoutEventArgs e)
         {
-            int y = Padding.Top;
+            base.OnLayout(e);   // без этого Windows не показывает полосу прокрутки на длинных страницах
+            int y = Padding.Top + AutoScrollPosition.Y;   // с учётом прокрутки — иначе при обновлении страница прыгает наверх
             int inner = ClientSize.Width - Padding.Horizontal;
             foreach (Control c in Controls)
             {

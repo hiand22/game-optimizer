@@ -287,6 +287,27 @@ namespace VrOptimizer
             Log.Tip("После игры всё возвращается, а здесь появится сводка: сколько играл, максимальная температура и загрузка видеокарты и процессора.");
         }
 
+        public static readonly string[] ChoiceKeys = { "auto", "quality", "fps", "vr", "off" };
+
+        // Советы для одной игры (кнопка «?» в списке игр)
+        public static string AdviceText(GameInfo g, PcTier tier)
+        {
+            var sb = new StringBuilder();
+            string eff = g.Effective;
+            string kind = eff == "off" ? g.Kind : eff;
+            if (tier != null) sb.AppendLine("Твой ПК: класс «" + tier.Name + "» — " + tier.Summary + ".");
+            sb.AppendLine("Профиль: «" + KindNames[eff] + "»" + (g.Profile == null || g.Profile == "auto" ? " (подобран автоматически)" : "") + ".");
+            sb.AppendLine();
+            sb.AppendLine("Настройки графики под твоё железо:");
+            foreach (var a in Advice(kind, tier != null ? tier.Level : 1)) sb.AppendLine("•  " + a);
+            sb.AppendLine();
+            if (eff == "off") sb.Append("Профиль выключен — при запуске этой игры программа ничего не меняет.");
+            else sb.Append("Когда игра запущена (если включено «Автоматически при запуске игры»): " +
+                           (kind == "fps" ? "игре — высокий приоритет" : "игре — повышенный приоритет") + ", питание — на максимум" +
+                           (kind == "vr" ? ", VR-программам — высокий приоритет" : "") + ". После игры всё вернётся само.");
+            return sb.ToString();
+        }
+
         // ---------- автоматическое включение профиля
         [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder path, ref int size);
@@ -329,6 +350,14 @@ namespace VrOptimizer
         }
 
         public static string ActiveGameName { get { lock (sync) return active != null ? active.Game.Name : null; } }
+        public static string ActiveKind { get { lock (sync) return active != null ? active.Game.Effective : null; } }
+        public static string LastSession;   // сводка последней игры — для раздела «Профили игр»
+
+        public static HashSet<int> ActivePids()
+        {
+            try { lock (sync) return active != null ? new HashSet<int>(active.Pids.ToArray()) : new HashSet<int>(); }
+            catch { return new HashSet<int>(); }
+        }
 
         static int ticking;
 
@@ -438,9 +467,12 @@ namespace VrOptimizer
             restorePlan = null;
             SaveSettings();
             var min = (int)Math.Round((DateTime.Now - s.Start).TotalMinutes);
-            Say("Игра «" + s.Game.Name + "» закрыта (" + (min < 1 ? "меньше минуты" : min + " мин") + "). Всё вернул как было.", "head");
-            Say(string.Format("Максимум за игру: видеокарта {0:0} °C, загрузка {1:0}%, {2:0} Вт, видеопамять {3:0.0} ГБ · процессор {4:0}% · ОЗУ {5:0}%.",
-                SysMonitor.PeakGpuTemp, SysMonitor.PeakGpuUtil, SysMonitor.PeakGpuPower, SysMonitor.PeakVram / 1024, SysMonitor.PeakCpu, SysMonitor.PeakRam), "info");
+            string played = min < 1 ? "меньше минуты" : min + " мин";
+            string peaks = string.Format("Максимум за игру: видеокарта {0:0} °C, загрузка {1:0}%, {2:0} Вт, видеопамять {3:0.0} ГБ · процессор {4:0}% · ОЗУ {5:0}%.",
+                SysMonitor.PeakGpuTemp, SysMonitor.PeakGpuUtil, SysMonitor.PeakGpuPower, SysMonitor.PeakVram / 1024, SysMonitor.PeakCpu, SysMonitor.PeakRam);
+            LastSession = string.Format("«{0}» — {1}, закрыта в {2:HH:mm}. {3}", s.Game.Name, played, DateTime.Now, peaks);
+            Say("Игра «" + s.Game.Name + "» закрыта (" + played + "). Всё вернул как было.", "head");
+            Say(peaks, "info");
             if (SysMonitor.PeakGpuTemp >= 83) Say("Видеокарта сильно грелась — проверь, не забит ли корпус пылью и хорошо ли он продувается.", "warn");
             SysMonitor.Release();
         }
@@ -448,89 +480,4 @@ namespace VrOptimizer
         public static void Shutdown() { if (active != null) EndSession(); }
     }
 
-    // Окно «Профили игр»: у каждой игры свой профиль
-    class ProfilesDialog : Form
-    {
-        static readonly string[] Keys = { "auto", "quality", "fps", "vr", "off" };
-        readonly List<ComboBox> combos = new List<ComboBox>();
-        readonly List<GameInfo> games;
-
-        public ProfilesDialog(List<GameInfo> games, PcTier tier)
-        {
-            this.games = games;
-            Text = "Профили игр";
-            AutoScaleMode = AutoScaleMode.None;
-            StartPosition = FormStartPosition.CenterParent;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
-            var wa = Screen.PrimaryScreen.WorkingArea;
-            Size = new Size(Math.Min(Ui.Px(860), wa.Width - 40), Math.Min(Ui.Px(780), wa.Height - 40));
-            BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
-            Load += delegate { Native.DarkTitle(Handle); };
-
-            var outer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(Ui.Px(16)) };
-            outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            outer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Controls.Add(outer);
-
-            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0) };
-            Native.DarkControl(scroll);
-            outer.Controls.Add(scroll, 0, 0);
-            var grid = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Location = new Point(0, 0), Margin = new Padding(0) };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.Px(470)));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.Px(300)));
-            scroll.Controls.Add(grid);
-
-            Span(grid, Ui.NewLabel("Твой ПК: класс «" + tier.Name + "» — " + tier.Summary + ".\n" +
-                                   "«Авто» — программа сама выбрала профиль по игре. Советы по настройкам под твоё железо — кнопка «Советы» в разделе «Профили».",
-                                   10f, "#C5C5C5", false, 0, 760));
-            if (games.Count == 0) Span(grid, Ui.NewLabel("Игры не найдены (ищу в Steam и Epic Games).", 10.5f, "#FCE100", false, 12, 760));
-
-            foreach (var g in games)
-            {
-                var lbl = Ui.NewLabel(g.Name + "   ·   " + g.Source + (g.IsVr ? " · VR" : ""), 10.5f, "#F2F2F2", false, 10, 460);
-                var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(290), Margin = new Padding(0, Ui.Px(8), 0, 0) };
-                Native.DarkControl(cb, "DarkMode_CFD");
-                cb.Items.Add("Авто — " + Profiles.KindNames[g.Kind]);
-                cb.Items.Add("Качество"); cb.Items.Add("Максимум FPS"); cb.Items.Add("VR"); cb.Items.Add("Выключен");
-                int idx = Array.IndexOf(Keys, g.Profile ?? "auto");
-                cb.SelectedIndex = idx < 0 ? 0 : idx;
-                combos.Add(cb);
-                int r = grid.RowCount;
-                grid.RowCount = r + 1;
-                grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                grid.Controls.Add(lbl, 0, r);
-                grid.Controls.Add(cb, 1, r);
-            }
-
-            var bottom = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, Ui.Px(10), 0, 0) };
-            var cancel = Ui.NewButton("Отмена", "#4B5563", 120, 10.5f);
-            var ok = Ui.NewButton("Сохранить", "accent", 200, 10.5f);
-            cancel.Margin = new Padding(Ui.Px(8), 0, 0, 0); ok.Margin = new Padding(0);
-            cancel.DialogResult = DialogResult.Cancel;
-            ok.Click += delegate
-            {
-                for (int i = 0; i < games.Count; i++)
-                {
-                    games[i].Profile = Keys[combos[i].SelectedIndex];
-                    Profiles.SetChoice(games[i].Dir, games[i].Profile);
-                }
-                Profiles.SaveSettings();
-                DialogResult = DialogResult.OK;
-            };
-            bottom.Controls.Add(cancel);
-            bottom.Controls.Add(ok);
-            outer.Controls.Add(bottom, 0, 1);
-            CancelButton = cancel;
-        }
-
-        static void Span(TableLayoutPanel g, Control c)
-        {
-            int r = g.RowCount;
-            g.RowCount = r + 1;
-            g.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            g.Controls.Add(c, 0, r);
-            g.SetColumnSpan(c, 2);
-        }
-    }
 }
