@@ -140,6 +140,25 @@ namespace VrOptimizer
             return exe;
         }
 
+        // После автообновления — обновить номер версии в «Установленных приложениях»
+        public static void SyncRegisteredVersion()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true))
+                {
+                    if (k == null) return;
+                    var loc = k.GetValue("InstallLocation") as string;
+                    if (string.IsNullOrEmpty(loc)) return;
+                    if (!string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), Path.GetFullPath(Updater.Dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+                    if ((k.GetValue("DisplayVersion") as string) == BuildInfo.Version) return;
+                    k.SetValue("DisplayVersion", BuildInfo.Version);
+                    k.SetValue("EstimatedSize", (int)(new FileInfo(Application.ExecutablePath).Length / 1024), RegistryValueKind.DWord);
+                }
+            }
+            catch { }
+        }
+
         // ---------- удаление (запускается из «Установленных приложений»: GameOptimizer.exe --uninstall)
         public static void UninstallInteractive()
         {

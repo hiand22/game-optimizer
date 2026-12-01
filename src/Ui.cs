@@ -133,6 +133,8 @@ namespace VrOptimizer
                 return 0;
             }
 
+            if (!testMode) Install.SyncRegisteredVersion();
+
             // После обновления — окно «Идёт обновление», пока закрывается старая версия и удаляются её файлы
             if (updated && waitPid > 0)
             {
