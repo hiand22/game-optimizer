@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace VrOptimizer
@@ -85,15 +86,85 @@ namespace VrOptimizer
             Log.Tip("Сохрани настройки (обычно F10) и перезагрузись. Если компьютер не запустится — BIOS сам вернёт прежние настройки через 2–3 попытки.");
         }
 
-        // Перезагрузка сразу в настройки BIOS/UEFI (официальная команда Windows)
-        public static void RebootToBios()
+        // ---------- проверка UEFI: умеет ли плата открываться в BIOS по запросу из Windows
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern uint GetFirmwareEnvironmentVariableExW(string name, string guid, byte[] buffer, uint size, out uint attributes);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivilege newState, int len, IntPtr prev, IntPtr prevLen);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [StructLayout(LayoutKind.Sequential, Pack = 4)] struct TokenPrivilege { public int Count; public long Luid; public int Attr; }
+
+        // true / false — поддерживает или нет; null — узнать не получилось
+        static bool? BootToFirmwareSupported(out string why)
+        {
+            why = null;
+            try
+            {
+                IntPtr token;
+                if (OpenProcessToken(GetCurrentProcess(), 0x0020 | 0x0008, out token))   // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY
+                {
+                    long luid;
+                    if (LookupPrivilegeValue(null, "SeSystemEnvironmentPrivilege", out luid))
+                    {
+                        var tp = new TokenPrivilege { Count = 1, Luid = luid, Attr = 2 };   // SE_PRIVILEGE_ENABLED
+                        AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+                    }
+                    CloseHandle(token);
+                }
+                var buf = new byte[8];
+                uint attr;
+                uint n = GetFirmwareEnvironmentVariableExW("OsIndicationsSupported", "{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}", buf, (uint)buf.Length, out attr);
+                if (n == 0) { why = "код " + Marshal.GetLastWin32Error(); return null; }
+                return (buf[0] & 1) != 0;   // EFI_OS_INDICATIONS_BOOT_TO_FW_UI
+            }
+            catch (Exception ex) { why = ex.Message; return null; }
+        }
+
+        static int RunShutdown(string args, out string output)
+        {
+            // через cmd, чтобы поймать и текст ошибки (shutdown пишет его в поток ошибок)
+            int code = Util.Run("cmd.exe", "/c shutdown.exe " + args + " 2>&1", out output);
+            output = (output ?? "").Trim();
+            return code;
+        }
+
+        // Перезагрузка сразу в настройки BIOS/UEFI (официальная команда Windows). true — запланирована.
+        public static bool RebootToBios()
         {
             Log.Head("Перезагрузка в BIOS");
+            if (!Util.IsAdmin()) { Log.Bad("Нужны права администратора: перезапусти программу и нажми «Да»."); return false; }
+
+            string why;
+            bool? supported = BootToFirmwareSupported(out why);
+            if (supported == false)
+            {
+                Log.Warn("Материнская плата не поддерживает вход в BIOS по команде из Windows — это ограничение самой платы, не программы.");
+                return false;
+            }
+
             string o;
-            int code = Util.Run("shutdown.exe", "/r /fw /t 5", out o);
-            if (code == 0) Log.Ok("Через 5 секунд компьютер перезагрузится прямо в BIOS.");
-            else if (!Util.IsAdmin()) Log.Bad("Нужны права администратора: перезапусти программу и нажми «Да».");
-            else Log.Bad("Windows не смог перезагрузить в BIOS (возможно, старый режим загрузки без UEFI). Перезагрузись и нажми Del или F2 при включении.");
+            int code = RunShutdown("/r /fw /t 5", out o);
+            if (code == 0) { Log.Ok("Через 5 секунд компьютер перезагрузится прямо в BIOS."); return true; }
+            Log.Bad("Windows не смог перезагрузить в BIOS: " + (o.Length > 0 ? o : "код " + code) + ".");
+            if (supported == null && why != null) Log.Dim("Проверка поддержки в UEFI не удалась (" + why + ").");
+            return false;
+        }
+
+        // Запасной путь: меню «Особые варианты загрузки» Windows
+        public static void RebootToAdvancedStartup()
+        {
+            Log.Head("Перезагрузка в особые варианты загрузки");
+            string o;
+            int code = RunShutdown("/r /o /t 5", out o);
+            if (code == 0)
+            {
+                Log.Ok("Через 5 секунд компьютер перезагрузится в синее меню Windows.");
+                Log.Tip("Там: «Поиск и устранение неисправностей» → «Дополнительные параметры» → «Параметры встроенного ПО UEFI» → «Перезагрузить».");
+                Log.Tip("Если такого пункта нет — выбери «Выключить» и при включении жми F2 или Del (у Acer обычно F2).");
+            }
+            else Log.Bad("Не получилось: " + (o.Length > 0 ? o : "код " + code) + ". Перезагрузись сам и при включении жми F2 или Del.");
         }
     }
 }

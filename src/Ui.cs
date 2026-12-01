@@ -951,7 +951,11 @@ namespace VrOptimizer
         void StartRebootToBios()
         {
             if (!AskYesNo("Компьютер перезагрузится прямо в BIOS через 5 секунд.\n\nСохрани всё открытое перед этим.\n\nПерезагрузить?")) return;
-            Busy(delegate { ClearOut(); Ram.RebootToBios(); });
+            bool ok = false;
+            Busy(delegate { ClearOut(); ok = Ram.RebootToBios(); });
+            if (ok || !Util.IsAdmin()) return;
+            if (AskYesNo("Напрямую в BIOS не получилось.\n\nМожно перезагрузить в меню «Особые варианты загрузки» Windows — оттуда тоже можно попасть в BIOS (подсказка будет в «Результате»).\n\nПерезагрузить через 5 секунд?"))
+                Busy(delegate { Ram.RebootToAdvancedStartup(); });
         }
 
         List<GameInfo> foundGames;
