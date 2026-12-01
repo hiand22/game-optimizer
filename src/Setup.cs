@@ -223,7 +223,7 @@ namespace VrOptimizer
         readonly ProgressLine progress;
         readonly RoundButton btnMain, btnCancel, btnChange;
         string installedExe;
-        bool done, busy;
+        bool done, busy, appRunning;
 
         public SetupForm()
         {
@@ -254,9 +254,12 @@ namespace VrOptimizer
             Controls.Add(desc);
 
             string installed = Install.InstalledVersion();
+            appRunning = Process.GetProcessesByName("GameOptimizer").Length > 0;
+            string note = installed != null ? "Уже установлена версия " + installed + " — установщик заменит её на " + BuildInfo.Version + ". Настройки сохранятся." : "";
+            if (appRunning) note = (note + " Программа сейчас открыта — после установки она сама предложит перезапуститься в новую версию.").Trim();
             noteLabel = new TextLabel
             {
-                Text = installed != null ? "Уже установлена версия " + installed + " — установщик заменит её на " + BuildInfo.Version + ". Настройки сохранятся." : "",
+                Text = note,
                 Font = Theme.Small, ForeColor = Theme.Accent, AutoSize = true, MaximumSize = new Size(w, 0), Location = new Point(pad, Ui.Px(152)), BackColor = Theme.Bg
             };
             Controls.Add(noteLabel);
@@ -348,6 +351,15 @@ namespace VrOptimizer
             installedExe = exe;
             done = true;
             statusLabel.ForeColor = Ui.Hex("#6CCB5F");
+            if (appRunning)
+            {
+                // вторую копию не запускаем: открытая программа сама предложит перезапуститься
+                SetStatus("Готово! В открытой программе слева появится «Вышла новая версия» — нажми «Обновить сейчас».", 1);
+                btnMain.Visible = false;
+                btnCancel.Text = "Закрыть";
+                btnCancel.Invalidate();
+                return;
+            }
             SetStatus("Готово! «" + Install.AppName + "» установлен. Его можно найти в меню «Пуск».", 1);
             if (tgLaunch.Checked) { LaunchAndClose(); return; }
             btnMain.Text = "Запустить";

@@ -182,9 +182,11 @@ namespace VrOptimizer
             try
             {
                 EnableTls();
-                var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/latest");
+                // метка времени в адресе — чтобы GitHub не отдал старый ответ из кэша сразу после нового выпуска
+                var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/latest?t=" + DateTime.UtcNow.Ticks);
                 req.UserAgent = "GameOptimizer-Updater";
                 req.Accept = "application/vnd.github+json";
+                req.Headers["Cache-Control"] = "no-cache";
                 req.Timeout = 15000;
                 string json;
                 using (var resp = req.GetResponse())

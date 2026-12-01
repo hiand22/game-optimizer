@@ -33,7 +33,7 @@ namespace VrOptimizer
             }
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
-            bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null;
+            bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null || args.Contains("--instance-test");
 
             // Проверка обновления без окна (для самопроверки)
             if (updateTestDone != null)
@@ -83,6 +83,14 @@ namespace VrOptimizer
                 return 0;
             }
 
+            // Программа уже открыта — просто показываем её окно (и не спрашиваем права администратора ещё раз)
+            if (!testMode && !elevated && !updated && waitPid == 0 && OtherInstanceRunning())
+            {
+                Application.EnableVisualStyles();
+                ShowExistingWindow();
+                return 0;
+            }
+
             // Просим права администратора (нужны для схемы питания, служб и NVIDIA). Если отказаться — работаем без них.
             if (!testMode && !elevated && !Util.IsAdmin())
             {
@@ -100,7 +108,8 @@ namespace VrOptimizer
             try { Native.SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e) { ShowCrash(e.Exception); };
+            Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e) { ErrorLog.Write("окно", e.Exception); ShowCrash(e.Exception); };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { ErrorLog.Write("фон", e.ExceptionObject as Exception); };
             Ui.InitScale();
             Theme.Init();
 
@@ -143,6 +152,34 @@ namespace VrOptimizer
             }
             else Updater.CleanupOld(waitPid);
 
+            // Самопроверка «одной копии» без окон: первый ждёт сигнал, второй его подаёт
+            int it = Array.IndexOf(args, "--instance-test");
+            if (it >= 0 && it + 1 < args.Length)
+            {
+                string log = args[it + 1];
+                NameSuffix = "-SelfTest";
+                File.AppendAllText(log, "start: other running=" + OtherInstanceRunning() + "\r\n");
+                if (TakeInstance(false))
+                {
+                    using (var ev = CreateShowEvent())
+                        File.AppendAllText(log, "first: got instance, signalled=" + ev.WaitOne(15000) + "\r\n");
+                }
+                else
+                {
+                    System.Threading.EventWaitHandle ev;
+                    bool opened = System.Threading.EventWaitHandle.TryOpenExisting(ShowEvent, out ev);
+                    if (opened) { ev.Set(); ev.Dispose(); }
+                    File.AppendAllText(log, "second: instance busy, signalled first=" + opened + "\r\n");
+                }
+                return 0;
+            }
+
+            if (!testMode && !TakeInstance(updated || waitPid > 0))
+            {
+                ShowExistingWindow();
+                return 0;
+            }
+
             try
             {
                 using (var form = new MainForm(updated))
@@ -163,7 +200,72 @@ namespace VrOptimizer
 
         static void ShowCrash(Exception ex)
         {
-            MessageBox.Show("Что-то пошло не так: " + ex.Message + "\n\n" + ex.StackTrace, "Игровой оптимизатор", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Что-то пошло не так: " + ex.Message + "\n\nПодробности записаны в файл:\n" + ErrorLog.FilePath +
+                "\n\nЕго можно прислать в чат — так проще найти и исправить ошибку.", "Игровой оптимизатор", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        // ---------- одна копия программы: второй запуск просто показывает уже открытое окно
+        static string NameSuffix = "";   // для самопроверки — свои имена, чтобы не мешать открытой программе
+        static string InstanceMutex { get { return @"Local\GameOptimizer-SingleInstance" + NameSuffix; } }
+        static string ShowEvent { get { return @"Local\GameOptimizer-Show" + NameSuffix; } }
+        static System.Threading.Mutex instance;
+
+        // Доступ для своего пользователя: открытая с правами администратора копия должна «слышать»
+        // и обычный (без прав) второй запуск
+        static System.Security.Principal.SecurityIdentifier Me()
+        {
+            using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) return id.User;
+        }
+
+        public static System.Threading.EventWaitHandle CreateShowEvent()
+        {
+            var sec = new System.Security.AccessControl.EventWaitHandleSecurity();
+            sec.AddAccessRule(new System.Security.AccessControl.EventWaitHandleAccessRule(Me(),
+                System.Security.AccessControl.EventWaitHandleRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+            bool created;
+            return new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, ShowEvent, out created, sec);
+        }
+
+        // Уже открыта копия? (проверяем до запроса прав администратора, чтобы не спрашивать зря)
+        static bool OtherInstanceRunning()
+        {
+            try
+            {
+                System.Threading.Mutex m;
+                if (System.Threading.Mutex.TryOpenExisting(InstanceMutex, out m)) { m.Dispose(); return true; }
+                return false;
+            }
+            catch (UnauthorizedAccessException) { return true; }   // есть, но чужие права — всё равно открыта
+            catch { return false; }
+        }
+
+        static bool TakeInstance(bool waitForOld)
+        {
+            bool created;
+            try
+            {
+                var sec = new System.Security.AccessControl.MutexSecurity();
+                sec.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(Me(),
+                    System.Security.AccessControl.MutexRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+                instance = new System.Threading.Mutex(true, InstanceMutex, out created, sec);
+                if (created) return true;
+                if (!waitForOld) return false;
+                // после обновления старая версия ещё закрывается — подождём её
+                try { return instance.WaitOne(20000); }
+                catch (System.Threading.AbandonedMutexException) { return true; }
+            }
+            catch { return true; }   // если механизм недоступен — просто работаем
+        }
+
+        static void ShowExistingWindow()
+        {
+            try
+            {
+                System.Threading.EventWaitHandle ev;
+                if (System.Threading.EventWaitHandle.TryOpenExisting(ShowEvent, out ev)) { ev.Set(); ev.Dispose(); return; }
+            }
+            catch { }
+            MessageBox.Show("«Игровой оптимизатор» уже открыт — посмотри на панели задач.", "Игровой оптимизатор", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -489,6 +591,33 @@ namespace VrOptimizer
                 try { BeginInvoke(new Action(delegate { WriteLine(text, kind); })); } catch { }
             };
             FormClosing += delegate { Profiles.Shutdown(); };
+
+            // Второй запуск программы просит показать это окно
+            try
+            {
+                var showEv = Program.CreateShowEvent();
+                var waiter = new System.Threading.Thread(delegate ()
+                {
+                    while (true)
+                    {
+                        showEv.WaitOne();
+                        try
+                        {
+                            BeginInvoke(new Action(delegate
+                            {
+                                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                                Show();
+                                TopMost = true; TopMost = false;   // поднять поверх других окон
+                                Activate();
+                            }));
+                        }
+                        catch { }
+                    }
+                });
+                waiter.IsBackground = true;
+                waiter.Start();
+            }
+            catch { }
             Load += delegate { Native.DarkTitle(Handle); };
             Shown += delegate
             {
@@ -502,6 +631,14 @@ namespace VrOptimizer
                 CheckForUpdate();
                 CheckOnlineInBackground();
                 if (Profiles.AutoEnabled) StartProfilesWatcher();
+                else
+                {
+                    // заранее найти игры в фоне — тогда раздел «Профили игр» откроется без задержки
+                    var warm = new System.Threading.Thread(delegate () { try { foundGames = Profiles.FindGames(); } catch (Exception ex) { ErrorLog.Write("поиск игр", ex); } });
+                    warm.IsBackground = true;
+                    warm.Priority = System.Threading.ThreadPriority.BelowNormal;
+                    warm.Start();
+                }
                 Busy(Checks.Run);
             };
         }
@@ -644,6 +781,7 @@ namespace VrOptimizer
         // ---------- мониторинг
         string currentPage;
         MetricCard gpuCard, cpuCard, memCard, procCard;
+        int cpuCores;
         Timer monTimer;
 
         static string N0(double v, string unit) { return double.IsNaN(v) ? "—" : v.ToString("0") + unit; }
@@ -673,8 +811,13 @@ namespace VrOptimizer
 
             cpuCard.Value = N0(s.CpuUsage, " %") + "   ·   " + (double.IsNaN(s.CpuMHz) ? "—" : (s.CpuMHz / 1000).ToString("0.00") + " ГГц");
             cpuCard.Sub = double.IsNaN(s.CpuTemp) ? (SysMonitor.CpuTempNote ?? "Загрузка · частота") : "Датчик ACPI (материнская плата): " + N0(s.CpuTemp, " °C");
+            if (cpuCores == 0)
+            {
+                cpuCores = (int)Util.L(Util.P(Util.Wmi("SELECT NumberOfCores FROM Win32_Processor").FirstOrDefault(), "NumberOfCores"));
+                if (cpuCores == 0) cpuCores = -1;
+            }
             var cd = new List<string[]>();
-            cd.Add(new[] { "Ядер / потоков", Environment.ProcessorCount.ToString() + " потоков" });
+            cd.Add(new[] { "Ядер / потоков", (cpuCores > 0 ? cpuCores + " / " : "") + Environment.ProcessorCount });
             cd.Add(new[] { "Базовая частота", N0(s.CpuBaseMHz, " МГц") });
             cd.Add(new[] { "Максимум", N0(SysMonitor.PeakCpu, " %") });
             if (s.Cores.Length > 0)
@@ -917,7 +1060,7 @@ namespace VrOptimizer
             foreach (var b in buttons) b.Enabled = false;
             Cursor = Cursors.WaitCursor;
             try { action(); }
-            catch (Exception ex) { Log.Bad("Ошибка: " + ex.Message); }
+            catch (Exception ex) { ErrorLog.Write("действие", ex); Log.Bad("Ошибка: " + ex.Message + " (подробности — в " + ErrorLog.FilePath + ")"); }
             finally
             {
                 foreach (var b in buttons) b.Enabled = true;

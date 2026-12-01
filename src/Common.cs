@@ -38,6 +38,25 @@ namespace VrOptimizer
         public static void Head(string t) { Line(t, "head"); }
     }
 
+    // Журнал ошибок: %LOCALAPPDATA%\VR-Optimizer\errors.log — чтобы можно было понять, что сломалось
+    static class ErrorLog
+    {
+        public static string FilePath { get { return System.IO.Path.Combine(Backup.DirPath, "errors.log"); } }
+
+        public static void Write(string where, Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Backup.DirPath);
+                var fi = new FileInfo(FilePath);
+                if (fi.Exists && fi.Length > 1024 * 1024) fi.Delete();   // не даём файлу разрастаться
+                File.AppendAllText(FilePath, string.Format("{0:yyyy-MM-dd HH:mm:ss}  версия {1}  {2}\r\n{3}\r\n\r\n",
+                    DateTime.Now, BuildInfo.Version, where, ex), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+    }
+
     static class Util
     {
         public static bool IsAdmin()
