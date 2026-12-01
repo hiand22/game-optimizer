@@ -336,6 +336,7 @@ namespace VrOptimizer
             side.Dock = DockStyle.Fill;
             side.FlowDirection = FlowDirection.TopDown;
             side.WrapContents = false;
+            side.AutoScroll = true;
             side.BackColor = Theme.Bg;
             side.Margin = new Padding(0);
             side.Padding = new Padding(Ui.Px(6), Ui.Px(6), Ui.Px(12), 0);
@@ -360,8 +361,10 @@ namespace VrOptimizer
             side.Controls.Add(head);
 
             AddNav(side, Glyph.Home, "Обзор", "home");
+            AddNav(side, Glyph.Chart, "Мониторинг", "monitor");
             AddNav(side, Glyph.Speed, "Ускорение", "boost");
             AddNav(side, Glyph.Game, "Перед игрой", "prep");
+            AddNav(side, Glyph.List, "Профили игр", "profiles");
             AddNav(side, Glyph.Memory, "Память", "memory");
             AddNav(side, Glyph.Display, "NVIDIA", "nvidia");
             AddNav(side, Glyph.Power, "Разгон", "oc");
@@ -446,10 +449,22 @@ namespace VrOptimizer
             content.Controls.Add(resultCard);
             content.Layout += delegate { LayoutContent(); };
 
+            monTimer = new Timer();
+            monTimer.Interval = 1000;
+            monTimer.Tick += delegate { if (currentPage == "monitor") { RefreshMonitor(); content.PerformLayout(); } };
+
+            Profiles.LoadSettings();
+            Profiles.RecoverAfterCrash();
+
             BuildPages();
             ShowPage("home");
 
             Log.Sink = WriteLine;
+            Profiles.Notify = delegate(string text, string kind)
+            {
+                try { BeginInvoke(new Action(delegate { WriteLine(text, kind); })); } catch { }
+            };
+            FormClosing += delegate { Profiles.Shutdown(); };
             Load += delegate { Native.DarkTitle(Handle); };
             Shown += delegate
             {
@@ -462,6 +477,7 @@ namespace VrOptimizer
                 else WriteLine("Привет! Сейчас проверю, что мешает играм на этом компьютере…", "dim");
                 CheckForUpdate();
                 CheckOnlineInBackground();
+                if (Profiles.AutoEnabled) StartProfilesWatcher();
                 Busy(Checks.Run);
             };
         }
@@ -575,14 +591,100 @@ namespace VrOptimizer
             int w = content.ClientSize.Width, h = content.ClientSize.Height;
             int titleH = Ui.Px(58);
             pageTitle.SetBounds(0, 0, w, titleH);
-            int sh = stack.Measure(w);
-            stack.SetBounds(0, titleH, w, sh);
-            int y = titleH + sh;
-            int rh = Ui.Px(40);
-            resultTitle.SetBounds(Ui.Px(2), y, w, rh);
-            y += rh + Ui.Px(8);
-            resultCard.SetBounds(0, y, w, Math.Max(Ui.Px(120), h - y));
+            bool noResult = currentPage == "monitor";
+            resultTitle.Visible = !noResult;
+            resultCard.Visible = !noResult;
+            if (noResult)
+            {
+                // мониторинг — карточки на всю высоту, с прокруткой если не влезают
+                int sw = w - SystemInformation.VerticalScrollBarWidth - Ui.Px(4);
+                stack.AutoScroll = true;
+                stack.AutoScrollMinSize = new Size(0, stack.Measure(sw));
+                stack.SetBounds(0, titleH, w, Math.Max(Ui.Px(100), h - titleH));
+            }
+            else
+            {
+                stack.AutoScroll = false;
+                stack.AutoScrollMinSize = Size.Empty;
+                int sh = stack.Measure(w);
+                stack.SetBounds(0, titleH, w, sh);
+                int y = titleH + sh;
+                int rh = Ui.Px(40);
+                resultTitle.SetBounds(Ui.Px(2), y, w, rh);
+                y += rh + Ui.Px(8);
+                resultCard.SetBounds(0, y, w, Math.Max(Ui.Px(120), h - y));
+            }
             stack.PerformLayout();
+        }
+
+        // ---------- мониторинг
+        string currentPage;
+        MetricCard gpuCard, cpuCard, memCard, procCard;
+        Timer monTimer;
+
+        static string N0(double v, string unit) { return double.IsNaN(v) ? "—" : v.ToString("0") + unit; }
+        static string N1(double v, string unit) { return double.IsNaN(v) ? "—" : v.ToString("0.0") + unit; }
+
+        void RefreshMonitor()
+        {
+            var s = SysMonitor.Latest;
+            var g = s.Gpu;
+            gpuCard.Title = g.Ok ? g.Name : "Видеокарта";
+            gpuCard.Value = g.Ok ? N0(g.Temp, " °C") + "   ·   " + N0(g.Util, " %") : "нет данных";
+            gpuCard.Sub = g.Ok ? (g.Throttle.Count > 0 ? "Сбрасывает частоты: " + string.Join(", ", g.Throttle) : "Температура · загрузка. Частоты не ограничены.") : "Подробности есть только для видеокарт NVIDIA (через утилиту nvidia-smi).";
+            gpuCard.Details = new List<string[]> {
+                new[] { "Ядро", N0(g.CoreMHz, " МГц") + " из " + N0(g.MaxCoreMHz, "") },
+                new[] { "Память", N0(g.MemMHz, " МГц") },
+                new[] { "Видеопамять", N1(g.VramUsedMB / 1024, "") + " из " + N1(g.VramTotalMB / 1024, " ГБ") },
+                new[] { "Мощность", N0(g.PowerW, " Вт") + " из " + N0(g.PowerLimitW, " Вт") },
+                new[] { "Вентилятор", N0(g.FanPct, " %") },
+                new[] { "Запас до перегрева", N0(g.TempHeadroom, " °C") },
+                new[] { "Режим", g.PState + (double.IsNaN(g.PcieGen) ? "" : string.Format(" · PCIe {0:0}.0 x{1:0}", g.PcieGen, g.PcieWidth)) },
+                new[] { "Загрузка памяти", N0(g.MemUtil, " %") },
+                new[] { "Максимум", N0(SysMonitor.PeakGpuTemp, " °C") + " · " + N0(SysMonitor.PeakGpuUtil, " %") + " · " + N0(SysMonitor.PeakGpuPower, " Вт") }
+            };
+            gpuCard.Graph = SysMonitor.Hist(SysMonitor.HistGpuTemp);
+            gpuCard.GraphMax = 100;
+            gpuCard.GraphLabel = "температура за минуту";
+
+            cpuCard.Value = N0(s.CpuUsage, " %") + "   ·   " + (double.IsNaN(s.CpuMHz) ? "—" : (s.CpuMHz / 1000).ToString("0.00") + " ГГц");
+            cpuCard.Sub = double.IsNaN(s.CpuTemp) ? (SysMonitor.CpuTempNote ?? "Загрузка · частота") : "Датчик ACPI (материнская плата): " + N0(s.CpuTemp, " °C");
+            var cd = new List<string[]>();
+            cd.Add(new[] { "Ядер / потоков", Environment.ProcessorCount.ToString() + " потоков" });
+            cd.Add(new[] { "Базовая частота", N0(s.CpuBaseMHz, " МГц") });
+            cd.Add(new[] { "Максимум", N0(SysMonitor.PeakCpu, " %") });
+            if (s.Cores.Length > 0)
+            {
+                var busiest = s.Cores.Select((v, i) => new { v, i }).OrderByDescending(x => x.v).Take(3).ToList();
+                cd.Add(new[] { "Самые загруженные", string.Join(", ", busiest.Select(x => "№" + (x.i + 1) + " " + x.v.ToString("0") + "%")) });
+                cd.Add(new[] { "Загружено больше 80%", s.Cores.Count(v => v > 80) + " из " + s.Cores.Length });
+                cd.Add(new[] { "Простаивает", s.Cores.Count(v => v < 5) + " из " + s.Cores.Length });
+            }
+            cpuCard.Details = cd;
+            cpuCard.Graph = SysMonitor.Hist(SysMonitor.HistCpu);
+            cpuCard.GraphLabel = "загрузка за минуту";
+
+            memCard.Value = N1(s.RamUsedGB, "") + " из " + N1(s.RamTotalGB, " ГБ") + "   ·   " + N0(s.RamPct, " %");
+            memCard.Sub = "Оперативная память · диск · сеть";
+            memCard.Details = new List<string[]> {
+                new[] { "Свободно ОЗУ", N1(s.RamTotalGB - s.RamUsedGB, " ГБ") },
+                new[] { "Максимум ОЗУ", N0(SysMonitor.PeakRam, " %") },
+                new[] { "Диск занят", N0(s.DiskPct, " %") },
+                new[] { "Чтение", N1(s.DiskReadMBs, " МБ/с") },
+                new[] { "Запись", N1(s.DiskWriteMBs, " МБ/с") },
+                new[] { "Сеть: приём", N1(s.NetDownMbit, " Мбит/с") },
+                new[] { "Сеть: отдача", N1(s.NetUpMbit, " Мбит/с") }
+            };
+            memCard.Graph = SysMonitor.Hist(SysMonitor.HistRam);
+            memCard.GraphLabel = "занятость ОЗУ за минуту";
+
+            string game = Profiles.ActiveGameName;
+            procCard.Value = game != null ? "Играешь: " + game : (s.TopCpu.Count > 0 ? s.TopCpu[0].Key : "—");
+            procCard.Sub = "Кто сейчас больше всех грузит процессор";
+            procCard.Details = s.TopCpu.Select(kv => new[] { kv.Key, kv.Value.ToString("0.0") + " %" }).ToList();
+            procCard.Graph = new double[0];
+            procCard.GraphLabel = "";
+            foreach (var c in new Control[] { gpuCard, cpuCard, memCard, procCard }) c.Invalidate();
         }
 
         void AddNav(Control parent, string icon, string text, string key)
@@ -624,6 +726,42 @@ namespace VrOptimizer
                     Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); Checks.Run(); }); }))
             };
 
+            // Мониторинг
+            gpuCard = new MetricCard(Glyph.Display, "Видеокарта");
+            cpuCard = new MetricCard(Glyph.Chip, "Процессор");
+            memCard = new MetricCard(Glyph.Memory, "Память, диск и сеть");
+            procCard = new MetricCard(Glyph.Chart, "Нагрузка");
+            procCard.Columns = 2;
+            pageTitles["monitor"] = "Мониторинг";
+            pages["monitor"] = new Control[] {
+                gpuCard, cpuCard, memCard, procCard,
+                new SettingRow(Glyph.Refresh, "Максимальные значения",
+                    "Считаются с момента открытия этого раздела (или с начала игры, если работает профиль игры).",
+                    Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); RefreshMonitor(); }))
+            };
+
+            // Профили игр
+            var tgAuto = Toggle();
+            tgAuto.Checked = Profiles.AutoEnabled;
+            tgAuto.CheckedChanged += delegate
+            {
+                Profiles.AutoEnabled = tgAuto.Checked;
+                Profiles.SaveSettings();
+                if (Profiles.AutoEnabled) StartProfilesWatcher();
+            };
+            pageTitles["profiles"] = "Профили игр";
+            pages["profiles"] = new Control[] {
+                new SettingRow(Glyph.Chip, "Твой ПК и советы по настройкам",
+                    "Программа определяет класс компьютера и подсказывает настройки графики для каждой игры — под твоё железо.",
+                    Btn("Советы", true, delegate { Busy(delegate { ClearOut(); Profiles.ShowAdvice(); }); })),
+                new SettingRow(Glyph.Game, "Автоматически при запуске игры",
+                    "Пока программа открыта (можно свернуть): игре — повышенный приоритет, питание — на максимум, для VR — приоритет VR. После игры всё вернётся и появится сводка.",
+                    tgAuto),
+                new SettingRow(Glyph.List, "Игры и профили",
+                    "Нашёл игры в Steam и Epic. У каждой — профиль «Качество», «Максимум FPS» или «VR»; можно поменять.",
+                    Btn("Настроить…", false, StartProfilesDialog))
+            };
+
             tgPower = Toggle(); tgGameMode = Toggle(); tgDvr = Toggle();
             pageTitles["boost"] = "Ускорение ПК";
             pages["boost"] = new Control[] {
@@ -656,8 +794,8 @@ namespace VrOptimizer
             string ab = Overclock.AfterburnerPath;
             pageTitles["oc"] = "Разгон видеокарты";
             pages["oc"] = new Control[] {
-                new SettingRow(Glyph.Info, "Текущий разгон",
-                    "Насколько сейчас подняты частоты ядра и памяти видеокарты. Только показывает, ничего не меняет.",
+                new SettingRow(Glyph.Info, "Текущий разгон и сколько можно",
+                    "Насколько сейчас подняты частоты, пределы драйвера, запас по мощности и температуре и сколько обычно держит твоя модель. Ничего не меняет.",
                     Btn("Показать", true, delegate { Busy(delegate { ClearOut(); Overclock.ShowStatus(); }); })),
                 new SettingRow(Glyph.Power, "Автонастройка NVIDIA — рекомендую",
                     "NVIDIA сама подберёт и проверит стабильный разгон именно для твоей видеокарты. Безопасно, отключается в один клик.",
@@ -675,7 +813,13 @@ namespace VrOptimizer
             pages["memory"] = new Control[] {
                 new SettingRow(Glyph.Memory, "Автозагрузка и фоновые службы",
                     "Убирает из автозапуска то, что зря занимает оперативную память: телеметрию Intel, лаунчеры, Copilot. Программы не удаляются.",
-                    Btn("Выбрать, что выключить…", true, StartFreeMemory))
+                    Btn("Выбрать, что выключить…", true, StartFreeMemory)),
+                new SettingRow(Glyph.Chip, "Частота оперативной памяти",
+                    "Текущая и заявленная частота планок, включён ли XMP/EXPO. Менять частоту можно только в BIOS — программа подскажет где.",
+                    Btn("Проверить", false, delegate { Busy(delegate { ClearOut(); Ram.ShowInfo(); }); })),
+                new SettingRow(Glyph.Restart, "Перезагрузить в BIOS",
+                    "Компьютер перезагрузится сразу в настройки BIOS — там включается профиль XMP/EXPO для памяти.",
+                    Btn("Перезагрузить в BIOS", false, StartRebootToBios))
             };
 
             pageTitles["nvidia"] = "NVIDIA";
@@ -702,6 +846,12 @@ namespace VrOptimizer
 
         void ShowPage(string key)
         {
+            if (key != currentPage)
+            {
+                if (currentPage == "monitor") { SysMonitor.Release(); monTimer.Stop(); }
+                if (key == "monitor") { SysMonitor.Acquire(); RefreshMonitor(); monTimer.Start(); }
+            }
+            currentPage = key;
             pageTitle.Text = pageTitles[key];
             stack.SuspendLayout();
             stack.Controls.Clear();
@@ -774,6 +924,46 @@ namespace VrOptimizer
             if (!AskYesNo("Будет изменено:\n\n" + string.Join("\n", items) + "\n\nВсё можно вернуть в разделе «Откат и обновления».\n\nПродолжить?")) return;
             bool p = tgPower.Checked, g = tgGameMode.Checked, d = tgDvr.Checked;
             Busy(delegate { ClearOut(); Actions.Optimize(p, g, d, false); });
+        }
+
+        void StartRebootToBios()
+        {
+            if (!AskYesNo("Компьютер перезагрузится прямо в BIOS через 5 секунд.\n\nСохрани всё открытое перед этим.\n\nПерезагрузить?")) return;
+            Busy(delegate { ClearOut(); Ram.RebootToBios(); });
+        }
+
+        List<GameInfo> foundGames;
+
+        void StartProfilesWatcher()
+        {
+            var t = new System.Threading.Thread(delegate ()
+            {
+                try { foundGames = Profiles.FindGames(); Profiles.StartWatcher(foundGames); } catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void StartProfilesDialog()
+        {
+            List<GameInfo> games = null;
+            PcTier tier = null;
+            Busy(delegate { games = Profiles.FindGames(); tier = Profiles.GetTier(); });
+            if (games == null) return;
+            using (var d = new ProfilesDialog(games, tier))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+            }
+            foundGames = games;
+            Profiles.StartWatcher(games);
+            ClearOut();
+            WriteLine("Профили сохранены", "head");
+            foreach (var k in new[] { "quality", "fps", "vr" })
+            {
+                var names = games.Where(g => g.Effective == k).Select(g => g.Name).ToList();
+                if (names.Count > 0) WriteLine("«" + Profiles.KindNames[k] + "»: " + string.Join(", ", names), "ok");
+            }
+            if (!Profiles.AutoEnabled) WriteLine("Чтобы профили включались сами при запуске игры — включи «Автоматически при запуске игры».", "tip");
         }
 
         void StartVrGpu()
@@ -876,6 +1066,25 @@ namespace VrOptimizer
             var oc = Overclock.Read();
             sb.AppendLine(string.Format("overclock read: ok={0} err={1} core={2:0} ({3:0}..{4:0}) mem={5:0} ({6:0}..{7:0}) afterburner={8} nvidiaApp={9}", oc.Ok, oc.Error, oc.CoreMHz, oc.CoreMinMHz, oc.CoreMaxMHz, oc.MemMHz, oc.MemMinMHz, oc.MemMaxMHz, Overclock.AfterburnerPath ?? "-", File.Exists(Overclock.NvidiaAppPath)));
             sb.AppendLine("online updates configured: " + Updater.OnlineConfigured + " repo=" + Updater.Repo + " | newer(1.10 vs current)=" + Updater.IsNewerThanCurrent("1.10") + " newer(0.9)=" + Updater.IsNewerThanCurrent("0.9"));
+            Func<Action, string> capture = delegate(Action a)
+            {
+                var cap = new StringBuilder();
+                var old = Log.Sink;
+                Log.Sink = delegate(string t, string k) { cap.AppendLine("  [" + k + "] " + t); };
+                try { a(); } catch (Exception ex) { cap.AppendLine("  EXCEPTION " + ex); }
+                Log.Sink = old;
+                return cap.ToString();
+            };
+            var tier = Profiles.GetTier();
+            sb.AppendLine("tier: " + tier.Level + " " + tier.Name + " | " + tier.Summary);
+            var games = Profiles.FindGames();
+            sb.AppendLine("games: " + games.Count + " | " + string.Join("; ", games.Select(x => x.Name + "=" + x.Kind + (x.IsVr ? "(VR)" : ""))));
+            var gs = NvSmi.QueryOnce();
+            sb.AppendLine(string.Format("nvidia-smi: ok={0} {1} temp={2} util={3} core={4}/{5} vram={6}/{7} power={8}/{9} (min {10} max {11} def {12}) fan={13} headroom={14} pcie={15}x{16} throttle=[{17}]",
+                gs.Ok, gs.Name, gs.Temp, gs.Util, gs.CoreMHz, gs.MaxCoreMHz, gs.VramUsedMB, gs.VramTotalMB, gs.PowerW, gs.PowerLimitW, gs.PowerMinW, gs.PowerMaxW, gs.PowerDefaultW, gs.FanPct, gs.TempHeadroom, gs.PcieGen, gs.PcieWidth, string.Join(",", gs.Throttle)));
+            sb.AppendLine("--- RAM ---"); sb.Append(capture(Ram.ShowInfo));
+            sb.AppendLine("--- OC STATUS ---"); sb.Append(capture(Overclock.ShowStatus));
+            sb.AppendLine("--- PROFILE ADVICE ---"); sb.Append(capture(Profiles.ShowAdvice));
             sb.AppendLine("--- REAL BACKUP (read-only) ---");
             var bk = Backup.Load();
             foreach (var g in bk.Groups()) sb.AppendLine(g + " = " + bk.GroupTitle(g));
@@ -929,11 +1138,27 @@ namespace VrOptimizer
             ShowInTaskbar = false;
             Show();
             Application.DoEvents();
-            foreach (var key in new[] { "home", "boost", "prep", "memory", "nvidia", "oc", "vr", "restore" })
+            foreach (var key in new[] { "home", "monitor", "boost", "prep", "profiles", "memory", "nvidia", "oc", "vr", "restore" })
             {
                 ShowPage(key);
                 Application.DoEvents();
+                if (key == "monitor")
+                {
+                    Util.Wait(3.5);   // дать мониторингу собрать данные
+                    RefreshMonitor();
+                    content.PerformLayout();
+                    Application.DoEvents();
+                }
                 Snap(this, Path.Combine(dir, "page-" + key + ".png"));
+            }
+            using (var pd = new ProfilesDialog(Profiles.FindGames(), Profiles.GetTier()))
+            {
+                pd.StartPosition = FormStartPosition.Manual;
+                pd.Location = new Point(-30000, -30000);
+                pd.Show();
+                Application.DoEvents();
+                Snap(pd, Path.Combine(dir, "profiles-dialog.png"));
+                pd.Close();
             }
             var st = Nv.GetState();
             if (st != null)

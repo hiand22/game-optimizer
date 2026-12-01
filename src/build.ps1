@@ -4,11 +4,15 @@
 # Перед новой сборкой: подними номер в version.txt и опиши изменения в whatsnew.txt.
 # Если программа в это время открыта, она заметит новую версию и предложит обновиться.
 # update-repo.txt — репозиторий GitHub для обновлений через интернет (например: имя/game-optimizer), можно оставить пустым.
+# -OutDir — куда положить программу (по умолчанию — в папку программы; publish.ps1 собирает в dist).
+param([string]$OutDir)
 $ErrorActionPreference = 'Stop'
 $src  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $src
 $csc  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$out  = Join-Path $root 'GameOptimizer.exe'
+$outDir = if ($OutDir) { $OutDir } else { $root }
+if (-not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir | Out-Null }
+$out  = Join-Path $outDir 'GameOptimizer.exe'
 
 # --- Версия, «что нового», источник обновлений
 $version  = ([IO.File]::ReadAllLines((Join-Path $src 'version.txt'), [Text.Encoding]::UTF8)[0]).Trim()
@@ -42,7 +46,7 @@ $infoFile = Join-Path $env:TEMP 'game-optimizer-buildinfo.cs'
 [IO.File]::WriteAllText($infoFile, $info, (New-Object Text.UTF8Encoding $true))
 
 # --- Старые копии убираем; если программа сейчас открыта — её файл переименовываем (Windows это разрешает)
-Get-ChildItem -LiteralPath $root -File | Where-Object { $_.Name -like 'GameOptimizer.old*.exe' -or $_.Name -like 'VR-Optimizer*.exe' } | ForEach-Object {
+Get-ChildItem -LiteralPath $outDir -File | Where-Object { $_.Name -like 'GameOptimizer.old*.exe' -or $_.Name -like 'VR-Optimizer*.exe' } | ForEach-Object {
     try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { }
 }
 if (Test-Path -LiteralPath $out) {
@@ -53,7 +57,7 @@ if (Test-Path -LiteralPath $out) {
         do {
             $name = if ($n -eq 1) { 'GameOptimizer.old.exe' } else { "GameOptimizer.old$n.exe" }
             $n++
-        } while (Test-Path -LiteralPath (Join-Path $root $name))
+        } while (Test-Path -LiteralPath (Join-Path $outDir $name))
         Rename-Item -LiteralPath $out -NewName $name
         "Программа сейчас открыта: её файл переименован в $name. Она заметит новую версию и предложит обновиться."
     }
@@ -61,7 +65,7 @@ if (Test-Path -LiteralPath $out) {
 # Если программы на месте нет (например, сборка упала) — вернуть последнюю рабочую копию
 function Restore-LastGood {
     if (-not (Test-Path -LiteralPath $out)) {
-        $last = Get-ChildItem -LiteralPath $root -Filter 'GameOptimizer.old*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $last = Get-ChildItem -LiteralPath $outDir -Filter 'GameOptimizer.old*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($last) { Copy-Item -LiteralPath $last.FullName -Destination $out; "Сборка не удалась — вернул на место прошлую версию программы." }
     }
 }

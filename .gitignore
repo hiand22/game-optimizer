@@ -5,3 +5,5 @@ GameOptimizer*.exe
 
 # Старая версия на PowerShell — только для истории на этом компьютере
 src/старая версия на PowerShell/
+
+dist/

@@ -102,6 +102,42 @@ namespace VrOptimizer
             if (r.HasMem) Log.Info("Память: " + Signed(r.MemMHz) + (r.MemMaxMHz > r.MemMinMHz ? string.Format("   (драйвер допускает от {0} до {1})", Signed(r.MemMinMHz), Signed(r.MemMaxMHz)) : ""));
             if (Math.Abs(r.CoreMHz) < 1 && Math.Abs(r.MemMHz) < 1) Log.Ok("Видеокарта работает на заводских частотах — разгона нет.");
             else Log.Ok("Видеокарта разогнана. Если игры вылетают или зависают — сначала сбрось разгон в NVIDIA App или MSI Afterburner.");
+            ShowHeadroom(r);
+        }
+
+        // Сколько ещё можно разогнать: пределы драйвера, мощность, температура и данные обзоров
+        static void ShowHeadroom(GpuOcInfo r)
+        {
+            Log.Head("Сколько можно разогнать");
+            var g = NvSmi.QueryOnce();
+            if (r.HasCore && r.CoreMaxMHz > 0)
+                Log.Info(string.Format("Пределы драйвера: ядро до {0}, память до {1}. Это границы ползунков, а не безопасный разгон.", Signed(r.CoreMaxMHz), Signed(r.MemMaxMHz)));
+            if (g.Ok)
+            {
+                if (!double.IsNaN(g.MaxCoreMHz)) Log.Info(string.Format("Максимальная частота сейчас: ядро {0:0} МГц, память {1:0} МГц.", g.MaxCoreMHz, g.MaxMemMHz));
+                if (!double.IsNaN(g.PowerMaxW) && !double.IsNaN(g.PowerDefaultW))
+                {
+                    if (g.PowerMaxW > g.PowerDefaultW + 1)
+                        Log.Ok(string.Format("Лимит мощности можно поднять: с {0:0} до {1:0} Вт — это даёт запас для разгона.", g.PowerDefaultW, g.PowerMaxW));
+                    else
+                        Log.Info(string.Format("Лимит мощности {0:0} Вт — уже максимальный для этой карты, поднять нельзя. Разгон упрётся в него раньше, чем в частоты.", g.PowerDefaultW));
+                }
+                if (!double.IsNaN(g.TempHeadroom))
+                    Log.Info(string.Format("Запас по температуре: {0:0} °C до того, как карта начнёт сбрасывать частоты (сейчас {1:0} °C).", g.TempHeadroom, g.Temp));
+            }
+
+            string name = g.Ok ? g.Name : "";
+            if (name.IndexOf("RTX 5070", StringComparison.OrdinalIgnoreCase) >= 0 && name.IndexOf("Ti", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                Log.Tip("По обзорам (TechPowerUp, KitGuru, The FPS Review) RTX 5070 держала ядро +375…+430 МГц (часто с поднятым напряжением) и память +375…+2000 МГц.");
+                Log.Tip("Каждая карта своя: точный стабильный разгон найдёт автонастройка NVIDIA или OC Scanner. Если разгоняешь вручную — начни с ядра +150 и памяти +500 МГц.");
+            }
+            else
+            {
+                Log.Tip("Безопасный старт ручного разгона: ядро +100…+150 МГц, память +300…+500 МГц, дальше шагами по +15…+25 МГц с проверкой в игре.");
+                Log.Tip("Точный стабильный разгон для твоей карты найдёт автонастройка NVIDIA или OC Scanner в MSI Afterburner.");
+            }
+            Log.Tip("Прирост от разгона обычно 3–8% FPS. Если игра вылетает, мерцает или появляются артефакты — верни шаг назад.");
         }
 
         // ---------- программы для разгона

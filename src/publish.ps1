@@ -18,9 +18,10 @@ $null = & $gh release view $tag --repo $repo 2>&1
 if ($LASTEXITCODE -eq 0) { throw "Выпуск $tag уже есть на GitHub — подними номер в version.txt." }
 
 # Сборка
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $src 'build.ps1')
+$dist = Join-Path $root 'dist'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $src 'build.ps1') -OutDir $dist
 if ($LASTEXITCODE -ne 0) { throw 'Сборка не удалась.' }
-$exe  = Join-Path $root 'GameOptimizer.exe'
+$exe  = Join-Path $dist 'GameOptimizer.exe'
 $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 
 # Код — в репозиторий

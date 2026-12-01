@@ -102,7 +102,8 @@ namespace VrOptimizer
     {
         public const string Home = "", Speed = "", Game = "", Memory = "", Display = "",
                             History = "", Refresh = "", Copy = "", Power = "", Video = "", Shield = "",
-                            View = "", Info = "", Help = "", Download = "";
+                            View = "", Info = "", Help = "", Download = "",
+                            Chart = "", List = "", Chip = "", Restart = "", Network = "";
     }
 
     // Перенос строк строго по словам. Перенос Windows (DrawText) иногда режет русские слова посередине,
@@ -408,7 +409,10 @@ namespace VrOptimizer
         static int ChildHeight(Control c, int width)
         {
             var r = c as SettingRow;
-            return r != null ? r.HeightFor(width) : c.Height;
+            if (r != null) return r.HeightFor(width);
+            var m = c as MetricCard;
+            if (m != null) return m.HeightFor(width);
+            return c.Height;
         }
 
         public int Measure(int width)
