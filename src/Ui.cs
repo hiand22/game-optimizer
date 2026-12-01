@@ -61,6 +61,28 @@ namespace VrOptimizer
                 return 1;
             }
 
+            // Удаление программы (из «Параметры → Приложения → Установленные приложения»)
+            if (args.Contains("--uninstall"))
+            {
+                // права администратора нужны, чтобы вернуть все настройки; если отказаться — удалим что сможем
+                if (!elevated && !Util.IsAdmin())
+                {
+                    try
+                    {
+                        var up = new ProcessStartInfo(Application.ExecutablePath, "--uninstall --elevated") { UseShellExecute = true, Verb = "runas" };
+                        Process.Start(up);
+                        return 0;
+                    }
+                    catch (Win32Exception) { }
+                }
+                try { Native.SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Ui.InitScale();
+                Theme.Init();
+                Install.UninstallInteractive();
+                return 0;
+            }
+
             // Просим права администратора (нужны для схемы питания, служб и NVIDIA). Если отказаться — работаем без них.
             if (!testMode && !elevated && !Util.IsAdmin())
             {

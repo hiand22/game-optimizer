@@ -175,7 +175,7 @@ namespace VrOptimizer
             // --- Фоновые программы
             Log.Head("Что сейчас занимает память");
             foreach (var a in Info.GetHeavyApps(false, 6)) Log.Dim(a.Title + " — " + Util.FormatSize(a.MB));
-            if (Util.Running("wallpaper32", "wallpaper64")) Log.Warn("Работает Wallpaper Engine — он нагружает видеокарту. Ставь его на паузу во время игры.");
+            if (Util.Running("wallpaper32", "wallpaper64")) Log.Tip("Работает Wallpaper Engine — он немного нагружает видеокарту. Совет: ставь его на паузу во время игры.");
             if (Util.Running("obs64", "obs32")) Log.Warn("Работает OBS — запись/стрим занимает видеокарту и её кодировщик (он нужен и для записи, и для беспроводного VR).");
 
             // --- Советы

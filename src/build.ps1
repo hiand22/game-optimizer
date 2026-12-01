@@ -70,17 +70,25 @@ function Restore-LastGood {
     }
 }
 
-# --- Сборка
-$files = @(Get-ChildItem -LiteralPath $src -Filter '*.cs' | ForEach-Object { $_.FullName }) + $infoFile
-$cscArgs = @(
+# --- Сборка программы
+$files = @(Get-ChildItem -LiteralPath $src -Filter '*.cs' | ForEach-Object { $_.FullName })
+$common = @(
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
-    "/out:$out",
     ('/win32icon:' + (Join-Path $src 'vr-optimizer.ico')),
     ('/win32manifest:' + (Join-Path $src 'app.manifest')),
     '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
     '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Web.Extensions.dll'
-) + $files
+)
 
-& $csc @cscArgs
+& $csc @($common + @("/out:$out", '/main:VrOptimizer.Program') + $files + $infoFile)
 if ($LASTEXITCODE -ne 0) { Restore-LastGood; throw "Сборка не удалась (код $LASTEXITCODE)" }
 "Готово: версия $version (сборка $stamp) → $out"
+
+# --- Сборка установщика: та же программа лежит у него внутри
+$setupOut  = Join-Path $outDir 'GameOptimizer-Setup.exe'
+$setupInfo = Join-Path $env:TEMP 'game-optimizer-setupinfo.cs'
+[IO.File]::WriteAllText($setupInfo, $info.Replace('AssemblyTitle("Игровой оптимизатор")', 'AssemblyTitle("Установка: Игровой оптимизатор")'), (New-Object Text.UTF8Encoding $true))
+try { if (Test-Path -LiteralPath $setupOut) { Remove-Item -LiteralPath $setupOut -Force -ErrorAction Stop } } catch { }
+& $csc @($common + @("/out:$setupOut", '/main:VrOptimizer.SetupProgram', "/resource:$out,GameOptimizer.exe") + $files + $setupInfo)
+if ($LASTEXITCODE -ne 0) { throw "Сборка установщика не удалась (код $LASTEXITCODE)" }
+"Готово: установщик → $setupOut"

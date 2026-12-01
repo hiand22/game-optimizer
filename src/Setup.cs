@@ -1,0 +1,414 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace VrOptimizer
+{
+    // Установка и удаление программы.
+    // Ставим для текущего пользователя (без прав администратора): так программа сама себя обновляет.
+    static class Install
+    {
+        public const string AppName = "Игровой оптимизатор";
+        const string RealKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GameOptimizer";
+
+        public static string TestRoot;   // самопроверка: всё (ярлыки, запись в реестре) — в отдельное тестовое место
+
+        public static string UninstallKey { get { return TestRoot == null ? RealKey : RealKey + "-SelfTest"; } }
+        public static string DefaultDir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName); }
+        }
+        public static string DesktopLnk
+        {
+            get { return Path.Combine(TestRoot != null ? Path.Combine(TestRoot, "desktop") : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"); }
+        }
+        public static string StartLnk
+        {
+            get { return Path.Combine(TestRoot != null ? Path.Combine(TestRoot, "start") : Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); }
+        }
+
+        static string Owner { get { var r = BuildInfo.UpdateRepo ?? ""; int i = r.IndexOf('/'); return i > 0 ? r.Substring(0, i) : AppName; } }
+
+        public static string InstalledVersion()
+        {
+            try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey)) return k == null ? null : k.GetValue("DisplayVersion") as string; }
+            catch { return null; }
+        }
+
+        public static string InstalledDir()
+        {
+            try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey)) return k == null ? null : k.GetValue("InstallLocation") as string; }
+            catch { return null; }
+        }
+
+        // ---------- ярлыки (через стандартный объект Windows WScript.Shell)
+        static object Com(object o, string name, BindingFlags kind, params object[] args)
+        {
+            return o.GetType().InvokeMember(name, kind, null, o, args);
+        }
+
+        public static void CreateShortcut(string lnk, string target, string dir)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(lnk));
+            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            try
+            {
+                object sc = Com(shell, "CreateShortcut", BindingFlags.InvokeMethod, lnk);
+                Com(sc, "TargetPath", BindingFlags.SetProperty, target);
+                Com(sc, "WorkingDirectory", BindingFlags.SetProperty, dir);
+                Com(sc, "IconLocation", BindingFlags.SetProperty, target + ",0");
+                Com(sc, "Description", BindingFlags.SetProperty, "Игровой оптимизатор: ускорение ПК для игр и VR");
+                Com(sc, "Save", BindingFlags.InvokeMethod);
+                Marshal.ReleaseComObject(sc);
+            }
+            finally { Marshal.ReleaseComObject(shell); }
+        }
+
+        public static string ShortcutTarget(string lnk)
+        {
+            if (!File.Exists(lnk)) return null;
+            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            try
+            {
+                object sc = Com(shell, "CreateShortcut", BindingFlags.InvokeMethod, lnk);
+                string t = Com(sc, "TargetPath", BindingFlags.GetProperty) as string;
+                Marshal.ReleaseComObject(sc);
+                return t;
+            }
+            catch { return null; }
+            finally { Marshal.ReleaseComObject(shell); }
+        }
+
+        // ---------- установка
+        public static string Run(string dir, bool desktop, Action<string, double> progress)
+        {
+            progress("Подготовка…", 0.05);
+            Directory.CreateDirectory(dir);
+            string exe = Path.Combine(dir, Updater.ExeName);
+
+            // Если установленная программа сейчас открыта — её файл переименовываем (Windows это разрешает),
+            // при следующем запуске она сама удалит старую копию
+            if (File.Exists(exe))
+            {
+                try { File.Delete(exe); }
+                catch
+                {
+                    int n = 1;
+                    string old;
+                    do { old = Path.Combine(dir, n == 1 ? "GameOptimizer.old.exe" : "GameOptimizer.old" + n + ".exe"); n++; } while (File.Exists(old));
+                    File.Move(exe, old);
+                }
+            }
+
+            progress("Копирую программу…", 0.25);
+            using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream(Updater.ExeName))
+            {
+                if (res == null) throw new InvalidOperationException("внутри установщика нет программы — скачай установщик заново");
+                using (var f = File.Create(exe)) res.CopyTo(f);
+            }
+
+            progress("Создаю ярлыки…", 0.6);
+            CreateShortcut(StartLnk, exe, dir);
+            if (desktop) CreateShortcut(DesktopLnk, exe, dir);
+
+            progress("Добавляю в «Установленные приложения»…", 0.8);
+            using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
+            {
+                k.SetValue("DisplayName", AppName);
+                k.SetValue("DisplayVersion", BuildInfo.Version);
+                k.SetValue("Publisher", Owner);
+                k.SetValue("DisplayIcon", exe + ",0");
+                k.SetValue("InstallLocation", dir);
+                k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
+                if (!string.IsNullOrEmpty(BuildInfo.UpdateRepo)) k.SetValue("URLInfoAbout", "https://github.com/" + BuildInfo.UpdateRepo);
+                k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+                k.SetValue("EstimatedSize", (int)(new FileInfo(exe).Length / 1024), RegistryValueKind.DWord);
+                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+            progress("Готово!", 1);
+            return exe;
+        }
+
+        // ---------- удаление (запускается из «Установленных приложений»: GameOptimizer.exe --uninstall)
+        public static void UninstallInteractive()
+        {
+            var r = MessageBox.Show("Удалить «Игровой оптимизатор»?\n\nПеред удалением программа вернёт настройки Windows и NVIDIA, которые она меняла.",
+                AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (r != DialogResult.Yes) return;
+            string note = UninstallCore(Application.ExecutablePath, true);
+            MessageBox.Show("«Игровой оптимизатор» удалён." + note, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // Возвращает примечание для человека (пусто — всё хорошо)
+        public static string UninstallCore(string exe, bool restoreSettings)
+        {
+            string note = "";
+            string dir = Path.GetDirectoryName(exe);
+            Profiles.Shutdown();
+
+            if (restoreSettings && !Backup.Load().IsEmpty)
+            {
+                var old = Log.Sink;
+                Log.Sink = null;
+                try { Actions.Restore(null); } catch { }
+                Log.Sink = old;
+                if (!Backup.Load().IsEmpty) note = "\n\nЧасть настроек вернуть не удалось (нужны права администратора). Их можно вернуть вручную — список в файле backup.json в папке %LOCALAPPDATA%\\VR-Optimizer.";
+            }
+            if (restoreSettings)
+            {
+                try { File.Delete(Path.Combine(Backup.DirPath, "profiles.json")); } catch { }
+                try { if (Backup.Load().IsEmpty && Directory.Exists(Backup.DirPath) && !Directory.EnumerateFileSystemEntries(Backup.DirPath).Any()) Directory.Delete(Backup.DirPath); } catch { }
+            }
+
+            // Ярлыки — только наши (те, что ведут на эту программу)
+            foreach (var lnk in new[] { DesktopLnk, StartLnk })
+            {
+                try { if (string.Equals(ShortcutTarget(lnk), exe, StringComparison.OrdinalIgnoreCase)) File.Delete(lnk); } catch { }
+            }
+            try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
+
+            // Файлы: только GameOptimizer*.exe, а папку — только если она осталась пустой
+            if (string.Equals(Path.GetFullPath(exe), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase))
+            {
+                // удаляем сами себя: после выхода программы
+                string cmd = "/c ping 127.0.0.1 -n 3 > nul & del /f /q \"" + Path.Combine(dir, "GameOptimizer*.exe") + "\" & rmdir \"" + dir + "\"";
+                var psi = new ProcessStartInfo("cmd.exe", cmd) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+                Process.Start(psi);
+            }
+            else
+            {
+                foreach (var f in Directory.GetFiles(dir, "GameOptimizer*.exe")) { try { File.Delete(f); } catch { } }
+                try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
+            }
+            return note;
+        }
+    }
+
+    // Окно установщика (GameOptimizer-Setup.exe)
+    class SetupForm : Form
+    {
+        string dir;
+        readonly TextLabel pathLabel, statusLabel, noteLabel;
+        readonly ToggleSwitch tgDesktop, tgLaunch;
+        readonly ProgressLine progress;
+        readonly RoundButton btnMain, btnCancel, btnChange;
+        string installedExe;
+        bool done, busy;
+
+        public SetupForm()
+        {
+            Text = "Установка: " + Install.AppName;
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
+            ClientSize = new Size(Ui.Px(600), Ui.Px(520));
+            Icon appIcon = null;
+            try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); Icon = appIcon; } catch { }
+            Load += delegate { Native.DarkTitle(Handle); };
+
+            dir = Install.InstalledDir() ?? Install.DefaultDir;
+            int pad = Ui.Px(28), w = ClientSize.Width - pad * 2;
+
+            if (appIcon != null)
+                Controls.Add(new PictureBox { Image = new Icon(appIcon, Ui.Px(48), Ui.Px(48)).ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(pad, Ui.Px(26), Ui.Px(52), Ui.Px(52)) });
+            Controls.Add(new Label { Text = Install.AppName, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(pad + Ui.Px(66), Ui.Px(24)), BackColor = Theme.Bg });
+            Controls.Add(new Label { Text = "Версия " + BuildInfo.Version + " · установка", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(pad + Ui.Px(68), Ui.Px(62)), BackColor = Theme.Bg });
+
+            var desc = new TextLabel
+            {
+                Text = "Ускорение ПК для игр и VR: проверка компьютера, мониторинг, профили игр, настройки NVIDIA и разгон. Всё, что программа меняет, можно вернуть.",
+                Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, MaximumSize = new Size(w, 0), Location = new Point(pad, Ui.Px(100)), BackColor = Theme.Bg
+            };
+            Controls.Add(desc);
+
+            string installed = Install.InstalledVersion();
+            noteLabel = new TextLabel
+            {
+                Text = installed != null ? "Уже установлена версия " + installed + " — установщик заменит её на " + BuildInfo.Version + ". Настройки сохранятся." : "",
+                Font = Theme.Small, ForeColor = Theme.Accent, AutoSize = true, MaximumSize = new Size(w, 0), Location = new Point(pad, Ui.Px(152)), BackColor = Theme.Bg
+            };
+            Controls.Add(noteLabel);
+
+            // папка установки
+            var folder = new Card { Bounds = new Rectangle(pad, Ui.Px(178), w, Ui.Px(74)) };
+            folder.Controls.Add(new Label { Text = "Папка установки", Font = Theme.Body, ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(18), Ui.Px(14)), BackColor = Theme.Card });
+            pathLabel = new TextLabel { Text = dir, Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, Bounds = new Rectangle(Ui.Px(18), Ui.Px(40), w - Ui.Px(170), Ui.Px(20)), BackColor = Theme.Card };
+            folder.Controls.Add(pathLabel);
+            btnChange = new RoundButton { Accent = false, Text = "Изменить…", Bounds = new Rectangle(w - Ui.Px(140), Ui.Px(20), Ui.Px(122), Ui.Px(34)) };
+            btnChange.Click += delegate { ChooseFolder(); };
+            folder.Controls.Add(btnChange);
+            Controls.Add(folder);
+
+            tgDesktop = new ToggleSwitch { Checked = true };
+            tgLaunch = new ToggleSwitch { Checked = true };
+            var stack = new StackPanel { Bounds = new Rectangle(pad, Ui.Px(260), w, Ui.Px(150)) };
+            stack.Controls.Add(new SettingRow(Glyph.Display, "Ярлык на рабочем столе", "Ярлык в меню «Пуск» создаётся всегда", tgDesktop));
+            stack.Controls.Add(new SettingRow(Glyph.Power, "Запустить после установки", "Программа попросит права администратора — они нужны для её настроек", tgLaunch));
+            stack.Height = stack.Measure(w);
+            Controls.Add(stack);
+
+            progress = new ProgressLine { Bounds = new Rectangle(pad, Ui.Px(424), w, Ui.Px(4)), Visible = false };
+            Controls.Add(progress);
+            statusLabel = new TextLabel { Text = "", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, Bounds = new Rectangle(pad, Ui.Px(438), w, Ui.Px(20)), BackColor = Theme.Bg };
+            Controls.Add(statusLabel);
+
+            btnCancel = new RoundButton { Accent = false, Text = "Отмена", Bounds = new Rectangle(ClientSize.Width - pad - Ui.Px(120), Ui.Px(466), Ui.Px(120), Ui.Px(36)) };
+            btnMain = new RoundButton { Accent = true, Text = installed != null ? "Обновить" : "Установить", Bounds = new Rectangle(ClientSize.Width - pad - Ui.Px(120) - Ui.Px(8) - Ui.Px(170), Ui.Px(466), Ui.Px(170), Ui.Px(36)) };
+            btnCancel.Click += delegate { if (!busy) Close(); };
+            btnMain.Click += delegate { if (done) LaunchAndClose(); else StartInstall(); };
+            Controls.Add(btnMain);
+            Controls.Add(btnCancel);
+            AcceptButton = btnMain;
+        }
+
+        void ChooseFolder()
+        {
+            using (var fb = new FolderBrowserDialog { Description = "Куда установить «" + Install.AppName + "»?", SelectedPath = Path.GetDirectoryName(dir) })
+            {
+                if (fb.ShowDialog(this) != DialogResult.OK) return;
+                string p = fb.SelectedPath;
+                if (!p.TrimEnd('\\').EndsWith(Install.AppName, StringComparison.OrdinalIgnoreCase)) p = Path.Combine(p, Install.AppName);
+                dir = p;
+                pathLabel.Text = dir;
+                pathLabel.Invalidate();
+            }
+        }
+
+        void SetStatus(string text, double value)
+        {
+            if (InvokeRequired) { try { BeginInvoke(new Action<string, double>(SetStatus), text, value); } catch { } return; }
+            statusLabel.Text = text;
+            statusLabel.Invalidate();
+            progress.Value = value;
+        }
+
+        void StartInstall()
+        {
+            busy = true;
+            btnMain.Enabled = btnCancel.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = false;
+            progress.Visible = true;
+            bool desktop = tgDesktop.Checked;
+            string target = dir;
+            var t = new Thread(delegate ()
+            {
+                try
+                {
+                    string exe = Install.Run(target, desktop, SetStatus);
+                    BeginInvoke(new Action(delegate { Finished(exe, null); }));
+                }
+                catch (Exception ex) { BeginInvoke(new Action(delegate { Finished(null, ex.Message); })); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void Finished(string exe, string error)
+        {
+            busy = false;
+            btnCancel.Enabled = true;
+            if (error != null)
+            {
+                SetStatus("Не получилось установить: " + error, 0);
+                statusLabel.ForeColor = Ui.Hex("#FF99A4");
+                btnMain.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = true;
+                return;
+            }
+            installedExe = exe;
+            done = true;
+            statusLabel.ForeColor = Ui.Hex("#6CCB5F");
+            SetStatus("Готово! «" + Install.AppName + "» установлен. Его можно найти в меню «Пуск».", 1);
+            if (tgLaunch.Checked) { LaunchAndClose(); return; }
+            btnMain.Text = "Запустить";
+            btnMain.Enabled = true;
+            btnCancel.Text = "Закрыть";
+            btnMain.Invalidate(); btnCancel.Invalidate();
+        }
+
+        void LaunchAndClose()
+        {
+            try { Process.Start(new ProcessStartInfo(installedExe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(installedExe) }); } catch { }
+            Close();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (busy) e.Cancel = true;
+            base.OnFormClosing(e);
+        }
+
+        public void Snap(string file)
+        {
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(-30000, -30000);
+            Show();
+            Application.DoEvents();
+            using (var bmp = new Bitmap(Width, Height))
+            {
+                DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                bmp.Save(file, ImageFormat.Png);
+            }
+            Close();
+        }
+    }
+
+    static class SetupProgram
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            try { Native.SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Ui.InitScale();
+            Theme.Init();
+
+            // Самопроверка: установить в тестовую папку, проверить, удалить (настоящие ярлыки и реестр не трогаются)
+            if (args.Length >= 3 && args[0] == "--selftest")
+            {
+                var log = new StringBuilder();
+                try
+                {
+                    Install.TestRoot = args[1];
+                    string dir = Path.Combine(args[1], "app");
+                    string exe = Install.Run(dir, true, delegate(string s, double v) { log.AppendLine("  progress " + v.ToString("0.00") + " " + s); });
+                    log.AppendLine("installed exe: " + File.Exists(exe) + " size=" + new FileInfo(exe).Length + " version=" + FileVersionInfo.GetVersionInfo(exe).ProductVersion);
+                    log.AppendLine("start shortcut -> " + Install.ShortcutTarget(Install.StartLnk));
+                    log.AppendLine("desktop shortcut -> " + Install.ShortcutTarget(Install.DesktopLnk));
+                    using (var k = Registry.CurrentUser.OpenSubKey(Install.UninstallKey))
+                        log.AppendLine("registry: " + (k == null ? "MISSING" : string.Join(" | ", k.GetValueNames().Select(n => n + "=" + k.GetValue(n)))));
+                    log.AppendLine("installed version (read back): " + Install.InstalledVersion());
+                    // повторная установка поверх (обновление)
+                    Install.Run(dir, false, delegate { });
+                    log.AppendLine("reinstall ok: " + File.Exists(exe));
+                    Install.UninstallCore(exe, false);
+                    log.AppendLine("after uninstall: exe=" + File.Exists(exe) + " dir=" + Directory.Exists(dir) + " startLnk=" + File.Exists(Install.StartLnk) + " desktopLnk=" + File.Exists(Install.DesktopLnk));
+                    using (var k = Registry.CurrentUser.OpenSubKey(Install.UninstallKey)) log.AppendLine("registry after uninstall: " + (k == null ? "removed" : "STILL THERE"));
+                }
+                catch (Exception ex) { log.AppendLine("EXCEPTION " + ex); }
+                File.WriteAllText(args[2], log.ToString(), new UTF8Encoding(true));
+                return 0;
+            }
+            if (args.Length >= 2 && args[0] == "--screenshot")
+            {
+                using (var f = new SetupForm()) f.Snap(args[1]);
+                return 0;
+            }
+
+            using (var f = new SetupForm()) Application.Run(f);
+            return 0;
+        }
+    }
+}
