@@ -1,6 +1,1 @@
-NVIDIA section: a new «NVIDIA technologies» button — DLSS 4.5, frame generation (up to 6x on RTX 50), Smooth Motion, Reflex, RTX HDR, DLDSR and G-SYNC: what your GPU has and where to turn it on.
-NVIDIA section: a separate «DLSS 5» row — whether your GPU supports it (RTX 50 only), which of your games have it and where to turn it on or off.
-AMD section: FSR 4.1 instead of FSR 4 — it's now available not only on RX 9000 but also on RX 7000, RX 6000 and Ryzen AI integrated graphics. The app tells you if FSR 4.1 needs a driver update.
-Game tips for AMD GPUs also use FSR 4.1 when the card supports it.
-Security: the app now really checks permissions on its folder — not only the user folder but also, e.g., D:\Games. If any program could replace its file, «Settings» has a «Move to Program Files» button.
-Fixed: on RX 6000 the app no longer asks to update the driver when the AMD Software version has a suffix (e.g. «26.10.1 WHQL»).
+DLSS 5: the NVIDIA section now explains why it can't officially be turned on in other games and why fan-made mods are risky — viruses in fake copies, flickering and bans in online games with anti-cheat.

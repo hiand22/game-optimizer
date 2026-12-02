@@ -2327,6 +2327,7 @@ namespace VrOptimizer
             sb.AppendLine("--- PROFILE ADVICE ---"); sb.Append(capture(Profiles.ShowAdvice));
             sb.AppendLine("--- AMD GUIDE (" + AmdGpu.Name + ", gen " + AmdGpu.Gen + ") ---"); sb.Append(capture(AmdGpu.ShowSettings)); sb.Append(capture(AmdGpu.ShowTech));
             sb.AppendLine("--- NVIDIA TECH (" + NvTech.Name + ", gen " + NvTech.Generation(NvTech.Name) + ") ---"); sb.Append(capture(NvTech.ShowTech));
+            sb.AppendLine("--- DLSS 5 ---"); sb.Append(capture(delegate { NvTech.ShowDlss5(games); }));
             sb.AppendLine("--- REAL BACKUP (read-only) ---");
             var bk = Backup.Load();
             foreach (var g in bk.Groups()) sb.AppendLine(g + " = " + bk.GroupTitle(g));
