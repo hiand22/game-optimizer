@@ -80,24 +80,9 @@ try {
 }
 finally { Pop-Location }
 
-# Выпуск: установщик (для людей) + сама программа (для автообновления) и контрольные суммы.
-# Строка «SHA256: …» — для программы: по ней она проверяет скачанное обновление.
-$notes = "## Как установить`n`n" +
-         "1. Скачай **GameOptimizer-Setup.exe** ниже (раздел Assets).`n" +
-         "2. Запусти его и нажми «Установить». Если Windows покажет «Система Windows защитила ваш компьютер» — нажми «Подробнее» → «Выполнить в любом случае» (у программы пока нет платной цифровой подписи).`n" +
-         "3. Дальше программа обновляется сама.`n`n" +
-         "## Что нового`n`n" + (($whatsNew -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "- " + $_.Trim() }) -join "`n") + "`n`n" +
-         "## Linux`n`n" +
-         "Скачай **game-optimizer-linux.sh** ниже и запусти в терминале (меню на русском, украинском или английском — по языку системы):`n`n" +
-         "``````bash`n" +
-         "curl -LO https://github.com/$repo/releases/latest/download/game-optimizer-linux.sh`n" +
-         "sudo bash game-optimizer-linux.sh`n" +
-         "```````n`n" +
-         "Проверить, что файл настоящий: ``sha256sum game-optimizer-linux.sh`` должен показать SHA256 Linux-скрипта ниже.`n`n" +
-         "SHA256: " + $hash + "`n" +
-         "SHA256 установщика: " + $shash + "`n" +
-         "SHA256 Linux-скрипта: " + $lhash + "`n`n" +
-         "Подпись обновления: " + $sig + "`n"
+# Выпуск: установщик (для людей) + сама программа (для автообновления) + Linux-скрипт, контрольные суммы и подпись.
+. (Join-Path $src 'release-notes.ps1')
+$notes = New-ReleaseNotes $version $whatsNew $repo $hash $shash $lhash $sig
 $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
 & $gh release create $tag $setup $exe $linux --repo $repo --title "Игровой оптимизатор $version" --notes-file $notesFile 2>&1 | Out-String
