@@ -559,7 +559,7 @@ namespace VrOptimizer
         RoundButton reportBtn;
         bool resultHasErrors;
 
-        // «Откат и обновления»: состояние обновлений прямо в карточке
+        // «Настройки»: состояние обновлений прямо в карточке
         SettingRow updRow;
         RoundButton updBtn;
         string updChecked;   // когда последний раз проверяли и что вышло
@@ -643,7 +643,6 @@ namespace VrOptimizer
             AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");
             if (Laptop.IsLaptop) AddNav(side, Glyph.Laptop, "Ноутбук", "laptop");
             AddNav(side, Glyph.View, "VR", "vr");
-            AddNav(side, Glyph.History, "Откат и обновления", "restore");
             AddNav(side, "", "Настройки", "settings");
 
             bool admin = Util.IsAdmin();
@@ -858,7 +857,7 @@ namespace VrOptimizer
             return res;
         }
 
-        // Карточка «Обновления» в разделе «Откат и обновления»: версия, результат проверки, что нового и кнопка
+        // Карточка «Обновления» в разделе «Настройки»: версия, результат проверки, что нового и кнопка
         void SetUpdateRow(string note)
         {
             if (updRow == null) return;
@@ -885,7 +884,7 @@ namespace VrOptimizer
             }
             updRow.Description = desc;
             updRow.Invalidate();
-            if (currentPage == "restore") content.PerformLayout();
+            if (currentPage == "settings") content.PerformLayout();
             if (currentPage == "home") RefreshHubSlow(true);
         }
 
@@ -1174,7 +1173,7 @@ namespace VrOptimizer
             AddTile("oc", Glyph.Power, "Разгон и охлаждение", "Режимы, разгон, вентиляторы");
             if (Laptop.IsLaptop) AddTile("laptop", Glyph.Laptop, "Ноутбук", "Режим, батарея, частота экрана");
             AddTile("vr", Glyph.View, "VR", "Шлем, сеть и VR-программы");
-            AddTile("restore", Glyph.History, "Откат и обновления", "Версия " + BuildInfo.Version);
+            AddTile("settings", Glyph.Settings, "Настройки", "Версия " + BuildInfo.Version);   // обновления и откат — там
             pages["home"] = new Control[] {
                 hub,
                 new SettingRow(Glyph.Refresh, "Проверка компьютера",
@@ -1226,7 +1225,7 @@ namespace VrOptimizer
                 new SettingRow(Glyph.Power, "Питание на максимум", "Без экономии энергии для процессора, USB, Wi-Fi и PCIe — без просадок частот в играх", tgPower),
                 new SettingRow(Glyph.Game, "Игровой режим Windows", "Windows отдаёт игре приоритет и не мешает обновлениями", tgGameMode),
                 new SettingRow(Glyph.Video, "Выключить запись Xbox Game Bar", "Меньше фоновой нагрузки. Win+Alt+R перестанет записывать видео", tgDvr),
-                new SettingRow(null, "Применить включённое", "Всё можно вернуть в разделе «Откат и обновления»", Btn("Ускорить", true, StartOptimize))
+                new SettingRow(null, "Применить включённое", "Всё можно вернуть в «Настройках» → «Вернуть как было»", Btn("Ускорить", true, StartOptimize))
             };
 
             pageTitles["prep"] = "Перед игрой";
@@ -1317,23 +1316,20 @@ namespace VrOptimizer
             langBox.Items.AddRange(Lang.Names);
             langBox.SelectedIndex = Math.Max(0, Array.IndexOf(Lang.Codes, Lang.Code));
             langBox.SelectedIndexChanged += delegate { ChangeLanguage(Lang.Codes[Math.Max(0, langBox.SelectedIndex)]); };
-            pageTitles["settings"] = "Настройки";
-            pages["settings"] = new Control[] {
-                new SettingRow("", "Язык", "Язык интерфейса программы. После выбора программа перезапустится.", langBox),
-                new SettingRow(Glyph.Info, "Перевод", "Основной интерфейс переведён. Подробные отчёты в «Результате» и подсказки к настройкам NVIDIA пока частично на русском — переведу в следующих версиях.", null)
-            };
-
+            // Настройки: обновления, откат всех изменений, язык, сообщить о проблеме
             updBtn = Btn("Проверить обновления", false, OnUpdateButton);
             updRow = new SettingRow(Glyph.Download, "Обновления", UpdBase, updBtn);
-            pageTitles["restore"] = "Откат и обновления";
-            pages["restore"] = new Control[] {
+            pageTitles["settings"] = "Настройки";
+            pages["settings"] = new Control[] {
+                updRow,
                 new SettingRow(Glyph.History, "Вернуть как было",
                     "Всё, что меняла программа, можно вернуть целиком или по отдельным пунктам.",
                     Btn("Выбрать, что вернуть…", true, StartRestore)),
-                updRow,
+                new SettingRow("", "Язык", "Язык интерфейса программы. После выбора программа перезапустится.", langBox),
                 new SettingRow(Glyph.Bug, "Сообщить о проблеме",
                     "Что-то не работает или выдаёт ошибку? Отправь отчёт разработчику — перед отправкой покажу, что в нём. Личных данных там нет.",
-                    Btn("Сообщить…", false, OpenReport))
+                    Btn("Сообщить…", false, OpenReport)),
+                new SettingRow(Glyph.Info, "Перевод", "Основной интерфейс переведён. Подробные отчёты в «Результате» и подсказки к настройкам NVIDIA пока частично на русском — переведу в следующих версиях.", null)
             };
             SetUpdateRow(null);
         }
@@ -1422,7 +1418,7 @@ namespace VrOptimizer
                     if (!NvDrsSession.Available) put("nvidia", "Видеокарта NVIDIA не найдена", Theme.TextDim);
                     else put("nvidia", (gpu != null ? ShortGpu(gpu) + " · " : "") + (nvCount > 0 ? "изменено настроек: " + nvCount : "всё по умолчанию драйвера"),
                         nvCount > 0 ? Good : Theme.TextDim);
-                    put("restore", "Версия " + BuildInfo.Version + (newVer != null ? " · вышла " + newVer + "!" : latest ? " · последняя" : "") +
+                    put("settings", "Версия " + BuildInfo.Version + (newVer != null ? " · вышла " + newVer + "!" : latest ? " · последняя" : "") +
                         (groups.Count > 0 ? " · можно вернуть: " + groups.Count : " · возвращать нечего"), newVer != null ? Theme.Accent : Theme.TextDim);
                 }
                 catch (Exception ex) { ErrorLog.Write("главная", ex); }
@@ -1985,7 +1981,7 @@ namespace VrOptimizer
         {
             var games = foundGames ?? new List<GameInfo>();
             string dgpu = Laptop.DiscreteName() ?? "дискретной видеокарте";
-            if (!AskYesNo("Найденные игры (" + games.Count + ") и VR-программы будут всегда запускаться на " + dgpu + ".\n\nВернуть можно в разделе «Откат и обновления».\n\nПродолжить?")) return;
+            if (!AskYesNo("Найденные игры (" + games.Count + ") и VR-программы будут всегда запускаться на " + dgpu + ".\n\nВернуть можно в «Настройках» → «Вернуть как было».\n\nПродолжить?")) return;
             Busy(delegate { ClearOut(); Actions.GamesOnDgpu(games); });
         }
 
@@ -2103,7 +2099,7 @@ namespace VrOptimizer
             if (tgGameMode.Checked) items.Add("•  игровой режим Windows — включить");
             if (tgDvr.Checked) items.Add("•  запись игр Xbox Game Bar — выключить");
             if (items.Count == 0) { ShowMsg("Включи хотя бы один пункт."); return; }
-            if (!AskYesNo("Будет изменено:\n\n" + string.Join("\n", items) + "\n\nВсё можно вернуть в разделе «Откат и обновления».\n\nПродолжить?")) return;
+            if (!AskYesNo("Будет изменено:\n\n" + string.Join("\n", items) + "\n\nВсё можно вернуть в «Настройках» → «Вернуть как было».\n\nПродолжить?")) return;
             bool p = tgPower.Checked, g = tgGameMode.Checked, d = tgDvr.Checked;
             Busy(delegate { ClearOut(); Actions.Optimize(p, g, d, false); });
         }
@@ -2122,7 +2118,7 @@ namespace VrOptimizer
 
         void StartVrGpu()
         {
-            if (!AskYesNo("SteamVR, Quest Link и Virtual Desktop будут всегда запускаться на мощной видеокарте.\n\nВернуть можно в разделе «Откат и обновления».\n\nПродолжить?")) return;
+            if (!AskYesNo("SteamVR, Quest Link и Virtual Desktop будут всегда запускаться на мощной видеокарте.\n\nВернуть можно в «Настройках» → «Вернуть как было».\n\nПродолжить?")) return;
             Busy(delegate { ClearOut(); Actions.Optimize(false, false, false, true); });
         }
 
@@ -2152,7 +2148,7 @@ namespace VrOptimizer
                 "Это программы и службы, которые сами запускаются вместе с Windows и сидят в оперативной памяти.\n" +
                 "★ — рекомендую выключить: для игр и VR не нужно, галочки уже стоят. Без звёздочки — по желанию.\n" +
                 "Выключение — не навсегда: программы не удаляются (кроме Copilot), их просто убирают из автозапуска.\n" +
-                "Любой пункт возвращается в разделе «Откат и отчёт».",
+                "Любой пункт возвращается в «Настройках» → «Вернуть как было».",
                 labels, checks, "Выключить отмеченное", "accent", "Пусто", 900);
             if (sel == null) return;
             if (sel.Count == 0) { ShowMsg("Ничего не отмечено — ничего не меняю."); return; }
@@ -2343,7 +2339,7 @@ namespace VrOptimizer
             Show();
             Application.DoEvents();
             GamesReady(Profiles.FindGames(), Profiles.GetTier(), false);
-            var shotKeys = new List<string> { "home", "monitor", "boost", "prep", "profiles", "memory", "oc", "vr", "restore", "settings" };
+            var shotKeys = new List<string> { "home", "monitor", "boost", "prep", "profiles", "memory", "oc", "vr", "settings" };
             if (GpuVendor.ShowNvidia) shotKeys.Insert(shotKeys.IndexOf("oc"), "nvidia");
             if (GpuVendor.IsAmd) shotKeys.Insert(shotKeys.IndexOf("oc"), "amd");
             if (Laptop.IsLaptop) shotKeys.Insert(shotKeys.IndexOf("oc") + 1, "laptop");
