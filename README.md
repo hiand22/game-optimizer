@@ -40,16 +40,16 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 |---|---|
 | **Home** | All sections as tiles with their status, plus «PC check»: what slows games down, whether antivirus is on, whether a crypto miner is running. |
 | **Monitoring** | GPU, CPU, memory, disk and network in real time, and a process table like Task Manager. |
-| **Boost** | «Maximum performance» power plan, Windows Game Mode, turning off Xbox Game Bar recording. |
+| **Boost** | «Maximum performance» power plan, Windows Game Mode, turning off Xbox Game Bar recording, clearing the shader cache (NVIDIA, AMD, Intel, DirectX, Steam) and temporary files. |
 | **Before gaming** | Close chosen apps and free up memory, priority for VR. |
-| **Game profiles** | Games from Steam and Epic: a profile for each and graphics tips for your hardware. |
+| **Game profiles** | Games from Steam and Epic: a profile for each and graphics tips for your hardware. After each game — a report: play time, temperatures, load and what held it back. |
 | **Memory** | Remove unneeded startup items (telemetry, launchers, Copilot). Nothing is uninstalled. |
 | **NVIDIA** | Only with an NVIDIA card: driver settings one by one (power, latency, textures, V-Sync, DLSS 4.5, DLAA) with hints and ready-made profiles, plus your card's technologies (DLSS 4.5, DLSS 5 on RTX 50, frame generation, Smooth Motion, Reflex, RTX HDR). |
 | **AMD** | Only with an AMD Radeon card: what to turn on in AMD Software for games and VR, and your card's technologies (FSR 4.1, Fluid Motion Frames 2, HYPR-RX, Anti-Lag 2, Smart Access Memory). |
 | **Overclock and cooling** | «Silent», «Balanced», «Turbo» and «Manual» modes: GPU power and fan curve, auto or slider overclocking, CPU boost and frequency cap. Voltage is never touched; a reboot resets the overclock. |
 | **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
-| **VR** | Checks VR apps and the network for wireless VR, tips. |
-| **Settings** | Updates, «Restore» (everything or item by item), language, «Report a problem». |
+| **VR** | Your headset (Quest, Index, Vive, Pico and more): picture, specs, connection, what SteamVR and Meta Horizon Link know. Ready-made SteamVR presets for your headset and GPU, an OpenXR switch, VR app and network checks. |
+| **Settings** | Updates, icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «Report a problem». |
 
 ## Security
 

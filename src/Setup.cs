@@ -131,6 +131,9 @@ namespace VrOptimizer
             return newExe;
         }
 
+        // Проверка файлов программы: запись вела на удалённую папку — переписать на эту копию
+        public static void Reregister(string dir, string exe) { Register(dir, exe); }
+
         // Запись в «Параметры → Приложения → Установленные приложения»
         static void Register(string dir, string exe)
         {
@@ -333,9 +336,11 @@ namespace VrOptimizer
                 Log.Sink = old;
                 if (!Backup.Load().IsEmpty) note = "\n\nЧасть настроек вернуть не удалось (нужны права администратора). Их можно вернуть вручную — список в файле backup.json в папке %LOCALAPPDATA%\\VR-Optimizer.";
             }
+            try { Autostart.Disable(); } catch { }   // запуск вместе с Windows — убрать
             if (restoreSettings)
             {
                 Laptop.Uninstall();   // ASUS: батарея снова заряжается до 100 %
+                try { File.Delete(GameHistory.FilePath); } catch { }
                 try { File.Delete(Path.Combine(Backup.DirPath, "profiles.json")); } catch { }
                 try { if (Backup.Load().IsEmpty && Directory.Exists(Backup.DirPath) && !Directory.EnumerateFileSystemEntries(Backup.DirPath).Any()) Directory.Delete(Backup.DirPath); } catch { }
             }

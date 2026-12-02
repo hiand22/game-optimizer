@@ -15,6 +15,8 @@ namespace VrOptimizer
 {
     static class Program
     {
+        public static bool TestRun;   // самопроверка — без значка у часов и прочего
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -56,9 +58,25 @@ namespace VrOptimizer
                 return 0;
             }
 
+            // «Перезагрузить в BIOS» из копии без прав администратора: эта копия запущена с правами только для перезагрузки
+            if (args.Contains("--reboot-bios"))
+            {
+                Application.EnableVisualStyles();
+                var msgs = new StringBuilder();
+                Log.Sink = (t, k) => { if (k == "bad" || k == "warn") msgs.AppendLine(Lang.T(t)); };
+                if (!Ram.RebootToBios() &&
+                    MessageBox.Show(Lang.T("Напрямую в BIOS не получилось:") + "\n" + msgs + "\n" +
+                                    Lang.T("Перезагрузить в меню «Особые варианты загрузки» Windows? Там: «Поиск и устранение неисправностей» → «Дополнительные параметры» → «Параметры встроенного ПО UEFI»."),
+                                    Lang.T("Игровой оптимизатор"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    Ram.RebootToAdvancedStartup();
+                return 0;
+            }
+
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
+            bool trayStart = args.Contains("--tray");   // запуск вместе с Windows — сразу у часов
             bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null || args.Contains("--instance-test") || args.Contains("--tune-test") || args.Contains("--move-test");
+            TestRun = testMode;
 
             // Проверка обновления без окна (для самопроверки)
             if (updateTestDone != null)
@@ -111,13 +129,15 @@ namespace VrOptimizer
             // Программа уже открыта — просто показываем её окно (и не спрашиваем права администратора ещё раз)
             if (!testMode && !elevated && !updated && waitPid == 0 && OtherInstanceRunning())
             {
+                if (trayStart) return 0;   // уже работает — при входе в Windows окно не показываем
                 Application.EnableVisualStyles();
                 ShowExistingWindow();
                 return 0;
             }
 
             // Просим права администратора (нужны для схемы питания, служб и NVIDIA). Если отказаться — работаем без них.
-            if (!testMode && !elevated && !Util.IsAdmin())
+            // При запуске вместе с Windows не спрашиваем: задача сама запускает с правами (а без них — молча работаем без них).
+            if (!testMode && !elevated && !trayStart && !Util.IsAdmin())
             {
                 try
                 {
@@ -309,14 +329,14 @@ namespace VrOptimizer
 
             if (!testMode && !TakeInstance(updated || waitPid > 0))
             {
-                ShowExistingWindow();
+                if (!trayStart) ShowExistingWindow();
                 return 0;
             }
             if (!testMode) Install.CleanupLegacy();   // после переезда в Program Files — убрать старую копию
 
             try
             {
-                using (var form = new MainForm(updated))
+                using (var form = new MainForm(updated, trayStart && !testMode))
                 {
                     if (selfTestOut != null) { form.SelfTest(selfTestOut); return 0; }
                     if (shotsDir != null) { form.Screenshots(shotsDir); return 0; }
@@ -559,7 +579,7 @@ namespace VrOptimizer
     }
 
     // Главное окно в стиле «Параметров» Windows 11: меню слева, карточки справа, ниже — результат
-    class MainForm : Form
+    partial class MainForm : Form
     {
         RichTextBox rtb;
         Font fontBody, fontHead;
@@ -601,17 +621,18 @@ namespace VrOptimizer
 
         ProcessTable procTable;
 
-        public MainForm(bool justUpdated = false)
+        public MainForm(bool justUpdated = false, bool hidden = false)
         {
             this.justUpdated = justUpdated;
+            startHidden = hidden;
             Text = Lang.T("Игровой оптимизатор");
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = Theme.Body;
-            Icon appIcon = null;
-            try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); Icon = appIcon; } catch { }
+            Icon appIcon = AppIcon.Load(0);   // все размеры — чёткий значок в заголовке и на панели задач
+            if (appIcon != null) Icon = appIcon;
             var wa = Screen.PrimaryScreen.WorkingArea;
             int w = Math.Min(Ui.Px(1120), wa.Width - 40);
             int h = Math.Min(Ui.Px(800), wa.Height - 40);
@@ -774,14 +795,16 @@ namespace VrOptimizer
                 if (currentPage == "laptop" && WindowState != FormWindowState.Minimized) RefreshLaptop();
             };
 
-            // Окно свёрнуто — показатели для экрана не собираем (меньше нагрузки во время игры)
-            Resize += delegate
+            // Окно свёрнуто или спрятано у часов — показатели для экрана не собираем (меньше нагрузки во время игры)
+            EventHandler away = delegate
             {
-                bool min = WindowState == FormWindowState.Minimized;
+                bool min = WindowState == FormWindowState.Minimized || !Visible;
                 bool needs = currentPage == "monitor" || currentPage == "home";
                 if (min && needs && !monPaused) { SysMonitor.Release(); monPaused = true; }
                 else if (!min && monPaused) { SysMonitor.Acquire(); monPaused = false; }
             };
+            Resize += away;
+            VisibleChanged += away;
 
             Profiles.LoadSettings();
             Profiles.RecoverAfterCrash();
@@ -794,7 +817,18 @@ namespace VrOptimizer
             {
                 try { BeginInvoke(new Action(delegate { WriteLine(text, kind); RefreshSessionRow(); })); } catch { }
             };
-            FormClosing += delegate { Profiles.Shutdown(); Tuning.Shutdown(); };
+            Profiles.ReportReady = delegate(GameReport r)
+            {
+                try { BeginInvoke(new Action(delegate { OnGameReport(r); })); } catch { }
+            };
+            InitTray();
+            // Крестик при включённом «Значке у часов» — окно прячется, программа работает дальше
+            FormClosing += delegate(object s, FormClosingEventArgs e)
+            {
+                if (CloseToTray(e)) return;
+                Profiles.ReportReady = null;
+                Profiles.Shutdown(); Tuning.Shutdown();
+            };
 
             // Второй запуск программы просит показать это окно
             try
@@ -805,16 +839,7 @@ namespace VrOptimizer
                     while (true)
                     {
                         showEv.WaitOne();
-                        try
-                        {
-                            BeginInvoke(new Action(delegate
-                            {
-                                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-                                Show();
-                                TopMost = true; TopMost = false;   // поднять поверх других окон
-                                Activate();
-                            }));
-                        }
+                        try { BeginInvoke(new Action(ShowFromTray)); }   // и из-за часов тоже
                         catch { }
                     }
                 });
@@ -823,33 +848,52 @@ namespace VrOptimizer
             }
             catch { }
             Load += delegate { Native.DarkTitle(Handle); };
-            Shown += delegate
+            Shown += delegate { if (!startupDone) StartupWork(false); };
+        }
+
+        // Запуск: при обычном старте — когда окно показалось; при старте вместе с Windows — сразу, без окна
+        void StartupWork(bool inTray)
+        {
+            if (startupDone) return;
+            startupDone = true;
+            if (justUpdated)
             {
-                if (justUpdated)
-                {
-                    WriteLine("Программа обновлена до версии " + BuildInfo.Version, "head");
-                    foreach (var line in BuildInfo.WhatsNew.Replace("\r", "").Split('\n'))
-                        if (line.Trim().Length > 0) WriteLine(line.Trim(), "ok");
-                }
-                else WriteLine("Привет! Сейчас проверю, что мешает играм на этом компьютере…", "dim");
-                // режим работы (Тихий/Турбо/…) — как в прошлый раз; если программа закрылась аварийно — вентиляторы снова в авто
-                // безопасность: старая установка в папке пользователя — предложить переезд в Program Files (один раз)
-                if (!noSideEffects && Util.IsAdmin() && Install.NeedsMove()) BeginInvoke(new Action(OfferMove));
-                if (!noSideEffects)
-                    try { string note = Tuning.Startup(); if (note != null) WriteLine(note, "dim"); }
+                WriteLine("Программа обновлена до версии " + BuildInfo.Version, "head");
+                foreach (var line in BuildInfo.WhatsNew.Replace("\r", "").Split('\n'))
+                    if (line.Trim().Length > 0) WriteLine(line.Trim(), "ok");
+            }
+            else if (!inTray) WriteLine("Привет! Сейчас проверю, что мешает играм на этом компьютере…", "dim");
+            // безопасность: старая установка в папке пользователя — предложить переезд в Program Files (один раз)
+            if (!noSideEffects && !inTray && Util.IsAdmin() && Install.NeedsMove()) BeginInvoke(new Action(OfferMove));
+            // режим работы (Тихий/Турбо/…) — как в прошлый раз; если программа закрылась аварийно — вентиляторы снова в авто
+            if (!noSideEffects)
+                try { string note = Tuning.Startup(); if (note != null) WriteLine(note, "dim"); }
                 catch (Exception ex) { ErrorLog.Write("режим работы", ex); }
-                if (!noSideEffects && Laptop.IsLaptop)
+            if (!noSideEffects && Laptop.IsLaptop)
+            {
+                try { string note = Laptop.Startup(); if (note != null) WriteLine(note, "warn"); }
+                catch (Exception ex) { ErrorLog.Write("ноутбук", ex); }
+                lapTimer.Start();
+            }
+            // проверка файлов программы: ярлыки, запись в «Установленных приложениях», автозапуск — чиним тихо
+            if (!noSideEffects)
+            {
+                var t = new System.Threading.Thread(delegate ()
                 {
-                    try { string note = Laptop.Startup(); if (note != null) WriteLine(note, "warn"); }
-                    catch (Exception ex) { ErrorLog.Write("ноутбук", ex); }
-                    lapTimer.Start();
-                }
-                CheckForUpdate();
-                CheckOnlineInBackground();
-                // заранее найти игры в фоне — тогда раздел «Профили игр» откроется сразу
-                FindGamesInBackground(Profiles.AutoEnabled);
-                Busy(Checks.Run);
-            };
+                    List<SelfCheck.Line> fixedLines = null;
+                    try { fixedLines = SelfCheck.OnStartup(); } catch (Exception ex) { ErrorLog.Write("проверка файлов", ex); }
+                    if (fixedLines != null && fixedLines.Count > 0)
+                        try { BeginInvoke(new Action(delegate { foreach (var l in fixedLines) WriteLine(l.Text, "dim"); })); } catch { }
+                });
+                t.IsBackground = true;
+                t.Priority = System.Threading.ThreadPriority.BelowNormal;
+                t.Start();
+            }
+            CheckForUpdate();
+            CheckOnlineInBackground();
+            // заранее найти игры в фоне — тогда раздел «Профили игр» откроется сразу
+            FindGamesInBackground(Profiles.AutoEnabled);
+            if (!inTray) Busy(Checks.Run);
         }
 
         OnlineRelease pendingOnline;
@@ -931,7 +975,7 @@ namespace VrOptimizer
             if (pendingOnline != null) { StartOnlineUpdate(pendingOnline); return; }
             if (pendingLocal != null)
             {
-                try { Updater.StartNew("--updated"); Close(); }
+                try { Updater.StartNew("--updated"); ExitApp(); }
                 catch (Exception ex) { ShowMsg("Не получилось запустить новую версию: " + ex.Message); }
                 return;
             }
@@ -960,6 +1004,9 @@ namespace VrOptimizer
             updateText.Text = "Вышла версия " + rel.Version + (rel.Size > 0 ? string.Format(" ({0:N1} МБ)", rel.Size / 1048576.0) : "") + ". Скачать и обновить?";
             updateCard.Visible = true;
             SetUpdateRow(null);
+            // окно спрятано у часов — сообщим там (по нажатию откроется окно с кнопкой «Обновить сейчас»)
+            if (!Visible && tray != null && tray.Visible)
+                tray.ShowBalloonTip(6000, Lang.T("Игровой оптимизатор"), Lang.F("Вышла версия {0}. Нажми, чтобы обновить.", rel.Version), ToolTipIcon.Info);
         }
 
         // Кнопка «Проверить обновления»: результат — прямо в карточке «Обновления», окно не подвисает
@@ -1010,7 +1057,7 @@ namespace VrOptimizer
                         try { Updater.StartNew("--updated"); }
                         catch (Exception ex) { splash.Close(); Show(); ShowMsg("Не получилось запустить новую версию: " + ex.Message); return; }
                         splash.Close();
-                        Close();
+                        ExitApp();
                     }));
                 }
                 catch (Exception ex)
@@ -1241,10 +1288,13 @@ namespace VrOptimizer
             pcRow = new SettingRow(Glyph.Chip, "Твой ПК", "Определяю класс компьютера…",
                 Btn("Найти игры заново", false, delegate { FindGamesInBackground(Profiles.AutoEnabled); }));
             autoRow = new SettingRow(Glyph.Game, "Автоматически при запуске игры",
-                "Пока программа открыта (можно свернуть): игре — повышенный приоритет, питание — на максимум, для VR — приоритет VR. После игры всё вернётся и появится сводка.",
+                "Пока программа работает (свёрнута или у часов): игре — повышенный приоритет, питание — на максимум, для VR — приоритет VR. После игры всё вернётся и появится отчёт.",
                 tgAuto);
             sessionRow = new SettingRow(Glyph.Info, "Сейчас", "", null);
             sessionRow.Visible = false;
+            histRow = new SettingRow(Glyph.Chart, "Отчёты после игры",
+                "Сколько играл, температуры, загрузка и что мешало — после каждой игры с профилем. Хранятся последние 30.",
+                Pair(Btn("Последний отчёт", false, OpenLastGameReport), Btn("Все игры", false, ShowGameHistory)));
             gamesRow = new SettingRow(Glyph.List, "Игры", "Ищу игры в Steam и Epic Games…", null);
             pageTitles["profiles"] = "Профили игр";
             pages["profiles"] = ProfilesPage();
@@ -1255,7 +1305,10 @@ namespace VrOptimizer
                 new SettingRow(Glyph.Power, "Питание на максимум", "Без экономии энергии для процессора, USB, Wi-Fi и PCIe — без просадок частот в играх", tgPower),
                 new SettingRow(Glyph.Game, "Игровой режим Windows", "Windows отдаёт игре приоритет и не мешает обновлениями", tgGameMode),
                 new SettingRow(Glyph.Video, "Выключить запись Xbox Game Bar", "Меньше фоновой нагрузки. Win+Alt+R перестанет записывать видео", tgDvr),
-                new SettingRow(null, "Применить включённое", "Всё можно вернуть в «Настройках» → «Вернуть как было»", Btn("Ускорить", true, StartOptimize))
+                new SettingRow(null, "Применить включённое", "Всё можно вернуть в «Настройках» → «Вернуть как было»", Btn("Ускорить", true, StartOptimize)),
+                new SettingRow(Glyph.Refresh, "Очистить кэш шейдеров",
+                    "Старый кэш шейдеров видеокарты (NVIDIA, AMD, Intel, DirectX, Steam) бывает причиной фризов после обновления драйвера или игры. Плюс временные файлы. Игры создадут кэш заново.",
+                    Btn("Выбрать, что очистить…", false, StartCleanup))
             };
 
             pageTitles["prep"] = "Перед игрой";
@@ -1266,7 +1319,7 @@ namespace VrOptimizer
             };
 
             pageTitles["vr"] = "VR";
-            pages["vr"] = new Control[] {
+            pages["vr"] = BuildVrRows().Concat(new Control[] {
                 new SettingRow(Glyph.View, "Проверка VR",
                     "VR-программы, сеть для беспроводного VR и советы для Quest Link, Virtual Desktop и SteamVR. Ничего не меняет.",
                     Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); Checks.RunVr(); }); })),
@@ -1276,7 +1329,7 @@ namespace VrOptimizer
                 new SettingRow(Glyph.Speed, "Высокий приоритет для VR",
                     "Поднимает приоритет SteamVR, Quest Link и Virtual Desktop. Нажимай, когда VR уже запущен.",
                     Btn("Поднять", true, delegate { Busy(delegate { ClearOut(); Actions.GamePrep(new List<AppUsage>()); }); }))
-            };
+            }).ToArray();
 
             // Разгон и охлаждение: режимы как в G-Helper, разгон автоматически или ползунками
             modeSeg = new Segmented(Tuning.ModeNames);
@@ -1363,6 +1416,23 @@ namespace VrOptimizer
                 settingsRows.Add(new SettingRow(Glyph.Shield, "Перенести в Program Files",
                     "Сейчас программа лежит в папке, куда может писать любая программа, — её файл можно незаметно подменить, а запускается она с правами администратора. В Program Files так нельзя. Ярлыки и настройки сохранятся.",
                     Btn("Перенести", true, delegate { if (TuneAllowed()) OfferMove(); })));
+            // Значок у часов, запуск вместе с Windows, отчёт после игры
+            tgTray = Toggle(); tgTray.Checked = AppSettings.Tray;
+            tgAutostart = Toggle(); tgAutostart.Checked = false;
+            tgReport = Toggle(); tgReport.Checked = AppSettings.GameReport;
+            tgTray.CheckedChanged += delegate { if (!settingsFilling) OnTrayToggle(); };
+            tgAutostart.CheckedChanged += delegate { if (!settingsFilling) OnAutostartToggle(); };
+            tgReport.CheckedChanged += delegate { if (!settingsFilling) AppSettings.GameReport = tgReport.Checked; };
+            autostartRow = new SettingRow(Glyph.Power, "Запускать вместе с Windows",
+                "Программа сама запустится у часов после входа в Windows — без окна и без вопроса о правах. Профили игр и отчёты начнут работать сразу.", tgAutostart);
+            settingsRows.Add(new SettingRow(Glyph.Apps, "Значок у часов",
+                "Крестик прячет окно, а программа продолжает работать у часов: профили игр и отчёт после игры — даже когда окно закрыто. Закрыть совсем — правой кнопкой по значку → «Выход».", tgTray));
+            settingsRows.Add(autostartRow);
+            settingsRows.Add(new SettingRow(Glyph.Chart, "Отчёт после игры",
+                "После игры с профилем показывать окно: сколько играл, температуры, загрузка и что мешало (перегрев, нехватка памяти, упор в процессор).", tgReport));
+            settingsRows.Add(new SettingRow(Glyph.Shield, "Проверка программы",
+                "Всё ли на месте: ярлыки, запись в «Установленных приложениях», автозапуск, файлы настроек, нужные службы Windows. Что сломано — исправит.",
+                Btn("Проверить", false, delegate { Busy(delegate { ClearOut(); SelfCheck.Show(); }); RefreshAutostartRow(); })));
             pages["settings"] = settingsRows.Concat(new Control[] {
                 new SettingRow(Glyph.History, "Вернуть как было",
                     "Всё, что меняла программа, можно вернуть целиком или по отдельным пунктам.",
@@ -1505,7 +1575,7 @@ namespace VrOptimizer
         }
 
         // ---------- «Профили игр»
-        SettingRow autoRow, gamesRow;
+        SettingRow autoRow, gamesRow, histRow;
         bool findingGames;
 
         void FindGamesInBackground(bool startWatcher)
@@ -1545,7 +1615,7 @@ namespace VrOptimizer
 
         Control[] ProfilesPage()
         {
-            var list = new List<Control> { pcRow, autoRow, sessionRow, gamesRow };
+            var list = new List<Control> { pcRow, autoRow, sessionRow, histRow, gamesRow };
             if (foundGames == null) return list.ToArray();
             if (shownGames != foundGames)
             {
@@ -1641,7 +1711,7 @@ namespace VrOptimizer
                 using (var me = Process.GetCurrentProcess()) pid = me.Id;
                 Process.Start(new ProcessStartInfo(Application.ExecutablePath, (Util.IsAdmin() ? "--elevated " : "") + "--wait-pid " + pid)
                     { UseShellExecute = true, WorkingDirectory = Updater.Dir });
-                Close();
+                ExitApp();
             }
             catch (Exception ex) { ErrorLog.Write("смена языка", ex); ShowMsg("Не получилось перезапустить: " + ex.Message); }
         }
@@ -1662,7 +1732,7 @@ namespace VrOptimizer
                 int pid;
                 using (var me = Process.GetCurrentProcess()) pid = me.Id;
                 Process.Start(new ProcessStartInfo(exe, "--elevated --wait-pid " + pid) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
-                Close();
+                ExitApp();
             }
             catch (Exception ex)
             {
@@ -2067,6 +2137,8 @@ namespace VrOptimizer
             if (key == "monitor") { RefreshMonitor(); monTimer.Start(); }
             if (key == "home") { RefreshHubLive(); RefreshHubSlow(false); hubTimer.Start(); }
             if (key == "profiles") { pages[key] = ProfilesPage(); RefreshSessionRow(); }
+            if (key == "vr") RefreshVrPage();
+            if (key == "settings") RefreshAutostartRow();
             pageTitle.Text = Lang.T(pageTitles[key]);
             stack.SuspendLayout();
             stack.Controls.Clear();
@@ -2158,6 +2230,21 @@ namespace VrOptimizer
         void StartRebootToBios()
         {
             if (!AskYesNo("Компьютер перезагрузится прямо в BIOS через 5 секунд.\n\nСохрани всё открытое перед этим.\n\nПерезагрузить?")) return;
+            if (!Util.IsAdmin())
+            {
+                // программа открыта без прав — права нужны только на перезагрузку: Windows спросит «Разрешить?», и всё
+                try
+                {
+                    Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--reboot-bios") { UseShellExecute = true, Verb = "runas", WorkingDirectory = Updater.Dir });
+                    ClearOut();
+                    Log.Ok("После «Да» в окне Windows компьютер перезагрузится в BIOS через 5 секунд.");
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    ShowMsg("Без прав администратора Windows не даёт перезагрузить в BIOS. Нажми кнопку ещё раз и ответь «Да».");
+                }
+                return;
+            }
             bool ok = false;
             Busy(delegate { ClearOut(); ok = Ram.RebootToBios(); });
             if (ok || !Util.IsAdmin()) return;
@@ -2228,6 +2315,7 @@ namespace VrOptimizer
             var b = Backup.Load();
             var groups = b.Groups();
             if (Tuning.FileHasChanges()) groups.Add("tune");
+            if (SteamVrSettings.HasBackup) groups.Add("steamvr");
             if (groups.Count == 0) { ShowMsg("Возвращать нечего — программа ещё ничего не меняла (или всё уже возвращено)."); return; }
             var titles = groups.Select(g => b.GroupTitle(g)).ToList();
             var sel = ChoiceDialog.Show(this, "Вернуть как было",
@@ -2376,6 +2464,8 @@ namespace VrOptimizer
 
             sb.AppendLine("--- ROLLBACK TEST ---");
             sb.Append(Tests.Rollback());
+            sb.AppendLine("--- NEW FEATURES ---");
+            sb.Append(FeatureTests.Run());
             Log.Sink = WriteLine;
 
             sb.AppendLine("--- REPORT TEXT ---");
@@ -2414,6 +2504,13 @@ namespace VrOptimizer
                     Util.Wait(2.5);
                     for (int i = 0; i < 100 && hubSlowBusy; i++) Util.Wait(0.1);
                     RefreshHubLive();
+                    Application.DoEvents();
+                }
+                if (key == "vr")
+                {
+                    Util.Wait(0.3);
+                    for (int i = 0; i < 100 && vrDetecting; i++) Util.Wait(0.1);
+                    content.PerformLayout();
                     Application.DoEvents();
                 }
                 Snap(this, Path.Combine(dir, "page-" + key + ".png"));
@@ -2484,6 +2581,26 @@ namespace VrOptimizer
                     Application.DoEvents();
                     Snap(d, Path.Combine(dir, "nvidia-dialog.png"));
                     d.Close();
+                }
+            }
+            // Окно «Отчёт об игре» (пример)
+            {
+                var demo = new SessionStats();
+                for (int k = 0; k < 120; k++)
+                {
+                    var s = new MonSnapshot { CpuUsage = 48, RamPct = 64, Cores = new double[] { 97, 50, 40 } };
+                    s.Gpu = new GpuSample { Ok = true, Temp = 66 + k / 6.0, Util = 70, VramUsedMB = 9800, VramTotalMB = 12288, PowerW = 210 };
+                    demo.Add(s, false, k > 100);
+                }
+                var demoHs = new Headset { Found = true, Name = "Meta Quest 2", Connection = "Steam Link (Wi-Fi)", WiFi = true };
+                using (var gw = new GameReportWindow(GameReport.Build("Half-Life: Alyx", "vr", DateTime.Now.AddMinutes(-73), DateTime.Now, demo, demoHs)))
+                {
+                    gw.StartPosition = FormStartPosition.Manual;
+                    gw.Location = new Point(-30000, -30000);
+                    gw.Show();
+                    Application.DoEvents();
+                    Snap(gw, Path.Combine(dir, "game-report.png"));
+                    gw.Close();
                 }
             }
             using (var sp = new UpdateSplash(0))

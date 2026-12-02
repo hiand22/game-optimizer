@@ -79,9 +79,11 @@ function Restore-LastGood {
 
 # --- Сборка программы
 $files = @(Get-ChildItem -LiteralPath $src -Filter '*.cs' | ForEach-Object { $_.FullName })
+# Значок (чип с молнией; нарисован make-icon.ps1): у файла программы и внутри неё — для окна и значка у часов во всех размерах
+$icon = Join-Path $src 'game-optimizer.ico'
 $common = @(
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
-    ('/win32icon:' + (Join-Path $src 'vr-optimizer.ico')),
+    ('/win32icon:' + $icon), ('/resource:' + $icon + ',GameOptimizer.ico'),
     ('/win32manifest:' + (Join-Path $src 'app.manifest')),
     '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
     '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Web.Extensions.dll'

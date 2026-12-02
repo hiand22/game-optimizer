@@ -38,6 +38,14 @@ namespace VrOptimizer
             "Steamworks Common Redistributables", "SteamVR", "Wallpaper Engine", "Soundpad", "FPS Monitor", "DSX", "Proton",
             "Steam Linux Runtime", "Spacewar", "3DMark", "OBS Studio", "Blender", "Unreal Engine"
         };
+        // Названия популярных игр по номеру в Steam — на случай, если Steam записал вместо названия «appid_…»
+        static readonly Dictionary<string, string> KnownSteamNames = new Dictionary<string, string> {
+            { "730", "Counter-Strike 2" }, { "570", "Dota 2" }, { "440", "Team Fortress 2" }, { "4000", "Garry's Mod" },
+            { "546560", "Half-Life: Alyx" }, { "252490", "Rust" }, { "250820", "SteamVR" }, { "431960", "Wallpaper Engine" },
+            { "228980", "Steamworks Common Redistributables" }, { "1172470", "Apex Legends" }, { "578080", "PUBG: BATTLEGROUNDS" },
+            { "271590", "Grand Theft Auto V" }, { "1245620", "ELDEN RING" }, { "1091500", "Cyberpunk 2077" }, { "620980", "Beat Saber" },
+            { "617830", "SUPERHOT VR" }, { "2357570", "Overwatch 2" }, { "1938090", "Call of Duty" }
+        };
         static readonly string[] FpsGames = {
             "Counter-Strike", "Valorant", "Fortnite", "Apex", "Overwatch", "Rainbow Six", "PUBG", "Rust", "Multiplayer", "Warzone",
             "Marvel Rivals", "Deadlock", "The Finals", "Dota", "League of Legends", "Escape from Tarkov", "Battlefield", "Call of Duty",
@@ -175,7 +183,15 @@ namespace VrOptimizer
                             string t = File.ReadAllText(acf, Encoding.UTF8);
                             string name = Regex.Match(t, "\"name\"\\s+\"([^\"]+)\"").Groups[1].Value;
                             string inst = Regex.Match(t, "\"installdir\"\\s+\"([^\"]+)\"").Groups[1].Value;
-                            if (name.Length == 0 || inst.Length == 0 || NotGames.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase))) continue;
+                            // Steam иногда не пишет название («appid_730») — берём известное название или имя папки игры
+                            var idm = Regex.Match(name, @"^appid_(\d+)$");
+                            if (idm.Success)
+                            {
+                                string known;
+                                name = KnownSteamNames.TryGetValue(idm.Groups[1].Value, out known) ? known : inst.Replace('_', ' ');
+                            }
+                            string instName = inst.Replace('_', ' ');
+                            if (name.Length == 0 || inst.Length == 0 || NotGames.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase) || instName.StartsWith(n, StringComparison.OrdinalIgnoreCase))) continue;
                             string dir = Path.Combine(apps, "common", inst);
                             if (!Directory.Exists(dir) || !seen.Add(dir)) continue;
                             games.Add(new GameInfo { Name = name, Dir = dir, Source = "Steam" });
@@ -461,6 +477,7 @@ namespace VrOptimizer
 
             SysMonitor.Acquire();
             SysMonitor.ResetPeaks();
+            SysMonitor.Stats = new SessionStats();
             lock (sync) active = s;
             Say("Запущена игра «" + g.Name + "» — включён профиль «" + KindNames[kind] + "»" + (s.OurPlan != null ? ", питание на максимуме" : "") + ".", "ok");
         }
@@ -477,16 +494,24 @@ namespace VrOptimizer
             catch { }
             restorePlan = null;
             SaveSettings();
-            var min = (int)Math.Round((DateTime.Now - s.Start).TotalMinutes);
-            string played = min < 1 ? "меньше минуты" : min + " мин";
-            string peaks = string.Format("Максимум за игру: видеокарта {0:0} °C, загрузка {1:0}%, {2:0} Вт, видеопамять {3:0.0} ГБ · процессор {4:0}% · ОЗУ {5:0}%.",
-                SysMonitor.PeakGpuTemp, SysMonitor.PeakGpuUtil, SysMonitor.PeakGpuPower, SysMonitor.PeakVram / 1024, SysMonitor.PeakCpu, SysMonitor.PeakRam);
-            LastSession = string.Format("«{0}» — {1}, закрыта в {2:HH:mm}. {3}", s.Game.Name, played, DateTime.Now, peaks);
-            Say("Игра «" + s.Game.Name + "» закрыта (" + played + "). Всё вернул как было.", "head");
-            Say(peaks, "info");
-            if (SysMonitor.PeakGpuTemp >= 83) Say("Видеокарта сильно грелась — проверь, не забит ли корпус пылью и хорошо ли он продувается.", "warn");
+            var stats = SysMonitor.Stats;
+            SysMonitor.Stats = null;
             SysMonitor.Release();
+
+            // Отчёт об игре: цифры, выводы и советы; хранится в истории (последние 30 игр)
+            Headset hs = null;
+            if (s.Game.Effective == "vr" || (stats != null && stats.VrSeen)) { try { hs = Headset.Detect(); } catch { } }
+            var report = GameReport.Build(s.Game.Name, s.Game.Effective, s.Start, DateTime.Now, stats, hs);
+            GameHistory.Add(report);
+            LastSession = report.Line + " · " + string.Format("закрыта в {0:HH:mm}", report.End);
+            Say("Игра «" + s.Game.Name + "» закрыта (" + report.Played + "). Всё вернул как было.", "head");
+            Say(report.Line, "info");
+            foreach (var n in report.Notes) Say(n[1], n[0]);
+            var cb = ReportReady;
+            if (cb != null) cb(report);
         }
+
+        public static Action<GameReport> ReportReady;   // окно программы показывает отчёт
 
         public static void Shutdown() { if (active != null) EndSession(); }
     }

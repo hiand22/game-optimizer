@@ -464,6 +464,8 @@ namespace VrOptimizer
                                              HistCpu = new Queue<double>(), HistRam = new Queue<double>(), HistNet = new Queue<double>();
         public static double PeakGpuTemp, PeakGpuUtil, PeakGpuPower, PeakCpu, PeakRam, PeakVram, PeakCpuWatts;
         public static DateTime PeakSince = DateTime.Now;
+        public static SessionStats Stats;   // идёт игра с профилем — копим данные для отчёта после игры
+        static bool vrNow;
 
         static readonly object sync = new object();
         static MonSnapshot latest = new MonSnapshot();
@@ -619,9 +621,19 @@ namespace VrOptimizer
                 }
                 else s.Procs = WantProcs ? latest.Procs : new List<ProcRow>();
 
+                // Для отчёта после игры: от батареи ли, запущен ли VR (раз в 10 замеров — это дороже)
+                bool onBattery = false;
+                var stats = Stats;
+                if (stats != null)
+                {
+                    try { onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; } catch { }
+                    if (tick % 10 == 0) { try { vrNow = Util.Running(Info.BoostNames); } catch { } }
+                }
+
                 lock (sync)
                 {
                     latest = s;
+                    if (stats != null) stats.Add(s, onBattery, vrNow);
                     Push(HistGpuTemp, s.Gpu.Temp); Push(HistGpuUtil, s.Gpu.Util); Push(HistCpu, s.CpuUsage); Push(HistRam, s.RamPct);
                     Push(HistNet, s.NetDownMbit);
                     if (!double.IsNaN(s.Gpu.Temp)) PeakGpuTemp = Math.Max(PeakGpuTemp, s.Gpu.Temp);

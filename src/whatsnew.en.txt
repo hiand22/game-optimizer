@@ -1,2 +1,8 @@
-DLSS 5: the NVIDIA section now explains why it can't officially be turned on in other games and why fan-made mods are risky — viruses in fake copies, flickering and bans in online games with anti-cheat.
-Laptops with Intel graphics: «Overclock and cooling» clearly says integrated graphics can't be overclocked; «Monitoring» no longer shows «0 °C», and when Windows doesn't know the temperature the graph shows load instead.
+New app icon — a chip with a lightning bolt.
+Icon near the clock: the close button hides the window while game profiles and the after-game report keep working. You can also start the app with Windows (in «Settings»).
+After-game report: play time, temperatures, load, VRAM and what held the game back — overheating, low memory, CPU bottleneck, playing on battery. The last 30 games are kept.
+Clear the NVIDIA, AMD, Intel, DirectX and Steam shader caches and temporary files — in «Boost». Helps with freezes after a driver update.
+VR: a card for your headset with a picture, specs and connection (Quest, Index, Vive, Pico and more), everything SteamVR and Meta Horizon Link know, ready-made SteamVR presets for your headset and GPU, and an OpenXR switch.
+«Restart into BIOS» now works without admin rights: Windows asks for permission once.
+«App check» in «Settings»: shortcuts, the «Installed apps» entry, start with Windows and settings files — the app fixes what's broken.
+Fixed: games whose name Steam didn't save no longer show up as «appid_…», and SteamVR and Wallpaper Engine are no longer listed as games.

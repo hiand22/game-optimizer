@@ -122,6 +122,7 @@ namespace VrOptimizer
             {
                 groups = b.Groups();
                 if (Tuning.FileHasChanges()) groups.Add("tune");
+                if (SteamVrSettings.HasBackup) groups.Add("steamvr");
             }
             if (groups.Count == 0)
             {
@@ -143,6 +144,17 @@ namespace VrOptimizer
                     if (warn.Count > 0) failedGroups.Add("tune");
                 }
                 catch (Exception ex) { Log.Bad("Разгон и охлаждение — не получилось: " + ex.Message); failedGroups.Add("tune"); }
+            }
+
+            // Настройки SteamVR (свой файл steamvr-backup.json)
+            if (groups.Contains("steamvr") && SteamVrSettings.HasBackup)
+            {
+                try
+                {
+                    string err = SteamVrSettings.Restore();
+                    if (err != null) { Log.Bad("Настройки SteamVR — не получилось: " + err); failedGroups.Add("steamvr"); }
+                }
+                catch (Exception ex) { Log.Bad("Настройки SteamVR — не получилось: " + ex.Message); failedGroups.Add("steamvr"); }
             }
 
             // Схема питания
