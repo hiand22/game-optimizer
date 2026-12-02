@@ -1,71 +1,71 @@
-**Язык:** **Русский** · [Українська](README.uk.md) · [English](README.en.md)
+**Language:** **English** · [Українська](README.uk.md) · [Русский](README.ru.md)
 
-# Игровой оптимизатор
+# Game Optimizer
 
-Программа для Windows, которая готовит компьютер к играм и VR (Meta Quest Link, Air Link, Virtual Desktop, SteamVR): находит, что мешает, ускоряет систему, показывает температуры и нагрузку, разгоняет и охлаждает видеокарту. Всё, что программа меняет, можно вернуть одной кнопкой.
+A Windows app that gets your PC ready for games and VR (Meta Quest Link, Air Link, Virtual Desktop, SteamVR): it finds what slows games down, speeds up the system, shows temperatures and load, and overclocks and cools the graphics card. Everything the app changes can be undone with one button.
 
-Язык программы: русский, українська, English. Есть версия для Linux.
+App languages: Russian, Ukrainian, English. A Linux version is included.
 
-**[⬇ Скачать для Windows](https://github.com/hiand22/game-optimizer/releases/latest/download/GameOptimizer-Setup.exe)** · [Все файлы последней версии](https://github.com/hiand22/game-optimizer/releases/latest)
+**[⬇ Download for Windows](https://github.com/hiand22/game-optimizer/releases/latest/download/GameOptimizer-Setup.exe)** · [All files of the latest version](https://github.com/hiand22/game-optimizer/releases/latest)
 
-## Установка на Windows
+## Installing on Windows
 
-Нужна Windows 10 или 11 (64-бит). Больше ничего ставить не надо.
+Requires Windows 10 or 11 (64-bit). Nothing else to install.
 
-1. Скачай **GameOptimizer-Setup.exe** по ссылке выше.
-2. Запусти его и нажми «Установить». Windows попросит права администратора — программа ставится в Program Files, куда другие программы не могут подложить свои файлы.
-   Если появится «Система Windows защитила ваш компьютер», нажми «Подробнее» → «Выполнить в любом случае»: у программы пока нет платного сертификата Microsoft.
-3. Программа появится в меню «Пуск» и, если оставить галочку, на рабочем столе. При каждом запуске она просит права администратора — без них не поменять схему питания, службы и настройки видеокарты.
+1. Download **GameOptimizer-Setup.exe** from the link above.
+2. Run it and click «Install». Windows will ask for administrator rights — the app goes into Program Files, where other programs can't plant their files.
+   If you see «Windows protected your PC», click «More info» → «Run anyway»: the app doesn't have a paid Microsoft certificate yet.
+3. The app appears in the Start menu and, if you leave the checkbox on, on the desktop. It asks for administrator rights on every start — without them it can't change the power plan, services and graphics card settings.
 
-Дальше программа обновляется сама: когда выходит новая версия, слева появляется «Вышла новая версия → Обновить сейчас».
+After that the app updates itself: when a new version is out, «New version available → Update now» appears on the left.
 
-**Удалить:** «Параметры» → «Приложения» → «Установленные приложения» → «Игровой оптимизатор» → «Удалить». Перед удалением программа вернёт всё, что меняла.
+**Uninstall:** Settings → Apps → Installed apps → «Игровой оптимизатор» (Game Optimizer) → Uninstall. Before removal the app reverts everything it changed.
 
-## Установка на Linux
+## Installing on Linux
 
-Скрипт с меню в терминале. Язык выбирается по языку системы: русский, украинский или английский.
+A script with a menu in the terminal. The language follows the system language: Russian, Ukrainian or English.
 
 ```bash
 curl -LO https://github.com/hiand22/game-optimizer/releases/latest/download/game-optimizer-linux.sh
 sudo bash game-optimizer-linux.sh
 ```
 
-Проверить, что файл настоящий: `sha256sum game-optimizer-linux.sh` должна совпасть со строкой «SHA256 Linux-скрипта» в [описании выпуска](https://github.com/hiand22/game-optimizer/releases/latest).
+To check the file is genuine: `sha256sum game-optimizer-linux.sh` must match the «SHA256 Linux-скрипта» line in the [release notes](https://github.com/hiand22/game-optimizer/releases/latest).
 
-Что умеет: игровой и тихий режим (профиль питания или режим ноутбука, режим частоты процессора, CPU Boost, мощность видеокарты NVIDIA или AMD, `vm.max_map_count` как в SteamOS, split lock mitigation), лимит заряда батареи, советы для игр (Proton, GameMode, MangoHud) и «Вернуть как было». Почти всё действует до перезагрузки.
+What it does: gaming and quiet modes (power profile or laptop mode, CPU governor, CPU Boost, NVIDIA or AMD GPU power limit, `vm.max_map_count` like SteamOS, split lock mitigation), battery charge limit, gaming tips (Proton, GameMode, MangoHud) and «Restore». Almost everything lasts until reboot.
 
-## Что умеет программа для Windows
+## What the Windows app does
 
-| Раздел | Что там |
+| Section | What's there |
 |---|---|
-| **Главное** | Все разделы плитками с их состоянием и «Проверка компьютера»: что мешает играм, включён ли антивирус, не работает ли майнер. |
-| **Мониторинг** | Видеокарта, процессор, память, диск и сеть в реальном времени, таблица процессов как в Диспетчере задач. |
-| **Ускорение** | Схема питания «максимальная производительность», игровой режим Windows, выключение записи Xbox Game Bar. |
-| **Перед игрой** | Закрыть выбранные программы и освободить память, приоритет для VR. |
-| **Профили игр** | Игры из Steam и Epic: профиль для каждой и советы по графике под твоё железо. |
-| **Память** | Убрать из автозагрузки лишнее (телеметрию, лаунчеры, Copilot). Программы не удаляются. |
-| **NVIDIA** | Только если видеокарта NVIDIA: настройки драйвера по отдельности (электропитание, задержка, текстуры, V-Sync, DLSS 4.5, DLAA) с подсказками и готовыми профилями. |
-| **AMD** | Только если видеокарта AMD Radeon: что включить в AMD Software для игр и VR, технологии твоей видеокарты (FSR 4, Fluid Motion Frames 2, HYPR-RX, Anti-Lag 2, Smart Access Memory). |
-| **Разгон и охлаждение** | Режимы «Тихий», «Баланс», «Турбо» и «Вручную»: мощность и кривая вентиляторов видеокарты, разгон автоматически или ползунками, турбобуст и ограничение частоты процессора. Напряжение не меняется, разгон сбрасывается перезагрузкой. |
-| **Ноутбук** | Только на ноутбуках: режим «Тихий / Баланс / Турбо» (ASUS — через прошивку, как в G-Helper; Lenovo Legion — как Fn+Q; остальные — через режим питания Windows), лимит заряда батареи (ASUS), частота экрана, «Авто» от сети и от батареи, игры на мощной видеокарте. |
-| **VR** | Проверка VR-программ и сети для беспроводного VR, советы. |
-| **Настройки** | Обновления, «Вернуть как было» (целиком или по пунктам), язык, «Сообщить о проблеме». |
+| **Home** | All sections as tiles with their status, plus «PC check»: what slows games down, whether antivirus is on, whether a crypto miner is running. |
+| **Monitoring** | GPU, CPU, memory, disk and network in real time, and a process table like Task Manager. |
+| **Boost** | «Maximum performance» power plan, Windows Game Mode, turning off Xbox Game Bar recording. |
+| **Before gaming** | Close chosen apps and free up memory, priority for VR. |
+| **Game profiles** | Games from Steam and Epic: a profile for each and graphics tips for your hardware. |
+| **Memory** | Remove unneeded startup items (telemetry, launchers, Copilot). Nothing is uninstalled. |
+| **NVIDIA** | Only with an NVIDIA card: driver settings one by one (power, latency, textures, V-Sync, DLSS 4.5, DLAA) with hints and ready-made profiles. |
+| **AMD** | Only with an AMD Radeon card: what to turn on in AMD Software for games and VR, and your card's technologies (FSR 4, Fluid Motion Frames 2, HYPR-RX, Anti-Lag 2, Smart Access Memory). |
+| **Overclock and cooling** | «Silent», «Balanced», «Turbo» and «Manual» modes: GPU power and fan curve, auto or slider overclocking, CPU boost and frequency cap. Voltage is never touched; a reboot resets the overclock. |
+| **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
+| **VR** | Checks VR apps and the network for wireless VR, tips. |
+| **Settings** | Updates, «Restore» (everything or item by item), language, «Report a problem». |
 
-## Безопасность
+## Security
 
-- Обновления ставятся, только если файл подписан ключом разработчика и номер версии внутри совпадает с выпуском. Ключ есть только у разработчика: даже если кто-то выложит подделку от имени этого репозитория, программа её не поставит.
-- Перед каждым изменением программа запоминает, как было, и возвращает это кнопкой «Вернуть как было». Чужие записи, подложенные в файл отката, она не применяет.
-- Системные программы (powercfg и другие) и библиотеки драйверов запускаются только из папки Windows, а не «первые попавшиеся».
-- Настройки NVIDIA и разгон — через официальный интерфейс NVIDIA (NVAPI, NVML). Ноутбуки ASUS и Lenovo — теми же командами прошивки, что и фирменные программы.
-- В отчёт разработчику не попадают имя пользователя и имя компьютера, а перед отправкой программа показывает, что в нём.
+- Updates install only if the file is signed with the developer's key and the version inside matches the release. Only the developer has the key: even if someone uploads a fake under this repository's name, the app won't install it.
+- Before every change the app remembers how it was and restores it with «Restore». It ignores foreign entries planted into its rollback file.
+- System tools (powercfg and others) and driver libraries are run only from the Windows folder, never «whatever comes first».
+- NVIDIA settings and overclocking go through NVIDIA's official interfaces (NVAPI, NVML). ASUS and Lenovo laptops use the same firmware commands as the vendors' own apps.
+- Reports to the developer contain no user name or computer name, and the app shows what's inside before sending.
 
-## Для разработчиков
+## For developers
 
-Сборка — встроенным в Windows компилятором C#, ничего устанавливать не нужно:
+Build with the C# compiler that ships with Windows — nothing to install:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File src\build.ps1
 ```
 
-- Самопроверка: `GameOptimizer.exe --selftest result.txt`; Linux-скрипт на подменённой системе: `bash linux/test-linux.sh`.
-- Новая версия: подними номер в `src/version.txt`, опиши изменения в `src/whatsnew.txt` (перевод — в `src/whatsnew.uk.txt` и `src/whatsnew.en.txt`) и запусти `src\publish.ps1`. Он соберёт программу, подпишет её, проверит подпись, отправит код и создаст выпуск на GitHub.
+- Self-test: `GameOptimizer.exe --selftest result.txt`; the Linux script on a fake system: `bash linux/test-linux.sh`.
+- New version: bump `src/version.txt`, describe changes in `src/whatsnew.txt` (translations in `src/whatsnew.uk.txt` and `src/whatsnew.en.txt`) and run `src\publish.ps1`. It builds the app, signs it, checks the signature, pushes the code and creates the GitHub release.
