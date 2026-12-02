@@ -81,6 +81,39 @@ namespace VrOptimizer
             Log.Tip("Отменить всё можно в разделе «Откат и обновления».");
         }
 
+        // Ноутбук с двумя видеокартами: найденные игры и VR-программы — всегда на дискретной
+        public static void GamesOnDgpu(List<GameInfo> games)
+        {
+            Log.Head("Игры на мощной видеокарте");
+            var b = Backup.Load();
+            var names = new List<string>();
+            int files = 0;
+            foreach (var g in games ?? new List<GameInfo>())
+            {
+                try
+                {
+                    var exes = Laptop.GameExes(g.Dir);
+                    foreach (var exe in exes) b.SetReg(Info.GpuPrefKey, exe, "GpuPreference=2;", RegistryValueKind.String, "gpugames", "");
+                    if (exes.Count > 0) { names.Add(g.Name); files += exes.Count; }
+                }
+                catch (Exception ex) { Log.Warn(g.Name + ": не получилось — " + ex.Message); }
+            }
+            try
+            {
+                foreach (var s in Info.GetVrSoftware())
+                {
+                    foreach (var exe in s.Exes) b.SetReg(Info.GpuPrefKey, exe, "GpuPreference=2;", RegistryValueKind.String, "gpu", "");
+                    if (s.Exes.Count > 0) names.Add(s.Name);
+                }
+            }
+            catch (Exception ex) { Log.Warn("VR-программы: не получилось — " + ex.Message); }
+            b.Save();
+            if (names.Count == 0) { Log.Dim("Игры не найдены — менять нечего. Нажми «Найти игры заново» в «Профилях игр»."); return; }
+            Log.Ok("На мощной видеокарте теперь запускаются: " + string.Join(", ", names) + ".");
+            Log.Dim("Файлов игр: " + files + ". Это то же, что «Параметры → Дисплей → Графика → Высокая производительность».");
+            Log.Tip("Перезапусти игры, чтобы это подхватилось. Вернуть можно в разделе «Откат и обновления».");
+        }
+
         public static void Restore(List<string> groups)
         {
             Log.Head("Возврат настроек");

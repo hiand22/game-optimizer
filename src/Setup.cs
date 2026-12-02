@@ -288,6 +288,7 @@ namespace VrOptimizer
             }
             if (restoreSettings)
             {
+                Laptop.Uninstall();   // ASUS: батарея снова заряжается до 100 %
                 try { File.Delete(Path.Combine(Backup.DirPath, "profiles.json")); } catch { }
                 try { if (Backup.Load().IsEmpty && Directory.Exists(Backup.DirPath) && !Directory.EnumerateFileSystemEntries(Backup.DirPath).Any()) Directory.Delete(Backup.DirPath); } catch { }
             }

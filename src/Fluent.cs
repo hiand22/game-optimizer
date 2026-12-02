@@ -100,6 +100,7 @@ namespace VrOptimizer
 
     static class Glyph
     {
+        public const string Laptop = "", Battery = "";
         public const string Chevron = "", Bug = "", Apps = "", Send = "";
         public const string Home = "", Speed = "", Game = "", Memory = "", Display = "",
                             History = "", Refresh = "", Copy = "", Power = "", Video = "", Shield = "",

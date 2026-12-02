@@ -34,6 +34,7 @@ namespace VrOptimizer
                 if (args[i] == "--wait-pid" && next != null) int.TryParse(next, out waitPid);
                 if (args[i] == "--pretend-version") Updater.VersionOverride = next;
                 if (args[i] == "--online-update-test") onlineTest = next;
+                if (args[i] == "--pretend-laptop" && next != null && System.Text.RegularExpressions.Regex.IsMatch(next, "^[a-z]{2,10}$")) Laptop.Pretend = next;   // снимки раздела «Ноутбук» без ноутбука
             }
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
@@ -638,6 +639,7 @@ namespace VrOptimizer
             AddNav(side, Glyph.Memory, "Память", "memory");
             AddNav(side, Glyph.Display, "NVIDIA", "nvidia");
             AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");
+            if (Laptop.IsLaptop) AddNav(side, Glyph.Laptop, "Ноутбук", "laptop");
             AddNav(side, Glyph.View, "VR", "vr");
             AddNav(side, Glyph.History, "Откат и обновления", "restore");
             AddNav(side, "", "Настройки", "settings");
@@ -733,6 +735,16 @@ namespace VrOptimizer
             tuneTimer.Interval = 2000;
             tuneTimer.Tick += delegate { if (currentPage == "oc" && WindowState != FormWindowState.Minimized) RefreshTuneLive(); };
 
+            // Ноутбук: «Авто» от сети / от батареи (пока программа открыта) и живые цифры в разделе
+            lapTimer = new Timer();
+            lapTimer.Interval = 5000;
+            lapTimer.Tick += delegate
+            {
+                if (noSideEffects) return;
+                try { Laptop.Tick(WriteLine); } catch (Exception ex) { ErrorLog.Write("ноутбук", ex); }
+                if (currentPage == "laptop" && WindowState != FormWindowState.Minimized) RefreshLaptop();
+            };
+
             // Окно свёрнуто — показатели для экрана не собираем (меньше нагрузки во время игры)
             Resize += delegate
             {
@@ -797,6 +809,12 @@ namespace VrOptimizer
                 if (!noSideEffects)
                     try { string note = Tuning.Startup(); if (note != null) WriteLine(note, "dim"); }
                 catch (Exception ex) { ErrorLog.Write("режим работы", ex); }
+                if (!noSideEffects && Laptop.IsLaptop)
+                {
+                    try { string note = Laptop.Startup(); if (note != null) WriteLine(note, "warn"); }
+                    catch (Exception ex) { ErrorLog.Write("ноутбук", ex); }
+                    lapTimer.Start();
+                }
                 CheckForUpdate();
                 CheckOnlineInBackground();
                 // заранее найти игры в фоне — тогда раздел «Профили игр» откроется сразу
@@ -1141,6 +1159,7 @@ namespace VrOptimizer
             AddTile("memory", Glyph.Memory, "Память", "Автозагрузка, фоновые службы, частота ОЗУ");
             AddTile("nvidia", Glyph.Display, "NVIDIA", "Настройки драйвера и DLSS");
             AddTile("oc", Glyph.Power, "Разгон и охлаждение", "Режимы, разгон, вентиляторы");
+            if (Laptop.IsLaptop) AddTile("laptop", Glyph.Laptop, "Ноутбук", "Режим, батарея, частота экрана");
             AddTile("vr", Glyph.View, "VR", "Шлем, сеть и VR-программы");
             AddTile("restore", Glyph.History, "Откат и обновления", "Версия " + BuildInfo.Version);
             pages["home"] = new Control[] {
@@ -1239,6 +1258,8 @@ namespace VrOptimizer
                     Btn("Сбросить", false, StartTuneReset))
             };
 
+            BuildLaptopPage();
+
             pageTitles["memory"] = "Память";
             pages["memory"] = new Control[] {
                 new SettingRow(Glyph.Memory, "Автозагрузка и фоновые службы",
@@ -1324,6 +1345,9 @@ namespace VrOptimizer
                 Tile("monitor", string.Join(" · ", parts), Theme.TextSecondary);
                 Tile("memory", "Свободно " + N1(s.RamTotalGB - s.RamUsedGB, "") + " из " + N1(s.RamTotalGB, " ГБ") + (memNote ?? ""), Theme.TextSecondary);
             }
+            if (Laptop.IsLaptop)
+                Tile("laptop", Laptop.BatteryText() + (Laptop.Mode != null ? " · режим «" + Laptop.ModeName(Laptop.Mode) + "»" : "") + (Laptop.Auto ? " · авто" : ""),
+                    Laptop.HasBattery && !Laptop.OnAc && Laptop.BatteryPct >= 0 && Laptop.BatteryPct < 20 ? Ui.Hex("#FCE100") : Theme.TextSecondary);
             string game = Profiles.ActiveGameName;
             if (game != null) Tile("profiles", "Играешь: " + game + " — профиль «" + Profiles.KindNames[Profiles.ActiveKind ?? "quality"] + "»", Good);
             else if (foundGames != null)
@@ -1767,6 +1791,157 @@ namespace VrOptimizer
             RefreshTuneLive();
         }
 
+        // ---------- «Ноутбук»
+        Timer lapTimer;
+        SettingRow lapInfoRow, lapModeRow, lapChargeRow, lapHzRow;
+        Segmented lapModeSeg, lapChargeSeg, lapHzSeg;
+        int lapLowHz, lapMaxHz;
+
+        void BuildLaptopPage()
+        {
+            if (!Laptop.IsLaptop) return;
+            Laptop.Load();
+            lapInfoRow = new SettingRow(Glyph.Laptop, Laptop.Title, "…", null);
+
+            lapModeSeg = new Segmented(Laptop.ModeNames);
+            lapModeSeg.ItemClicked += delegate { OnLaptopMode(lapModeSeg.Clicked); };
+            buttons.Add(lapModeSeg);
+            lapModeRow = new SettingRow(Glyph.Speed, "Режим ноутбука", Laptop.ModeHint(), lapModeSeg);
+            var rows = new List<Control> { lapInfoRow, lapModeRow };
+
+            if (Laptop.HasChargeLimit)
+            {
+                lapChargeSeg = new Segmented(Laptop.Limits.Select(x => x + " %").ToArray());
+                lapChargeSeg.ItemClicked += delegate { OnChargeLimit(lapChargeSeg.Clicked); };
+                buttons.Add(lapChargeSeg);
+                lapChargeRow = new SettingRow(Glyph.Battery, "Лимит заряда батареи", "…", lapChargeSeg);
+            }
+            else lapChargeRow = new SettingRow(Glyph.Battery, "Лимит заряда батареи",
+                "У " + Laptop.VendorName + " он включается в " + Laptop.VendorApp + ". Если ноутбук почти всегда в розетке — ставь 80 % (или 60 %): батарея прослужит дольше.", null);
+            rows.Add(lapChargeRow);
+
+            var rates = ScreenHz.Rates();
+            lapLowHz = ScreenHz.Pick60(rates);
+            lapMaxHz = rates.Count > 0 ? rates.Max() : 0;
+            if (lapLowHz > 0 && lapMaxHz > lapLowHz)
+            {
+                lapHzSeg = new Segmented(new[] { lapLowHz + " Гц", lapMaxHz + " Гц" });
+                lapHzSeg.ItemClicked += delegate { if (lapHzSeg.Clicked >= 0) OnLaptopHz(lapHzSeg.Clicked == 0 ? lapLowHz : lapMaxHz); };
+                buttons.Add(lapHzSeg);
+            }
+            lapHzRow = new SettingRow(Glyph.Display, "Частота экрана", "…", lapHzSeg);
+            rows.Add(lapHzRow);
+
+            var tgAutoLap = new ToggleSwitch();
+            tgAutoLap.Checked = Laptop.Auto;
+            buttons.Add(tgAutoLap);
+            tgAutoLap.CheckedChanged += delegate
+            {
+                Laptop.Auto = tgAutoLap.Checked;
+                Laptop.Save();
+                if (Laptop.Auto && !noSideEffects) { try { Laptop.Tick(WriteLine); } catch (Exception ex) { ErrorLog.Write("ноутбук", ex); } }
+                RefreshLaptop();
+            };
+            rows.Add(new SettingRow(Glyph.Refresh, "Авто: от сети и от батареи",
+                "От батареи — режим «Тихий»" + (lapHzSeg != null ? " и " + lapLowHz + " Гц" : "") + ", от сети — снова как выбрано. Работает, пока программа открыта (можно свернуть).", tgAutoLap));
+
+            if (Laptop.Hybrid())
+                rows.Add(new SettingRow(Glyph.Game, "Игры на мощной видеокарте",
+                    "Бывает, что игра запускается на встроенной графике — FPS в разы ниже. Найденные игры и VR-программы будут всегда на " + (Laptop.DiscreteName() ?? "дискретной видеокарте") + ".",
+                    Btn("Включить", true, StartLaptopGpu)));
+
+            rows.Add(new SettingRow(Glyph.History, "Вернуть как было",
+                "Режим «Баланс», заряд до 100 %, частота экрана — максимум, «Авто» выключено.", Btn("Вернуть", false, StartLaptopReset)));
+            pageTitles["laptop"] = "Ноутбук";
+            pages["laptop"] = rows.ToArray();
+        }
+
+        void RefreshLaptop()
+        {
+            if (lapInfoRow == null) return;
+            string via = Laptop.ModeVia == "asus" ? "режимы — через прошивку ASUS (как в G-Helper)"
+                       : Laptop.ModeVia == "lenovo" ? "режимы — через прошивку Lenovo (как Fn+Q)"
+                       : "режимы — через режим питания Windows";
+            lapInfoRow.Description = Laptop.BatteryText() + " · Windows Power Mode: " + WinPowerMode.CurrentName() + " · " + via;
+            lapModeSeg.Selected = Laptop.CurrentModeIndex();
+            if (lapChargeSeg != null)
+            {
+                int lim = Laptop.ChargeLimit > 0 ? Laptop.ChargeLimit : 100;
+                lapChargeSeg.Selected = Array.IndexOf(Laptop.Limits, lim);
+                lapChargeRow.Description = "Сейчас: до " + lim + " %. Ноутбук почти всегда в розетке — ставь 80 % (или 60 %): батарея прослужит дольше. " +
+                                           "Программа ставит лимит заново при каждом запуске.";
+            }
+            int hz = ScreenHz.Current();
+            if (lapHzSeg != null) lapHzSeg.Selected = hz == lapLowHz ? 0 : hz == lapMaxHz ? 1 : -1;
+            lapHzRow.Description = (hz > 0 ? "Сейчас " + hz + " Гц. " : "") +
+                (lapHzSeg != null ? "Меньше — дольше работает батарея, больше — плавнее в играх." : "У этого экрана одна частота — менять нечего.");
+            foreach (var r in new Control[] { lapInfoRow, lapChargeRow, lapHzRow }) r.Invalidate();
+            if (currentPage == "laptop") content.PerformLayout();
+        }
+
+        void OnLaptopMode(int i)
+        {
+            if (i < 0) return;
+            string key = Laptop.ModeKeys[i];
+            Busy(delegate
+            {
+                ClearOut();
+                Log.Head("Режим ноутбука «" + Laptop.ModeNames[i] + "»");
+                string err = noSideEffects ? null : Laptop.ApplyMode(key, true);
+                if (err != null) { Log.Warn("Не получилось: " + err + "."); return; }
+                if (Laptop.ModeVia == "windows") Log.Ok("Windows Power Mode: " + WinPowerMode.Names[i == 0 ? 0 : i == 2 ? 2 : 1] + ".");
+                else Log.Ok("Режим " + Laptop.VendorName + ": «" + Laptop.ModeNames[i] + "». Windows Power Mode — вместе с ним.");
+                if (Laptop.ModeVia == "asus") Log.Tip("Если открыт Armoury Crate, он может вернуть свой режим — тогда выбери режим ещё раз или закрой Armoury Crate.");
+            });
+            RefreshLaptop();
+        }
+
+        void OnChargeLimit(int i)
+        {
+            if (i < 0) return;
+            int pct = Laptop.Limits[i];
+            Busy(delegate
+            {
+                ClearOut();
+                Log.Head("Лимит заряда батареи");
+                string err = noSideEffects ? null : Laptop.SetChargeLimit(pct);
+                if (err != null) { Log.Warn("Не получилось: " + err + "."); return; }
+                Log.Ok(pct >= 100 ? "Батарея заряжается до 100 %." : "Батарея заряжается до " + pct + " % — так она прослужит дольше.");
+                if (pct < 100) Log.Tip("Перед поездкой поставь 100 %, чтобы зарядить полностью.");
+            });
+            RefreshLaptop();
+        }
+
+        void OnLaptopHz(int hz)
+        {
+            Busy(delegate
+            {
+                ClearOut();
+                Log.Head("Частота экрана");
+                string err = noSideEffects ? null : ScreenHz.Set(hz);
+                if (err != null) Log.Warn("Не получилось: " + err + ".");
+                else Log.Ok("Экран: " + hz + " Гц.");
+            });
+            RefreshLaptop();
+        }
+
+        void StartLaptopGpu()
+        {
+            var games = foundGames ?? new List<GameInfo>();
+            string dgpu = Laptop.DiscreteName() ?? "дискретной видеокарте";
+            if (!AskYesNo("Найденные игры (" + games.Count + ") и VR-программы будут всегда запускаться на " + dgpu + ".\n\nВернуть можно в разделе «Откат и обновления».\n\nПродолжить?")) return;
+            Busy(delegate { ClearOut(); Actions.GamesOnDgpu(games); });
+        }
+
+        void StartLaptopReset()
+        {
+            if (!AskYesNo("Вернуть ноутбук как было?\n\n•  режим — «Баланс»\n•  батарея заряжается до 100 %\n•  частота экрана — максимальная\n•  «Авто» от сети и батареи — выключить")) return;
+            Busy(delegate { ClearOut(); Log.Head("Ноутбук — как было"); Laptop.Reset(Log.Line); });
+            // переключатель «Авто» на странице — тоже выключить
+            foreach (var c in pages["laptop"]) { var row = c as SettingRow; if (row != null && row.RightControl is ToggleSwitch) ((ToggleSwitch)row.RightControl).Checked = false; }
+            RefreshLaptop();
+        }
+
         void ShowPage(string key)
         {
             if (key != currentPage)
@@ -1785,6 +1960,7 @@ namespace VrOptimizer
             }
             currentPage = key;
             if (key == "oc") { RefreshTuneSlow(); RefreshTuneLive(); tuneTimer.Start(); }
+            if (key == "laptop") RefreshLaptop();
             if (key == "monitor") { RefreshMonitor(); monTimer.Start(); }
             if (key == "home") { RefreshHubLive(); RefreshHubSlow(false); hubTimer.Start(); }
             if (key == "profiles") { pages[key] = ProfilesPage(); RefreshSessionRow(); }
@@ -1999,6 +2175,9 @@ namespace VrOptimizer
                 fanT("quiet", 40), fanT("quiet", 60), fanT("quiet", 70), fanT("quiet", 79), fanT("quiet", 81), fanT("quiet", 86),
                 fanT("turbo", 40), fanT("turbo", 65), fanT("turbo", 76), fanT("fixed", 60), fanT("fixed", 82), fanT("fixed", 90), fanT("quiet", double.NaN)));
             foreach (var m in Tuning.Modes) sb.AppendLine("mode " + m + ": " + Tuning.Describe(m));
+            sb.AppendLine(string.Format("laptop: isLaptop={0} vendor={1} title='{2}' battery={3} onAc={4} pct={5} modeVia={6} chargeLimit={7} hybrid={8} hz={9} rates=[{10}] asusAcpi={11}",
+                Laptop.IsLaptop, Laptop.Vendor, Laptop.Title, Laptop.HasBattery, Laptop.OnAc, Laptop.BatteryPct, Laptop.IsLaptop ? Laptop.ModeVia : "-",
+                Laptop.IsLaptop && Laptop.HasChargeLimit, Laptop.Hybrid(), ScreenHz.Current(), string.Join(",", ScreenHz.Rates()), AsusAcpi.Available));
             sb.AppendLine("tuning file present: " + Tuning.FileHasChanges());
             sb.AppendLine("online updates configured: " + Updater.OnlineConfigured + " repo=" + Updater.Repo + " | newer(1.10 vs current)=" + Updater.IsNewerThanCurrent("1.10") + " newer(0.9)=" + Updater.IsNewerThanCurrent("0.9"));
             Func<Action, string> capture = delegate(Action a)
@@ -2102,7 +2281,9 @@ namespace VrOptimizer
             Show();
             Application.DoEvents();
             GamesReady(Profiles.FindGames(), Profiles.GetTier(), false);
-            foreach (var key in new[] { "home", "monitor", "boost", "prep", "profiles", "memory", "nvidia", "oc", "vr", "restore", "settings" })
+            var shotKeys = new List<string> { "home", "monitor", "boost", "prep", "profiles", "memory", "nvidia", "oc", "vr", "restore", "settings" };
+            if (Laptop.IsLaptop) shotKeys.Insert(shotKeys.IndexOf("oc") + 1, "laptop");
+            foreach (var key in shotKeys)
             {
                 ShowPage(key);
                 Application.DoEvents();
@@ -2252,6 +2433,29 @@ namespace VrOptimizer
                 check(own.Count == 2 && own[0] == "79345493-fbf8-456e-b222-f5b0cce09d1a" && own[1] == "d06d3ebc-d69d-491f-83c9-63c011c2bea7", "own power plans found by name (duplicates too)");
                 check(Power.IsHigh("e20f8cab-f0f2-40cb-a318-87285f238bce", "Максимальна продуктивність") && !Power.IsHigh("a1841308-3541-4fab-bc81-f71556f20b4a", "Економія енергії"),
                     "high-performance plan recognised by name");
+                // ноутбук: марка, пакет для прошивки ASUS, режимы, частота для батареи, файлы игр
+                check(Laptop.VendorOf("ASUSTeK COMPUTER INC.", "ROG Strix G614JV") == "asus" && Laptop.VendorOf("LENOVO", "82JW") == "lenovo" &&
+                      Laptop.VendorOf("GIGABYTE", "AORUS 15 BKF") == "gigabyte" && Laptop.VendorOf("Micro-Star International Co., Ltd.", "Katana") == "msi" &&
+                      Laptop.VendorOf("HP", "OMEN by HP Laptop 16") == "hp" && Laptop.VendorOf("Acer", "Predator PO3-665") == "acer" &&
+                      Laptop.VendorOf("Alienware", "m16 R2") == "dell" && Laptop.VendorOf("Notebook", "N85_N87") == "other", "laptop vendors recognised");
+                check(BitConverter.ToString(AsusAcpi.Packet(0x53564544, AsusAcpi.BatteryLimit, 80)) == "44-45-56-53-08-00-00-00-57-00-12-00-50-00-00-00", "ASUS packet: DEVS battery limit 80");
+                check(AsusAcpi.ModeValue("balance", false) == 0 && AsusAcpi.ModeValue("turbo", false) == 1 && AsusAcpi.ModeValue("quiet", false) == 2 &&
+                      AsusAcpi.ModeValue("turbo", true) == 2 && AsusAcpi.ModeValue("quiet", true) == 1 && AsusAcpi.ModeValue("balance", true) == 0, "ASUS mode values (ROG and Vivobook)");
+                check(ScreenHz.Pick60(new List<int> { 60, 120, 165 }) == 60 && ScreenHz.Pick60(new List<int> { 48, 144 }) == 48 && ScreenHz.Pick60(new List<int> { 40, 75, 144 }) == 75 &&
+                      ScreenHz.Pick60(new List<int>()) == 0, "battery refresh rate pick");
+                check(Laptop.IsGameExe("Cyberpunk2077.exe") && Laptop.IsGameExe("eldenring.exe") && !Laptop.IsGameExe("unins000.exe") && !Laptop.IsGameExe("UnityCrashHandler64.exe") &&
+                      !Laptop.IsGameExe("EasyAntiCheat_EOS_Setup.exe") && !Laptop.IsGameExe("vc_redist.x64.exe") && !Laptop.IsGameExe("Game_BE.exe") && !Laptop.IsGameExe("CrashReportClient.exe"),
+                      "game exe filter");
+                string gdir = Path.Combine(Backup.OverrideDir, "game");
+                Directory.CreateDirectory(Path.Combine(gdir, @"Binaries\Win64"));
+                Directory.CreateDirectory(Path.Combine(gdir, "_CommonRedist"));
+                File.WriteAllText(Path.Combine(gdir, @"Binaries\Win64\Game-Win64-Shipping.exe"), "");
+                File.WriteAllText(Path.Combine(gdir, "Launcher.exe"), "");
+                File.WriteAllText(Path.Combine(gdir, "unins000.exe"), "");
+                File.WriteAllText(Path.Combine(gdir, @"_CommonRedist\dxsetup.exe"), "");
+                var gex = Laptop.GameExes(gdir).Select(Path.GetFileName).OrderBy(x => x).ToList();
+                check(string.Join(",", gex) == "Game-Win64-Shipping.exe,Launcher.exe", "game exes found: " + string.Join(",", gex));
+
                 check(Reg.GetInt(K, "B") == 0, "B created = 0");
                 check((Reg.Get(K, @"C:\Games\x y\vr.exe") as string) == "GpuPreference=2;", "exe-path value created");
                 check(string.Join(",", Backup.Load().Groups()) == "gamemode,dvr,gpu", "groups: " + string.Join(",", Backup.Load().Groups()));

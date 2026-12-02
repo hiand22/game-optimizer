@@ -26,6 +26,14 @@ $setup = Join-Path $dist 'GameOptimizer-Setup.exe'
 $hash  = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $shash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 
+# Linux-версия: тот же номер, переводы строк — только LF (иначе bash не запустит)
+$linuxSrc = Join-Path $root 'linux\game-optimizer-linux.sh'
+$linux    = Join-Path $dist 'game-optimizer-linux.sh'
+$sh = [IO.File]::ReadAllText($linuxSrc, [Text.Encoding]::UTF8).Replace("`r`n", "`n")
+$sh = [regex]::Replace($sh, '(?m)^VERSION="[^"]*"', 'VERSION="' + $version + '"')
+[IO.File]::WriteAllText($linux, $sh, (New-Object Text.UTF8Encoding $false))
+$lhash = (Get-FileHash -LiteralPath $linux -Algorithm SHA256).Hash.ToLowerInvariant()
+
 # Код — в репозиторий
 Push-Location $root
 try {
@@ -44,10 +52,17 @@ $notes = "## Как установить`n`n" +
          "2. Запусти его и нажми «Установить». Если Windows покажет «Система Windows защитила ваш компьютер» — нажми «Подробнее» → «Выполнить в любом случае» (у программы пока нет платной цифровой подписи).`n" +
          "3. Дальше программа обновляется сама.`n`n" +
          "## Что нового`n`n" + (($whatsNew -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "- " + $_.Trim() }) -join "`n") + "`n`n" +
+         "## Linux`n`n" +
+         "Скачай **game-optimizer-linux.sh** ниже и запусти в терминале (меню на русском, украинском или английском — по языку системы):`n`n" +
+         "``````bash`n" +
+         "curl -LO https://github.com/$repo/releases/latest/download/game-optimizer-linux.sh`n" +
+         "sudo bash game-optimizer-linux.sh`n" +
+         "```````n`n" +
          "SHA256: " + $hash + "`n" +
-         "SHA256 установщика: " + $shash + "`n"
+         "SHA256 установщика: " + $shash + "`n" +
+         "SHA256 Linux-скрипта: " + $lhash + "`n"
 $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
-& $gh release create $tag $setup $exe --repo $repo --title "Игровой оптимизатор $version" --notes-file $notesFile 2>&1 | Out-String
+& $gh release create $tag $setup $exe $linux --repo $repo --title "Игровой оптимизатор $version" --notes-file $notesFile 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { throw 'Не получилось создать выпуск на GitHub.' }
 "Готово: выпуск $tag опубликован (SHA256 $hash)."

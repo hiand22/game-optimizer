@@ -368,6 +368,7 @@ namespace VrOptimizer
         public static int[] ManCurve = { 30, 35, 45, 55, 65, 80, 95, 100 };   // своя кривая вентилятора, % на 30…100 °C
         public static string PlanScheme, PlanOverlay;                           // схема и режим питания Windows до программы
         static string PlanSet;                                                  // какую схему включила сама программа
+        static bool starting;                                                   // режим включается заново при запуске программы
         public static string ManFan = "auto", ManCpu = "keep";   // ManCpu: «keep» или режим турбобуста 0…6
         public static int OcCore, OcMem;
         public static bool FanTaken, PowerChanged;
@@ -523,12 +524,13 @@ namespace VrOptimizer
             string power = !pw ? "" : w == df ? w + " Вт (заводская)" : "до " + w + " Вт (из " + df + ")";
             if (pw && mode == "turbo" && mx <= df) power = mx + " Вт — это максимум для неё";
             string gpu = pw ? "Видеокарта: " + power + ", " + FanShort(p.Fan, p.FanPct) + ". " : "";
+            string lap = mode != "manual" && Laptop.HasVendorMode ? " Ноутбук " + Laptop.VendorName + ": режим «" + Laptop.ModeName(mode) + "»." : "";
             switch (mode)
             {
-                case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для работы и кино — в тяжёлых играх FPS ниже.";
-                case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для тяжёлых игр и VR.";
+                case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + "." + lap + " Для работы и кино — в тяжёлых играх FPS ниже.";
+                case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + "." + lap + " Для тяжёлых игр и VR.";
                 case "manual": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + "." + (p.PowerMode >= 0 ? " Windows Power Mode: " + WinPowerMode.Names[p.PowerMode] + "." : "");
-                default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "CPU Boost: Default.";
+                default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "CPU Boost: Default." + lap;
             }
         }
 
@@ -558,9 +560,19 @@ namespace VrOptimizer
                 else say("Вентиляторы: " + FanText(p.Fan, p.FanPct) + (p.Fan == "auto" ? "." : ". Работает, пока программа открыта (можно свернуть)."), "ok");
             }
 
-            string perr = ApplyPowerMode(p.PowerMode);
+            bool restored;
+            string perr = ApplyPowerMode(p.PowerMode, out restored);
             if (perr != null) say("Windows Power Mode: " + Lang.T("не получилось") + " — " + perr + ".", "warn");
             else if (p.PowerMode >= 0) say("Windows Power Mode: " + WinPowerMode.Names[p.PowerMode] + ".", "ok");
+            else if (restored) say("Windows Power Mode: как было до программы.", "ok");
+
+            // ноутбук ASUS / Lenovo: тот же режим в прошивке (как Fn+F5 / Fn+Q)
+            if (mode != "manual" && !starting && Laptop.HasVendorMode)   // при запуске прошивка и так помнит режим (его могли сменить Fn+F5)
+            {
+                string lerr = Laptop.ApplyMode(mode, true);
+                if (lerr != null) say("Режим ноутбука: не получилось — " + lerr + ".", "warn");
+                else say("Режим ноутбука " + Laptop.VendorName + ": «" + Laptop.ModeName(mode) + "».", "ok");
+            }
 
             string cerr = ApplyCpu(p.Cpu);
             string ferr = ApplyFreq(p.CpuMHz);
@@ -572,8 +584,9 @@ namespace VrOptimizer
         }
 
         // Режим питания Windows (как в G-Helper). -1 — вернуть, как было до программы
-        static string ApplyPowerMode(int mode)
+        static string ApplyPowerMode(int mode, out bool restored)
         {
+            restored = false;
             try
             {
                 if (mode < 0)
@@ -583,7 +596,7 @@ namespace VrOptimizer
                     string now = Power.ActiveGuid();
                     if (PlanSet != null && now != null && !now.Equals(PlanSet, StringComparison.OrdinalIgnoreCase)) { PlanScheme = PlanOverlay = PlanSet = null; return null; }
                     string err0 = WinPowerMode.Restore(PlanScheme, PlanOverlay);
-                    if (err0 == null) { PlanScheme = null; PlanOverlay = null; PlanSet = null; }
+                    if (err0 == null) { PlanScheme = null; PlanOverlay = null; PlanSet = null; restored = true; }
                     return err0;
                 }
                 if (PlanScheme == null) { PlanScheme = Power.ActiveGuid(); PlanOverlay = WinPowerMode.OverlayNow().ToString(); }   // запомнить один раз
@@ -684,7 +697,9 @@ namespace VrOptimizer
             if (FanTaken) { Nvml.FansAuto(); FanTaken = false; Save(); }
             if (Mode == "balance") return null;
             var warn = new List<string>();
-            ApplyMode(Mode, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); });
+            starting = true;
+            try { ApplyMode(Mode, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); }); }
+            finally { starting = false; }
             return "Режим «" + ModeName(Mode) + "» включён, как в прошлый раз." + (warn.Count > 0 ? " " + string.Join(" ", warn) : "");
         }
 
@@ -838,6 +853,15 @@ namespace VrOptimizer
                 return Util.Run("powercfg.exe", "/setactive " + plan, out o) == 0 ? null : "Windows не принял настройку";
             }
             if (Util.Run("powercfg.exe", "/setactive " + Power.Balanced, out o) != 0) return "Windows не принял настройку";
+            try { return PowerSetActiveOverlayScheme(mode == 0 ? Efficiency : mode == 2 ? Performance : Guid.Empty) == 0 ? null : "Windows не принял настройку"; }
+            catch (Exception ex) { return ex.Message; }
+        }
+
+        // Только режим поверх схемы «Сбалансированная», саму схему не меняет (для ноутбука): 0 — экономия, 1 — баланс, 2 — производительность
+        public static string SetOverlay(int mode)
+        {
+            string s = Power.ActiveGuid();
+            if (s == null || !s.Equals(Power.Balanced, StringComparison.OrdinalIgnoreCase)) return "режимы Windows работают только со схемой «Сбалансированная», а сейчас включена " + CurrentName();
             try { return PowerSetActiveOverlayScheme(mode == 0 ? Efficiency : mode == 2 ? Performance : Guid.Empty) == 0 ? null : "Windows не принял настройку"; }
             catch (Exception ex) { return ex.Message; }
         }

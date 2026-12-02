@@ -355,6 +355,7 @@ namespace VrOptimizer
             { "gamemode",   "Игровой режим Windows" },
             { "dvr",        "Запись игр Xbox Game Bar" },
             { "gpu",        "Выбор видеокарты для VR-программ" },
+            { "gpugames",   "Игры на мощной видеокарте (ноутбук)" },
             { "copilot",    "Запрет Microsoft Copilot" },
             { "nv:perf",    "NVIDIA: производительность как у профи" },
             { "nv:picture", "NVIDIA: качество картинки" },
