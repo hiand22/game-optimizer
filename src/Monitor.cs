@@ -24,6 +24,97 @@ namespace VrOptimizer
         public double PowerW = double.NaN, PowerLimitW = double.NaN, PowerMaxW = double.NaN, PowerMinW = double.NaN, PowerDefaultW = double.NaN, FanPct = double.NaN;
         public double PcieGen = double.NaN, PcieWidth = double.NaN;
         public List<string> Throttle = new List<string>();
+        public string Source = "nvidia-smi";   // "windows" — данные от самой Windows (AMD, Intel, NVIDIA без nvidia-smi)
+        public double FanRpm = double.NaN;
+    }
+
+    // Температура видеокарты от Windows — как в Диспетчере задач (D3DKMT, WDDM 2.4+): работает для AMD, Intel и NVIDIA
+    static class D3dGpu
+    {
+        [StructLayout(LayoutKind.Sequential)] struct LUID { public uint Low; public int High; }
+        [StructLayout(LayoutKind.Sequential)] struct ADAPTERINFO { public uint hAdapter; public LUID Luid; public uint NumOfSources; public int Precise; }
+        [StructLayout(LayoutKind.Sequential)] struct ENUMADAPTERS2 { public uint NumAdapters; public IntPtr pAdapters; }
+        [StructLayout(LayoutKind.Sequential)] struct QUERYADAPTERINFO { public uint hAdapter; public int Type; public IntPtr pData; public uint DataSize; }
+        [StructLayout(LayoutKind.Sequential)] struct CLOSEADAPTER { public uint hAdapter; }
+        [DllImport("gdi32.dll")] static extern int D3DKMTEnumAdapters2(ref ENUMADAPTERS2 e);
+        [DllImport("gdi32.dll")] static extern int D3DKMTQueryAdapterInfo(ref QUERYADAPTERINFO q);
+        [DllImport("gdi32.dll")] static extern int D3DKMTCloseAdapter(ref CLOSEADAPTER c);
+        const int RegistryInfo = 8, PerfData = 62;   // KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERPERFDATA
+        static bool failed;
+
+        public class Adapter { public string Name = "", Luid = ""; public double Temp = double.NaN, MemMHz = double.NaN; public long FanRpm; }
+
+        static bool Query(uint h, int type, IntPtr buf, int size)
+        {
+            var q = new QUERYADAPTERINFO { hAdapter = h, Type = type, pData = buf, DataSize = (uint)size };
+            return D3DKMTQueryAdapterInfo(ref q) == 0;
+        }
+
+        public static List<Adapter> Read()
+        {
+            var res = new List<Adapter>();
+            if (failed) return res;
+            try
+            {
+                var e = new ENUMADAPTERS2();
+                if (D3DKMTEnumAdapters2(ref e) != 0 || e.NumAdapters == 0 || e.NumAdapters > 64) return res;
+                int sz = Marshal.SizeOf(typeof(ADAPTERINFO));
+                IntPtr list = Marshal.AllocHGlobal(sz * (int)e.NumAdapters);
+                IntPtr reg = Marshal.AllocHGlobal(4 * 260 * 2), perf = Marshal.AllocHGlobal(64);
+                try
+                {
+                    e.pAdapters = list;
+                    if (D3DKMTEnumAdapters2(ref e) != 0) return res;
+                    for (int i = 0; i < e.NumAdapters; i++)
+                    {
+                        var a = (ADAPTERINFO)Marshal.PtrToStructure(new IntPtr(list.ToInt64() + (long)i * sz), typeof(ADAPTERINFO));
+                        try
+                        {
+                            var ad = new Adapter { Luid = string.Format("luid_0x{0:X8}_0x{1:X8}", (uint)a.Luid.High, a.Luid.Low) };
+                            for (int k = 0; k < 4 * 260 * 2; k++) Marshal.WriteByte(reg, k, 0);
+                            if (Query(a.hAdapter, RegistryInfo, reg, 4 * 260 * 2)) ad.Name = (Marshal.PtrToStringUni(reg) ?? "").Trim();
+                            for (int k = 0; k < 64; k++) Marshal.WriteByte(perf, k, 0);
+                            if (Query(a.hAdapter, PerfData, perf, 64))
+                            {
+                                long mem = Marshal.ReadInt64(perf, 8);
+                                int temp = Marshal.ReadInt32(perf, 56);   // в десятых долях градуса
+                                if (mem > 0) ad.MemMHz = mem / 1e6;
+                                if (temp > 0 && temp < 2000) ad.Temp = temp / 10.0;
+                                ad.FanRpm = (uint)Marshal.ReadInt32(perf, 48);
+                            }
+                            res.Add(ad);
+                        }
+                        finally { var c = new CLOSEADAPTER { hAdapter = a.hAdapter }; D3DKMTCloseAdapter(ref c); }
+                    }
+                }
+                finally { Marshal.FreeHGlobal(list); Marshal.FreeHGlobal(reg); Marshal.FreeHGlobal(perf); }
+            }
+            catch { failed = true; }
+            return res;
+        }
+
+        // Главная видеокарта: температура (Windows), загрузка и видеопамять (счётчики «GPU Engine» / «GPU Adapter Memory»)
+        public static GpuSample Sample()
+        {
+            var s = new GpuSample { Source = "windows" };
+            var main = GpuVendor.MainGpu;
+            var list = Read().Where(x => x.Name.Length > 0 && x.Name.IndexOf("Basic Render", StringComparison.OrdinalIgnoreCase) < 0).ToList();
+            var a = list.FirstOrDefault(x => main != null && string.Equals(x.Name, main.Name, StringComparison.OrdinalIgnoreCase))
+                 ?? list.FirstOrDefault(x => GpuVendor.Main != "" && GpuVendor.Of(x.Name) == GpuVendor.Main)
+                 ?? list.FirstOrDefault(x => !double.IsNaN(x.Temp));
+            if (a == null) return s;
+            s.Name = a.Name; s.Temp = a.Temp; s.MemMHz = a.MemMHz;
+            if (a.FanRpm > 0 && a.FanRpm < 20000) s.FanRpm = a.FanRpm;
+            double v;
+            lock (GpuEngines.Totals)
+            {
+                if (GpuEngines.UtilByLuid.TryGetValue(a.Luid, out v)) s.Util = v;
+                if (GpuEngines.VramByLuid.TryGetValue(a.Luid, out v)) s.VramUsedMB = v;
+            }
+            if (main != null && main.VramGB > 0 && string.Equals(a.Name, main.Name, StringComparison.OrdinalIgnoreCase)) s.VramTotalMB = main.VramGB * 1024;
+            s.Ok = !double.IsNaN(s.Temp) || !double.IsNaN(s.Util);
+            return s;
+        }
     }
 
     static class NvSmi
@@ -266,9 +357,39 @@ namespace VrOptimizer
         [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhGetFormattedCounterArray(IntPtr counter, uint format, ref int bufferSize, out int itemCount, IntPtr items);
         const uint Format = 0x200 | 0x8000;   // PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
         const int MoreData = unchecked((int)0x800007D2);
-        static IntPtr query, counter;
+        static IntPtr query, counter, memCounter;
         static bool failed;
         static readonly System.Text.RegularExpressions.Regex Inst = new System.Text.RegularExpressions.Regex(@"^pid_(\d+)_(.*)_engtype_");
+        static readonly System.Text.RegularExpressions.Regex Luid = new System.Text.RegularExpressions.Regex(@"luid_0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+");
+
+        // Вся видеокарта (по LUID адаптера): загрузка, % — как в диспетчере задач; занятая видеопамять, МБ
+        public static readonly object Totals = new object();
+        public static Dictionary<string, double> UtilByLuid = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        public static Dictionary<string, double> VramByLuid = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        // Значения счётчика по всем экземплярам: имя → значение
+        static List<KeyValuePair<string, double>> ReadArray(IntPtr c)
+        {
+            var res = new List<KeyValuePair<string, double>>();
+            int size = 0, count;
+            if (PdhGetFormattedCounterArray(c, Format, ref size, out count, IntPtr.Zero) != MoreData || size <= 0) return res;
+            IntPtr mem = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (PdhGetFormattedCounterArray(c, Format, ref size, out count, mem) != 0) return null;
+                int item = IntPtr.Size + 16;   // PDH_FMT_COUNTERVALUE_ITEM_W: имя, статус, double
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr it = new IntPtr(mem.ToInt64() + (long)i * item);
+                    int status = Marshal.ReadInt32(it, IntPtr.Size);
+                    if (status != 0 && status != 1) continue;
+                    double v = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(it, IntPtr.Size + 8));
+                    res.Add(new KeyValuePair<string, double>(Marshal.PtrToStringUni(Marshal.ReadIntPtr(it, 0)) ?? "", v));
+                }
+            }
+            finally { Marshal.FreeHGlobal(mem); }
+            return res;
+        }
 
         public static Dictionary<int, double> Sample()
         {
@@ -279,37 +400,47 @@ namespace VrOptimizer
                 {
                     if (PdhOpenQuery(null, IntPtr.Zero, out query) != 0 ||
                         PdhAddEnglishCounter(query, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out counter) != 0) { failed = true; return null; }
+                    if (PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Dedicated Usage", IntPtr.Zero, out memCounter) != 0) memCounter = IntPtr.Zero;
                     PdhCollectQueryData(query);
                     return new Dictionary<int, double>();   // первый замер — данных ещё нет
                 }
                 if (PdhCollectQueryData(query) != 0) return null;
-                int size = 0, count;
-                if (PdhGetFormattedCounterArray(counter, Format, ref size, out count, IntPtr.Zero) != MoreData || size <= 0) return new Dictionary<int, double>();
-                IntPtr mem = Marshal.AllocHGlobal(size);
-                try
+                var items = ReadArray(counter);
+                if (items == null) return null;
+                var engines = new Dictionary<int, Dictionary<string, double>>();
+                var total = new Dictionary<string, double>();   // блок видеокарты → сумма по всем процессам
+                foreach (var kv in items)
                 {
-                    if (PdhGetFormattedCounterArray(counter, Format, ref size, out count, mem) != 0) return null;
-                    var engines = new Dictionary<int, Dictionary<string, double>>();
-                    int item = IntPtr.Size + 16;   // PDH_FMT_COUNTERVALUE_ITEM_W: имя, статус, double
-                    for (int i = 0; i < count; i++)
-                    {
-                        IntPtr it = new IntPtr(mem.ToInt64() + (long)i * item);
-                        int status = Marshal.ReadInt32(it, IntPtr.Size);
-                        if (status != 0 && status != 1) continue;
-                        double v = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(it, IntPtr.Size + 8));
-                        var m = Inst.Match(Marshal.PtrToStringUni(Marshal.ReadIntPtr(it, 0)) ?? "");
-                        if (!m.Success) continue;
-                        int pid = int.Parse(m.Groups[1].Value);
-                        Dictionary<string, double> d;
-                        if (!engines.TryGetValue(pid, out d)) engines[pid] = d = new Dictionary<string, double>();
-                        double was;
-                        d.TryGetValue(m.Groups[2].Value, out was);
-                        d[m.Groups[2].Value] = was + v;
-                    }
-                    // как в диспетчере задач: загрузка самого занятого блока видеокарты
-                    return engines.ToDictionary(kv => kv.Key, kv => Math.Min(100, kv.Value.Values.Max()));
+                    var m = Inst.Match(kv.Key);
+                    if (!m.Success) continue;
+                    int pid = int.Parse(m.Groups[1].Value);
+                    string eng = m.Groups[2].Value;
+                    Dictionary<string, double> d;
+                    if (!engines.TryGetValue(pid, out d)) engines[pid] = d = new Dictionary<string, double>();
+                    double was;
+                    d.TryGetValue(eng, out was);
+                    d[eng] = was + kv.Value;
+                    total.TryGetValue(eng, out was);
+                    total[eng] = was + kv.Value;
                 }
-                finally { Marshal.FreeHGlobal(mem); }
+                var util = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in total)
+                {
+                    var lm = Luid.Match(kv.Key);
+                    if (!lm.Success) continue;
+                    double was;
+                    util[lm.Value] = Math.Min(100, Math.Max(util.TryGetValue(lm.Value, out was) ? was : 0, kv.Value));
+                }
+                var vram = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                if (memCounter != IntPtr.Zero)
+                    foreach (var kv in ReadArray(memCounter) ?? new List<KeyValuePair<string, double>>())
+                    {
+                        var lm = Luid.Match(kv.Key);
+                        if (lm.Success) { double was; vram[lm.Value] = (vram.TryGetValue(lm.Value, out was) ? was : 0) + kv.Value / 1048576.0; }
+                    }
+                lock (Totals) { UtilByLuid = util; VramByLuid = vram; }
+                // как в диспетчере задач: загрузка самого занятого блока видеокарты
+                return engines.ToDictionary(kv => kv.Key, kv => Math.Min(100, kv.Value.Values.Max()));
             }
             catch { failed = true; return null; }
         }
@@ -387,7 +518,15 @@ namespace VrOptimizer
                 var s = new MonSnapshot();
                 double now = sw.Elapsed.TotalSeconds, dt = Math.Max(0.2, now - lastT);
                 lastT = now;
-                try { s.Gpu = NvSmi.QueryOnce(); } catch { }
+                // Видеокарта: NVIDIA — через nvidia-smi; AMD, Intel (или нет nvidia-smi) — данные от самой Windows
+                if (GpuVendor.Main != "amd" && GpuVendor.Main != "intel") { try { s.Gpu = NvSmi.QueryOnce(); } catch { } }
+                bool viaWindows = !s.Gpu.Ok;
+                Dictionary<int, double> eng = null;
+                if (viaWindows)
+                {
+                    try { eng = GpuEngines.Sample(); } catch { }
+                    try { s.Gpu = D3dGpu.Sample(); } catch { }
+                }
 
                 // Процессор: общая загрузка (как в Диспетчере задач)
                 try
@@ -475,7 +614,7 @@ namespace VrOptimizer
                 // Процессы — как в диспетчере задач (только пока открыт «Мониторинг»), раз в 2 секунды
                 if (WantProcs && (tick % 2 == 0 || latest.Procs.Count == 0))
                 {
-                    try { s.Procs = ProcSampler.Sample(GpuEngines.Sample()) ?? latest.Procs; }
+                    try { s.Procs = ProcSampler.Sample(viaWindows ? eng : GpuEngines.Sample()) ?? latest.Procs; }
                     catch { s.Procs = latest.Procs; }
                 }
                 else s.Procs = WantProcs ? latest.Procs : new List<ProcRow>();

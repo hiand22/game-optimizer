@@ -226,9 +226,11 @@ namespace VrOptimizer
                 case "fps":
                     return new[] {
                         "Пресет «Низкие» или «Средние»: тени, эффекты и постобработка — низко" + (level >= 2 ? ", текстуры — высокие (видеопамяти хватает)." : ", текстуры — средние."),
-                        "V-Sync — выкл. NVIDIA Reflex — «Вкл + ускорение» (если есть в игре). Сглаживание — минимальное.",
-                        level >= 2 ? "DLSS — «Качество» или выкл: FPS и так высокий, а без него меньше задержка." : "DLSS — «Баланс» или «Производительность»: это главный источник FPS.",
-                        "Если монитор с G-SYNC — ограничь FPS чуть ниже его частоты (например 141 для 144 Гц)."
+                        GpuVendor.V("V-Sync — выкл. NVIDIA Reflex — «Вкл + ускорение» (если есть в игре). Сглаживание — минимальное.",
+                                    "V-Sync — выкл. AMD Anti-Lag 2 — вкл (если есть в игре), иначе Radeon Anti-Lag в AMD Software. Сглаживание — минимальное."),
+                        level >= 2 ? Up("DLSS — «Качество» или выкл: FPS и так высокий, а без него меньше задержка.") : Up("DLSS — «Баланс» или «Производительность»: это главный источник FPS."),
+                        GpuVendor.V("Если монитор с G-SYNC — ограничь FPS чуть ниже его частоты (например 141 для 144 Гц).",
+                                    "Если монитор с FreeSync — ограничь FPS чуть ниже его частоты (например 141 для 144 Гц).")
                     };
                 case "vr":
                     if (level >= 2) return new[] {
@@ -246,13 +248,14 @@ namespace VrOptimizer
                     };
                 default:
                     if (level >= 3) return new[] {
-                        "Пресет «Ультра», трассировка лучей — вкл. DLSS «Качество» или DLAA. Разрешение 1440p–4K.",
-                        "Frame Generation — если в тяжёлых сценах FPS ниже 60."
+                        Up("Пресет «Ультра», трассировка лучей — вкл. DLSS «Качество» или DLAA. Разрешение 1440p–4K."),
+                        GpuVendor.V("Frame Generation — если в тяжёлых сценах FPS ниже 60.",
+                                    "Frame Generation (FSR) или AMD Fluid Motion Frames — если в тяжёлых сценах FPS ниже 60.")
                     };
                     if (level == 2) return new[] {
-                        "Пресет «Высокие» или «Ультра», DLSS «Качество». Разрешение 1440p.",
-                        "Трассировка лучей — можно, с DLSS «Баланс». Тяжёлый path tracing (например в Cyberpunk 2077) — с DLSS «Производительность» и Frame Generation.",
-                        "Если FPS выше 100 — попробуй DLAA вместо DLSS: картинка станет ещё чётче."
+                        Up("Пресет «Высокие» или «Ультра», DLSS «Качество». Разрешение 1440p."),
+                        Up("Трассировка лучей — можно, с DLSS «Баланс». Тяжёлый path tracing (например в Cyberpunk 2077) — с DLSS «Производительность» и Frame Generation."),
+                        Up("Если FPS выше 100 — попробуй DLAA вместо DLSS: картинка станет ещё чётче.")
                     };
                     if (level == 1) return new[] {
                         "Пресет «Высокие», трассировка лучей — выкл. DLSS/FSR «Баланс». Разрешение 1080p–1440p.",
@@ -263,6 +266,14 @@ namespace VrOptimizer
                         "Закрывай браузер и лишние программы перед игрой — раздел «Перед игрой»."
                     };
             }
+        }
+
+        // Видеокарта AMD: DLSS → FSR (на RX 9000 — FSR 4), DLAA → FSR Native AA
+        static string Up(string s)
+        {
+            if (!GpuVendor.IsAmd) return s;
+            string fsr = AmdGpu.Gen >= 4 ? "FSR 4" : "FSR";
+            return s.Replace("DLAA вместо DLSS", "FSR Native AA вместо апскейла").Replace("DLAA", "FSR Native AA").Replace("DLSS", fsr);
         }
 
         public static void ShowAdvice()

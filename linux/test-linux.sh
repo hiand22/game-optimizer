@@ -129,6 +129,29 @@ run --restore >/dev/null
 check "C restore: charge 100" "[ \"\$(cat $R/sys/class/power_supply/BAT0/charge_control_end_threshold)\" = 100 ]"
 check "C restore: gpu 250" "[ \"\$(cat $R/nv_limit)\" = 250 ]"
 
+# ---- F: видеокарта AMD (amdgpu, лимит мощности в микроваттах), NVIDIA нет
+R="$TMP/f"; make_root "$R" amd noppd
+printf '#!/usr/bin/env bash\nexit 9\n' > "$R/bin/nvidia-smi"   # nvidia-smi есть, но NVIDIA нет
+H="$R/sys/class/drm/card1/device/hwmon/hwmon3"
+mkdir -p "$H" "$R/sys/class/drm/card1-DP-1" "$R/sys/class/drm/card0/device"
+echo 0x8086 > "$R/sys/class/drm/card0/device/vendor"   # встроенная Intel — пропускается
+echo 0x1002 > "$R/sys/class/drm/card1/device/vendor"
+echo "AMD Radeon RX 7800 XT" > "$R/sys/class/drm/card1/device/product_name"
+echo 263000000 > "$H/power1_cap"; echo 263000000 > "$H/power1_cap_default"; echo 300000000 > "$H/power1_cap_max"; echo 150000000 > "$H/power1_cap_min"
+echo 45000 > "$H/temp1_input"
+out="$(run --status)"
+check "F status: AMD card shown" "echo \"\$out\" | grep -q 'AMD Radeon RX 7800 XT · 263 Вт (заводская 263, можно 150–300) · 45 °C'"
+run --game >/dev/null
+check "F game: AMD power at max 300 W" "[ \"\$(cat $H/power1_cap)\" = 300000000 ]"
+run --quiet >/dev/null
+check "F quiet: AMD power 80% = 210 W" "[ \"\$(cat $H/power1_cap)\" = 210000000 ]"
+run --gpu-power 999 >/dev/null; rc=$?
+check "F gpu 999 W: rejected" "[ $rc -ne 0 ] && [ \"\$(cat $H/power1_cap)\" = 210000000 ]"
+run --gpu-power 250 >/dev/null; rc=$?
+check "F gpu 250 W: ok" "[ $rc -eq 0 ] && [ \"\$(cat $H/power1_cap)\" = 250000000 ]"
+run --restore >/dev/null
+check "F restore: AMD power exact (263000000)" "[ \"\$(cat $H/power1_cap)\" = 263000000 ]"
+
 # ---- D: языки, справка, меню
 for l in ru uk en; do
   out="$(run --status --lang $l)"

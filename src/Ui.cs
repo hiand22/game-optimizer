@@ -34,6 +34,7 @@ namespace VrOptimizer
                 if (args[i] == "--wait-pid" && next != null) int.TryParse(next, out waitPid);
                 if (args[i] == "--pretend-version") Updater.VersionOverride = next;
                 if (args[i] == "--online-update-test") onlineTest = next;
+                if (args[i] == "--pretend-gpu" && (next == "amd" || next == "nvidia" || next == "intel" || next == "none")) GpuVendor.Pretend = next;   // снимки раздела «AMD» без AMD
                 if (args[i] == "--pretend-laptop" && next != null && System.Text.RegularExpressions.Regex.IsMatch(next, "^[a-z]{2,10}$")) Laptop.Pretend = next;   // снимки раздела «Ноутбук» без ноутбука
             }
             bool elevated = args.Contains("--elevated");
@@ -637,7 +638,8 @@ namespace VrOptimizer
             AddNav(side, Glyph.Game, "Перед игрой", "prep");
             AddNav(side, Glyph.List, "Профили игр", "profiles");
             AddNav(side, Glyph.Memory, "Память", "memory");
-            AddNav(side, Glyph.Display, "NVIDIA", "nvidia");
+            if (GpuVendor.ShowNvidia) AddNav(side, Glyph.Display, "NVIDIA", "nvidia");   // у кого какая видеокарта — тот раздел и видно
+            if (GpuVendor.IsAmd) AddNav(side, Glyph.Display, "AMD", "amd");
             AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");
             if (Laptop.IsLaptop) AddNav(side, Glyph.Laptop, "Ноутбук", "laptop");
             AddNav(side, Glyph.View, "VR", "vr");
@@ -1050,7 +1052,17 @@ namespace VrOptimizer
             var g = s.Gpu;
             gpuCard.Title = g.Ok ? g.Name : "Видеокарта";
             gpuCard.Value = g.Ok ? N0(g.Temp, " °C") + "   ·   " + N0(g.Util, " %") : "нет данных";
-            gpuCard.Sub = g.Ok ? (g.Throttle.Count > 0 ? "Сбрасывает частоты: " + string.Join(", ", g.Throttle) : "Температура · загрузка. Частоты не ограничены.") : "Подробности есть только для видеокарт NVIDIA (через утилиту nvidia-smi).";
+            gpuCard.Sub = !g.Ok ? (GpuVendor.IsAmd ? "Windows не отдаёт данные видеокарты — обнови драйвер AMD." : "Подробности есть только для видеокарт NVIDIA (через утилиту nvidia-smi).")
+                : g.Source == "windows" ? (GpuVendor.IsAmd ? "Данные Windows. Подробнее — оверлей AMD: Ctrl+Shift+O." : "Данные Windows, как в Диспетчере задач.")
+                : g.Throttle.Count > 0 ? "Сбрасывает частоты: " + string.Join(", ", g.Throttle) : "Температура · загрузка. Частоты не ограничены.";
+            if (g.Ok && g.Source == "windows")   // AMD, Intel: Windows даёт меньше подробностей — показываем только то, что есть
+                gpuCard.Details = new List<string[]> {
+                    new[] { "Видеопамять", N1(g.VramUsedMB / 1024, "") + (double.IsNaN(g.VramTotalMB) ? " ГБ" : " из " + N1(g.VramTotalMB / 1024, " ГБ")) },
+                    new[] { "Частота памяти", N0(g.MemMHz, " МГц") },
+                    new[] { "Вентилятор", double.IsNaN(g.FanRpm) ? "—" : g.FanRpm.ToString("0") + " об/мин" },
+                    new[] { "Максимум", N0(SysMonitor.PeakGpuTemp, " °C") + " · " + N0(SysMonitor.PeakGpuUtil, " %") }
+                };
+            else
             gpuCard.Details = new List<string[]> {
                 new[] { "Ядро", N0(g.CoreMHz, " МГц") + " из " + N0(g.MaxCoreMHz, "") },
                 new[] { "Память", N0(g.MemMHz, " МГц") },
@@ -1157,7 +1169,8 @@ namespace VrOptimizer
             AddTile("prep", Glyph.Game, "Перед игрой", "Закрыть лишнее и ускорить VR");
             AddTile("profiles", Glyph.List, "Профили игр", "Настройки под каждую игру");
             AddTile("memory", Glyph.Memory, "Память", "Автозагрузка, фоновые службы, частота ОЗУ");
-            AddTile("nvidia", Glyph.Display, "NVIDIA", "Настройки драйвера и DLSS");
+            if (GpuVendor.ShowNvidia) AddTile("nvidia", Glyph.Display, "NVIDIA", "Настройки драйвера и DLSS");
+            if (GpuVendor.IsAmd) AddTile("amd", Glyph.Display, "AMD", "AMD Software, FSR и другие технологии");
             AddTile("oc", Glyph.Power, "Разгон и охлаждение", "Режимы, разгон, вентиляторы");
             if (Laptop.IsLaptop) AddTile("laptop", Glyph.Laptop, "Ноутбук", "Режим, батарея, частота экрана");
             AddTile("vr", Glyph.View, "VR", "Шлем, сеть и VR-программы");
@@ -1280,6 +1293,24 @@ namespace VrOptimizer
                     Btn("Открыть настройки…", true, StartNvidia))
             };
 
+            // AMD: показывается вместо NVIDIA, если главная видеокарта — Radeon
+            if (GpuVendor.IsAmd)
+            {
+                pageTitles["amd"] = "AMD";
+                pages["amd"] = new Control[] {
+                    new SettingRow(Glyph.Display, AmdGpu.ShortName, AmdGpu.Summary(),
+                        Btn("Открыть AMD Software", true, delegate { string e = AmdGpu.OpenSoftware(); if (e != null) ShowMsg(e); })),
+                    new SettingRow(Glyph.Game, "Что включить в AMD Software",
+                        "Anti-Lag, Chill, Boost, Image Sharpening, FreeSync и генерация кадров — что включить для обычных, соревновательных игр и VR. Ничего не меняет.",
+                        Btn("Показать", false, delegate { Busy(delegate { ClearOut(); AmdGpu.ShowSettings(); }); })),
+                    new SettingRow(Glyph.Speed, "Технологии AMD",
+                        "FSR 4, FSR 3, Fluid Motion Frames, Super Resolution, HYPR-RX, Anti-Lag 2, Smart Access Memory — что есть у твоей видеокарты и где включается.",
+                        Btn("Показать", false, delegate { Busy(delegate { ClearOut(); AmdGpu.ShowTech(); }); })),
+                    new SettingRow(Glyph.Power, "Разгон и андервольтинг",
+                        "У AMD это делает сам драйвер: AMD Software → «Производительность» → «Настройка» → «Автоматический разгон GPU» или «Андервольтинг GPU». Это безопасно и сбрасывается кнопкой «Сбросить».", null)
+                };
+            }
+
             // Настройки: язык интерфейса
             var langBox = new NoWheelCombo { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(200) };
             Native.DarkControl(langBox, "DarkMode_CFD");
@@ -1382,6 +1413,12 @@ namespace VrOptimizer
                     int nvCount = groups.Count(x => x.StartsWith("nv:"));
                     string gpu = null;
                     try { gpu = Info.GetGpus().Where(x => !x.Integrated && !x.Basic).Select(x => x.Name).FirstOrDefault(); } catch { }
+                    if (GpuVendor.IsAmd)
+                    {
+                        string av = AmdGpu.SoftwareVersion();
+                        put("amd", ShortGpu(AmdGpu.Name) + " · " + (av != null ? "AMD Software " + av : AmdGpu.SoftwareInstalled ? "AMD Software" : "AMD Software не найден"),
+                            av != null || AmdGpu.SoftwareInstalled ? Theme.TextSecondary : Ui.Hex("#FCE100"));
+                    }
                     if (!NvDrsSession.Available) put("nvidia", "Видеокарта NVIDIA не найдена", Theme.TextDim);
                     else put("nvidia", (gpu != null ? ShortGpu(gpu) + " · " : "") + (nvCount > 0 ? "изменено настроек: " + nvCount : "всё по умолчанию драйвера"),
                         nvCount > 0 ? Good : Theme.TextDim);
@@ -1670,15 +1707,25 @@ namespace VrOptimizer
 
             var p = OcPresets.For(Nvml.Name);
             string now;
-            if (!NvDrsSession.Available) now = "Видеокарта NVIDIA не найдена — разгон недоступен.";
+            if (GpuVendor.IsAmd)
+            {
+                ocRow.Description = AmdGpu.ShortName + ": разгон, андервольтинг, мощность и вентиляторы у AMD делает сам драйвер — AMD Software → «Производительность» → «Настройка». " +
+                                    "«Разогнать автоматически» откроет его.";
+                ocRow.Invalidate();
+                now = null;
+            }
+            else if (!NvDrsSession.Available) now = "Видеокарта NVIDIA не найдена — разгон недоступен.";
             else if (tuneOc == null) now = "Читаю текущий разгон…";
             else if (!tuneOc.Ok) now = "Не получилось прочитать разгон: " + tuneOc.Error + ".";
             else if (Math.Abs(tuneOc.CoreMHz) < 1 && Math.Abs(tuneOc.MemMHz) < 1) now = "Сейчас: заводские частоты, разгона нет.";
             else now = string.Format("Сейчас: ядро {0:+0;-0;0} МГц, память {1:+0;-0;0} МГц.", tuneOc.CoreMHz, tuneOc.MemMHz);
             string back = tuneOc != null && tuneOc.Ok && Math.Abs(tuneOc.CoreMHz) < 1 && Math.Abs(tuneOc.MemMHz) < 1 && (Tuning.OcCore != 0 || Tuning.OcMem != 0)
                 ? string.Format("\nПосле перезагрузки разгон сбросился (был ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц) — «Разогнать автоматически» вернёт его.", Tuning.OcCore, Tuning.OcMem) : "";
-            ocRow.Description = now + " " + p.Family + " обычно держит " + p.Typical + " (по отзывам владельцев)." + back;
-            ocRow.Invalidate();
+            if (now != null)
+            {
+                ocRow.Description = now + " " + p.Family + " обычно держит " + p.Typical + " (по отзывам владельцев)." + back;
+                ocRow.Invalidate();
+            }
 
             string cpu = CpuInfo.Name;
             cpuRow.Title = string.IsNullOrEmpty(cpu) ? "Процессор" : "Процессор: " + cpu.Replace("(R)", "").Replace("(TM)", "").Replace("  ", " ");
@@ -1716,6 +1763,15 @@ namespace VrOptimizer
 
         void StartAutoOc()
         {
+            if (GpuVendor.IsAmd)
+            {
+                if (AskYesNo(AmdGpu.ShortName + ": у AMD разгоном занимается сам драйвер.\n\nAMD Software → «Производительность» → «Настройка» → «Автоматический разгон GPU» (больше FPS) или «Андервольтинг GPU» (тише и холоднее). AMD проверяет стабильность сам, «Сбросить» вернёт заводское.\n\nОткрыть AMD Software?"))
+                {
+                    string e = AmdGpu.OpenSoftware();
+                    if (e != null) ShowMsg(e);
+                }
+                return;
+            }
             if (!NvDrsSession.Available) { ShowMsg("Видеокарта NVIDIA не найдена — разгонять нечего."); return; }
             if (!TuneAllowed()) return;
             GpuOcInfo oc = null;
@@ -2175,6 +2231,11 @@ namespace VrOptimizer
                 fanT("quiet", 40), fanT("quiet", 60), fanT("quiet", 70), fanT("quiet", 79), fanT("quiet", 81), fanT("quiet", 86),
                 fanT("turbo", 40), fanT("turbo", 65), fanT("turbo", 76), fanT("fixed", 60), fanT("fixed", 82), fanT("fixed", 90), fanT("quiet", double.NaN)));
             foreach (var m in Tuning.Modes) sb.AppendLine("mode " + m + ": " + Tuning.Describe(m));
+            sb.AppendLine("gpu vendor: main=" + GpuVendor.Main + " (" + (GpuVendor.MainGpu != null ? GpuVendor.MainGpu.Name : "-") + ") showNvidia=" + GpuVendor.ShowNvidia + " isAmd=" + GpuVendor.IsAmd);
+            GpuEngines.Sample(); Util.Wait(1.1); GpuEngines.Sample();
+            var d3 = D3dGpu.Sample();
+            sb.AppendLine(string.Format("gpu via windows: ok={0} name={1} temp={2} util={3:0.#} vram={4:0}/{5:0} MB memMHz={6:0} | adapters: {7}", d3.Ok, d3.Name, d3.Temp, d3.Util, d3.VramUsedMB, d3.VramTotalMB, d3.MemMHz,
+                string.Join("; ", D3dGpu.Read().Select(x => x.Name + " " + x.Luid + " t=" + x.Temp + " fan=" + x.FanRpm))));
             sb.AppendLine(string.Format("laptop: isLaptop={0} vendor={1} title='{2}' battery={3} onAc={4} pct={5} modeVia={6} chargeLimit={7} hybrid={8} hz={9} rates=[{10}] asusAcpi={11}",
                 Laptop.IsLaptop, Laptop.Vendor, Laptop.Title, Laptop.HasBattery, Laptop.OnAc, Laptop.BatteryPct, Laptop.IsLaptop ? Laptop.ModeVia : "-",
                 Laptop.IsLaptop && Laptop.HasChargeLimit, Laptop.Hybrid(), ScreenHz.Current(), string.Join(",", ScreenHz.Rates()), AsusAcpi.Available));
@@ -2226,6 +2287,7 @@ namespace VrOptimizer
             sb.AppendLine("--- RAM ---"); sb.Append(capture(Ram.ShowInfo));
             sb.AppendLine("--- OC STATUS ---"); sb.Append(capture(Overclock.ShowStatus));
             sb.AppendLine("--- PROFILE ADVICE ---"); sb.Append(capture(Profiles.ShowAdvice));
+            sb.AppendLine("--- AMD GUIDE (" + AmdGpu.Name + ", gen " + AmdGpu.Gen + ") ---"); sb.Append(capture(AmdGpu.ShowSettings)); sb.Append(capture(AmdGpu.ShowTech));
             sb.AppendLine("--- REAL BACKUP (read-only) ---");
             var bk = Backup.Load();
             foreach (var g in bk.Groups()) sb.AppendLine(g + " = " + bk.GroupTitle(g));
@@ -2281,7 +2343,9 @@ namespace VrOptimizer
             Show();
             Application.DoEvents();
             GamesReady(Profiles.FindGames(), Profiles.GetTier(), false);
-            var shotKeys = new List<string> { "home", "monitor", "boost", "prep", "profiles", "memory", "nvidia", "oc", "vr", "restore", "settings" };
+            var shotKeys = new List<string> { "home", "monitor", "boost", "prep", "profiles", "memory", "oc", "vr", "restore", "settings" };
+            if (GpuVendor.ShowNvidia) shotKeys.Insert(shotKeys.IndexOf("oc"), "nvidia");
+            if (GpuVendor.IsAmd) shotKeys.Insert(shotKeys.IndexOf("oc"), "amd");
             if (Laptop.IsLaptop) shotKeys.Insert(shotKeys.IndexOf("oc") + 1, "laptop");
             foreach (var key in shotKeys)
             {
@@ -2441,6 +2505,18 @@ namespace VrOptimizer
                 check(BitConverter.ToString(AsusAcpi.Packet(0x53564544, AsusAcpi.BatteryLimit, 80)) == "44-45-56-53-08-00-00-00-57-00-12-00-50-00-00-00", "ASUS packet: DEVS battery limit 80");
                 check(AsusAcpi.ModeValue("balance", false) == 0 && AsusAcpi.ModeValue("turbo", false) == 1 && AsusAcpi.ModeValue("quiet", false) == 2 &&
                       AsusAcpi.ModeValue("turbo", true) == 2 && AsusAcpi.ModeValue("quiet", true) == 1 && AsusAcpi.ModeValue("balance", true) == 0, "ASUS mode values (ROG and Vivobook)");
+                check(GpuVendor.Of("NVIDIA GeForce RTX 5070") == "nvidia" && GpuVendor.Of("AMD Radeon RX 7800 XT") == "amd" && GpuVendor.Of("AMD Radeon(TM) 780M Graphics") == "amd" &&
+                      GpuVendor.Of("Intel(R) Arc(TM) B580 Graphics") == "intel" && GpuVendor.Of("Microsoft Basic Display Adapter") == "", "GPU vendor by name");
+                Func<string, bool, double, GpuInfo> gi = (n, integ, vr) => new GpuInfo { Name = n, Integrated = integ, VramGB = vr, Basic = n.Contains("Basic Display") };
+                Func<GpuInfo, string> vend = x => x == null ? "" : GpuVendor.Of(x.Name);
+                check(vend(GpuVendor.Pick(new List<GpuInfo> { gi("AMD Radeon 780M Graphics", true, 0.5), gi("NVIDIA GeForce RTX 4060 Laptop GPU", false, 8) })) == "nvidia" &&
+                      vend(GpuVendor.Pick(new List<GpuInfo> { gi("Intel(R) UHD Graphics 770", true, 0.1), gi("AMD Radeon RX 7800 XT", false, 16) })) == "amd" &&
+                      vend(GpuVendor.Pick(new List<GpuInfo> { gi("AMD Radeon(TM) Graphics", true, 0.5) })) == "amd" &&
+                      vend(GpuVendor.Pick(new List<GpuInfo> { gi("AMD Radeon 680M", true, 0.5), gi("Microsoft Basic Display Adapter", false, 0) })) == "amd",
+                      "main GPU: discrete wins over built-in (AMD iGPU + NVIDIA → NVIDIA)");
+                check(AmdGpu.Generation("AMD Radeon RX 9070 XT") == 4 && AmdGpu.Generation("AMD Radeon RX 7900 XTX") == 3 && AmdGpu.Generation("AMD Radeon RX 7600M XT") == 3 &&
+                      AmdGpu.Generation("AMD Radeon RX 6700 XT") == 2 && AmdGpu.Generation("AMD Radeon RX 5700 XT") == 1 && AmdGpu.Generation("Radeon RX 580 Series") == 0 &&
+                      AmdGpu.Generation("AMD Radeon 780M Graphics") == 3 && AmdGpu.Generation("AMD Radeon(TM) 680M") == 2 && AmdGpu.Generation("AMD Radeon 8060S Graphics") == 3, "AMD generation by name");
                 check(ScreenHz.Pick60(new List<int> { 60, 120, 165 }) == 60 && ScreenHz.Pick60(new List<int> { 48, 144 }) == 48 && ScreenHz.Pick60(new List<int> { 40, 75, 144 }) == 75 &&
                       ScreenHz.Pick60(new List<int>()) == 0, "battery refresh rate pick");
                 check(Laptop.IsGameExe("Cyberpunk2077.exe") && Laptop.IsGameExe("eldenring.exe") && !Laptop.IsGameExe("unins000.exe") && !Laptop.IsGameExe("UnityCrashHandler64.exe") &&

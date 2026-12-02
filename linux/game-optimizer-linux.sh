@@ -6,7 +6,7 @@
 #          bash game-optimizer-linux.sh --help          — все команды
 #
 # Что меняет (только до перезагрузки, кроме профиля power-profiles-daemon и лимита заряда):
-# профиль питания / режим ноутбука, режим частоты процессора, CPU Boost, мощность NVIDIA,
+# профиль питания / режим ноутбука, режим частоты процессора, CPU Boost, мощность NVIDIA или AMD,
 # vm.max_map_count, split lock mitigation, лимит заряда батареи. Всё, что было до программы,
 # запоминается в /var/lib/game-optimizer/backup.conf и возвращается пунктом «Вернуть как было».
 
@@ -39,7 +39,7 @@ RU=(
  [pnone]="профиль питания не найден"
  [gpu]="Видеокарта: %s"
  [gpupw]="%s Вт (заводская %s, можно %s–%s)"
- [gpunone]="NVIDIA не найдена"
+ [gpunone]="видеокарта NVIDIA или AMD не найдена"
  [bat]="Батарея:    %s%% (%s)"
  [batlim]="заряд до %s%%"
  [s_Charging]="заряжается"
@@ -52,7 +52,7 @@ RU=(
  [changed]="Программа меняла настройки — пункт 6 вернёт их."
  [m1]="1) Игровой режим — максимум производительности"
  [m2]="2) Тихий режим — тише и холоднее"
- [m3]="3) Мощность видеокарты NVIDIA…"
+ [m3]="3) Мощность видеокарты…"
  [m4]="4) Лимит заряда батареи…"
  [m5]="5) Советы для игр на Linux"
  [m6]="6) Вернуть как было"
@@ -100,7 +100,7 @@ RU=(
   --status           что сейчас включено
   --game             игровой режим: максимум производительности
   --quiet            тихий режим: тише и холоднее
-  --gpu-power ВАТТ   мощность видеокарты NVIDIA
+  --gpu-power ВАТТ   мощность видеокарты NVIDIA или AMD
   --charge-limit N   заряжать батарею до N %% (50–100)
   --restore          вернуть как было
   --lang ru|uk|en    язык
@@ -120,7 +120,7 @@ UK=(
  [pnone]="профіль живлення не знайдено"
  [gpu]="Відеокарта: %s"
  [gpupw]="%s Вт (заводська %s, можна %s–%s)"
- [gpunone]="NVIDIA не знайдено"
+ [gpunone]="відеокарту NVIDIA або AMD не знайдено"
  [bat]="Батарея:    %s%% (%s)"
  [batlim]="заряд до %s%%"
  [s_Charging]="заряджається"
@@ -133,7 +133,7 @@ UK=(
  [changed]="Програма змінювала налаштування — пункт 6 поверне їх."
  [m1]="1) Ігровий режим — максимум продуктивності"
  [m2]="2) Тихий режим — тихіше й холодніше"
- [m3]="3) Потужність відеокарти NVIDIA…"
+ [m3]="3) Потужність відеокарти…"
  [m4]="4) Ліміт заряду батареї…"
  [m5]="5) Поради для ігор на Linux"
  [m6]="6) Повернути як було"
@@ -181,7 +181,7 @@ UK=(
   --status           що зараз увімкнено
   --game             ігровий режим: максимум продуктивності
   --quiet            тихий режим: тихіше й холодніше
-  --gpu-power ВАТТ   потужність відеокарти NVIDIA
+  --gpu-power ВАТТ   потужність відеокарти NVIDIA або AMD
   --charge-limit N   заряджати батарею до N %% (50–100)
   --restore          повернути як було
   --lang ru|uk|en    мова
@@ -201,7 +201,7 @@ EN=(
  [pnone]="no power profile found"
  [gpu]="GPU:      %s"
  [gpupw]="%s W (default %s, allowed %s–%s)"
- [gpunone]="no NVIDIA GPU found"
+ [gpunone]="no NVIDIA or AMD GPU found"
  [bat]="Battery:  %s%% (%s)"
  [batlim]="charge up to %s%%"
  [s_Charging]="charging"
@@ -214,7 +214,7 @@ EN=(
  [changed]="The app changed settings — option 6 restores them."
  [m1]="1) Gaming mode — maximum performance"
  [m2]="2) Quiet mode — quieter and cooler"
- [m3]="3) NVIDIA GPU power limit…"
+ [m3]="3) GPU power limit…"
  [m4]="4) Battery charge limit…"
  [m5]="5) Tips for gaming on Linux"
  [m6]="6) Restore"
@@ -262,7 +262,7 @@ EN=(
   --status           what is on now
   --game             gaming mode: maximum performance
   --quiet            quiet mode: quieter and cooler
-  --gpu-power WATTS  NVIDIA GPU power limit
+  --gpu-power WATTS  NVIDIA or AMD GPU power limit
   --charge-limit N   charge the battery up to N %% (50–100)
   --restore          restore
   --lang ru|uk|en    language
@@ -350,6 +350,32 @@ nv_set() {   # nv_set ВАТТ — печатает ошибку драйвер�
   return 1
 }
 
+# видеокарта AMD (драйвер amdgpu): лимит мощности в hwmon, в микроваттах
+AMD_HW=""; AMD_NAME=""; AMD_CUR=0; AMD_DEF=0; AMD_MIN=0; AMD_MAX=0; AMD_TEMP=0
+amd_read() {
+  local c h n
+  AMD_HW=""
+  for c in "$R"/sys/class/drm/card*; do
+    n="${c##*/}"; [[ "$n" =~ ^card[0-9]+$ ]] || continue
+    [ "$(rd "$c/device/vendor")" = "0x1002" ] || continue
+    for h in "$c"/device/hwmon/hwmon*; do
+      [ -e "$h/power1_cap" ] || continue
+      AMD_HW="$h"
+      AMD_NAME="$(rd "$c/device/product_name")"; AMD_NAME="${AMD_NAME:-AMD Radeon}"
+      AMD_CUR=$(( $(int "$(rd "$h/power1_cap")") / 1000000 ))
+      AMD_MAX=$(( $(int "$(rd "$h/power1_cap_max")") / 1000000 ))
+      AMD_MIN=$(( $(int "$(rd "$h/power1_cap_min")") / 1000000 ))
+      AMD_DEF=$(( $(int "$(rd "$h/power1_cap_default")") / 1000000 ))
+      [ "$AMD_DEF" -gt 0 ] || AMD_DEF=$AMD_CUR
+      AMD_TEMP=$(( $(int "$(rd "$h/temp1_input")") / 1000 ))
+      return 0
+    done
+  done
+  return 1
+}
+amd_can() { [ "$AMD_MAX" -gt 0 ] && [ "$AMD_MAX" -ge "$AMD_MIN" ]; }
+amd_set() { wr "$AMD_HW/power1_cap" $(( $1 * 1000000 )); }
+
 bat_dir() { local b; for b in "$PSUP"/BAT*; do [ -e "$b/capacity" ] && { echo "$b"; return 0; }; done; return 1; }
 
 # ---------------------------------------------------------------- запоминание «как было»
@@ -374,12 +400,20 @@ status() {
   elif [ -e "$PROFILE" ]; then p="$(msg pprof "$(rd "$PROFILE")")"
   else p="$(msg pnone)"; fi
   msg power "$p"; echo
+  local anygpu=0 s
   if nv_read; then
-    local s="$NV_NAME"
+    s="$NV_NAME"
     nv_can && s="$s · $(msg gpupw "$NV_CUR" "$NV_DEF" "$NV_MIN" "$NV_MAX")"
     [ "$NV_TEMP" -gt 0 ] 2>/dev/null && s="$s · $NV_TEMP °C"
-    msg gpu "$s"; echo
-  else msg gpu "$(msg gpunone)"; echo; fi
+    msg gpu "$s"; echo; anygpu=1
+  fi
+  if amd_read; then
+    s="$AMD_NAME"
+    amd_can && s="$s · $(msg gpupw "$AMD_CUR" "$AMD_DEF" "$AMD_MIN" "$AMD_MAX")"
+    [ "$AMD_TEMP" -gt 0 ] && s="$s · $AMD_TEMP °C"
+    msg gpu "$s"; echo; anygpu=1
+  fi
+  [ $anygpu = 1 ] || { msg gpu "$(msg gpunone)"; echo; }
   local bd
   if bd="$(bat_dir)"; then
     local st stt lim
@@ -443,6 +477,17 @@ apply_mode() {
       if err="$(nv_set "$w")"; then ok nvset "$w" "$NV_DEF"; else warn nvfail "$err"; fi
     else ok nvset "$w" "$NV_DEF"; fi
   fi
+  # видеокарта AMD — так же
+  if amd_read && amd_can; then
+    local aw
+    if [ "$mode" = game ]; then aw=$AMD_MAX; else aw=$(( AMD_DEF * 80 / 100 )); fi
+    [ "$aw" -lt "$AMD_MIN" ] && aw=$AMD_MIN
+    [ "$aw" -gt "$AMD_MAX" ] && aw=$AMD_MAX
+    if [ "$aw" != "$AMD_CUR" ]; then
+      bk_put amd_power_uw "$(rd "$AMD_HW/power1_cap")"
+      if amd_set "$aw"; then ok nvset "$aw" "$AMD_DEF"; else warn nvfail "power1_cap"; fi
+    else ok nvset "$aw" "$AMD_DEF"; fi
+  fi
 
   if [ "$mode" = game ]; then
     # vm.max_map_count — как в SteamOS; split lock mitigation — меньше подтормаживаний в играх через Proton
@@ -463,12 +508,17 @@ apply_mode() {
 
 set_gpu_power() {
   need_root || return 1
-  if ! nv_read; then warn gpunone; return 1; fi
-  if ! nv_can; then warn gpucant; return 1; fi
   local w="$1" err
-  if ! [[ "$w" =~ ^[0-9]+$ ]] || [ "$w" -lt "$NV_MIN" ] || [ "$w" -gt "$NV_MAX" ]; then warn gpubad "$NV_MIN" "$NV_MAX"; return 1; fi
-  bk_put nv_power "$NV_CUR"
-  if err="$(nv_set "$w")"; then ok nvset "$w" "$NV_DEF"; dim untilreboot; else warn nvfail "$err"; return 1; fi
+  if nv_read && nv_can; then
+    if ! [[ "$w" =~ ^[0-9]+$ ]] || [ "$w" -lt "$NV_MIN" ] || [ "$w" -gt "$NV_MAX" ]; then warn gpubad "$NV_MIN" "$NV_MAX"; return 1; fi
+    bk_put nv_power "$NV_CUR"
+    if err="$(nv_set "$w")"; then ok nvset "$w" "$NV_DEF"; dim untilreboot; else warn nvfail "$err"; return 1; fi
+  elif amd_read && amd_can; then
+    if ! [[ "$w" =~ ^[0-9]+$ ]] || [ "$w" -lt "$AMD_MIN" ] || [ "$w" -gt "$AMD_MAX" ]; then warn gpubad "$AMD_MIN" "$AMD_MAX"; return 1; fi
+    bk_put amd_power_uw "$(rd "$AMD_HW/power1_cap")"
+    if amd_set "$w"; then ok nvset "$w" "$AMD_DEF"; dim untilreboot; else warn nvfail "power1_cap"; return 1; fi
+  elif nv_read || amd_read; then warn gpucant; return 1
+  else warn gpunone; return 1; fi
 }
 
 set_charge() {
@@ -495,6 +545,7 @@ restore_all() {
   v="$(bk_get governor)";  if [[ "$v" =~ ^[a-z_]+$ ]]; then gov_set "$v" && ok back "scaling_governor" "$v"; fi
   v="$(bk_get boost)";     if [[ "$v" =~ ^[01]$ ]]; then boost_set "$v" && ok back "CPU Boost" "$v"; fi
   v="$(bk_get nv_power)";  if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ] && has nvidia-smi; then nv_set "$v" >/dev/null && ok back "NVIDIA power limit" "$v W"; fi
+  v="$(bk_get amd_power_uw)"; if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ] && amd_read; then wr "$AMD_HW/power1_cap" "$v" && ok back "AMD power limit" "$(( v / 1000000 )) W"; fi
   v="$(bk_get maxmap)";    if [[ "$v" =~ ^[0-9]+$ ]]; then wr "$MAXMAP" "$v" && ok back "vm.max_map_count" "$v"; fi
   v="$(bk_get splitlock)"; if [[ "$v" =~ ^[0-9]+$ ]]; then wr "$SPLITLOCK" "$v" && ok back "split_lock_mitigate" "$v"; fi
   if bd="$(bat_dir)"; then
@@ -530,10 +581,11 @@ menu() {
     case "$c" in
       1) apply_mode game; pause_ ;;
       2) apply_mode quiet; pause_ ;;
-      3) if nv_read && nv_can; then
-           printf '%s' "$(msg gpuask "$NV_MIN" "$NV_MAX" "$NV_DEF")"; local w; read -r w || w=""
-           [ -n "$w" ] && set_gpu_power "$w"
-         elif nv_read; then warn gpucant; else warn gpunone; fi
+      3) local w=""
+         if nv_read && nv_can; then printf '%s' "$(msg gpuask "$NV_MIN" "$NV_MAX" "$NV_DEF")"; read -r w || w=""
+         elif amd_read && amd_can; then printf '%s' "$(msg gpuask "$AMD_MIN" "$AMD_MAX" "$AMD_DEF")"; read -r w || w=""
+         elif nv_read || amd_read; then warn gpucant; else warn gpunone; fi
+         [ -n "$w" ] && set_gpu_power "$w"
          pause_ ;;
       4) printf '%s' "$(msg chask)"; local n; read -r n || n=""
          [ -n "$n" ] && set_charge "$n"

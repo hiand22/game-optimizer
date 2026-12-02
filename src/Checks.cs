@@ -82,6 +82,14 @@ namespace VrOptimizer
                     }
                 }
 
+                else if (GpuVendor.Of(main.Name) == "amd")
+                {
+                    string av = AmdGpu.SoftwareVersion();
+                    if (av != null) Log.Ok("AMD Software " + av + " установлен.");
+                    else if (!AmdGpu.SoftwareInstalled) Log.Warn("AMD Software (Adrenalin) не найден — без него нет Anti-Lag, FSR 4, Fluid Motion Frames и автоматического разгона. Скачай драйвер с сайта AMD.");
+                    Log.Tip("Раздел AMD подскажет, что включить в AMD Software для игр и VR, и какие технологии есть у " + AmdGpu.ShortName + ".");
+                }
+
                 if (igpus.Count > 0)
                 {
                     var vrExes = soft.SelectMany(s => s.Exes).ToList();
@@ -181,7 +189,9 @@ namespace VrOptimizer
             // --- Советы
             Log.Head("Советы для игр");
             Log.Tip("В самих играх в первую очередь снижай тени, сглаживание (MSAA) и дальность прорисовки — они сильнее всего влияют на FPS.");
-            Log.Tip("Если в игре есть DLSS — включай его в режиме «Качество»: FPS выше, картинка почти не хуже.");
+            Log.Tip(GpuVendor.V("Если в игре есть DLSS — включай его в режиме «Качество»: FPS выше, картинка почти не хуже.",
+                                AmdGpu.Gen >= 4 ? "Если в игре есть FSR — включай FSR 4 в режиме «Качество»: FPS выше, картинка почти не хуже."
+                                                : "Если в игре есть FSR — включай его в режиме «Качество»: FPS выше, картинка почти не хуже."));
             Log.Tip("Перед игрой загляни в раздел «Перед игрой» — закроет лишнее и освободит память.");
             if (soft.Count > 0) Log.Tip("Для VR — отдельная проверка и советы в разделе «VR».");
 
