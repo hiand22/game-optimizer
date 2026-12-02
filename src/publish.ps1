@@ -24,6 +24,8 @@ $tag = "v$version"
 # Такой выпуск уже есть?
 $null = & $gh release view $tag --repo $repo 2>&1
 if ($LASTEXITCODE -eq 0) { throw "Выпуск $tag уже есть на GitHub — подними номер в version.txt." }
+# Текущий главный выпуск — чтобы вернуть его, если новый забракует антивирус
+$prevTag = (& $gh api "repos/$repo/releases/latest" --jq .tag_name 2>$null | Out-String).Trim()
 
 # Подпись обновлений. Закрытый ключ — только на этом компьютере (в папке пользователя, зашифрован Windows для этой учётной
 # записи), открытый — src\update-key.txt, он попадает в программу. Без закрытого ключа подписать «обновление» нельзя —
@@ -50,6 +52,16 @@ $dist = Join-Path $root 'dist'
 if ($LASTEXITCODE -ne 0) { throw 'Сборка не удалась.' }
 $exe   = Join-Path $dist 'GameOptimizer.exe'
 $setup = Join-Path $dist 'GameOptimizer-Setup.exe'
+
+# Антивирус Windows (Defender) не должен считать сборку вирусом — иначе у людей обновление не поставится
+# (так было с 1.7.90: ложное срабатывание «Wacatac!ml»). Ругается — ничего не публикуем.
+. (Join-Path $src 'defender-check.ps1')
+foreach ($f in @($exe, $setup)) {
+    $verdict = Test-DefenderClean $f
+    if ($verdict -eq 'no-defender') { "Defender на этом компьютере недоступен — проверка пропущена."; continue }
+    if ($verdict -ne 'clean') { throw "Defender считает $([IO.Path]::GetFileName($f)) угрозой ($verdict) — выпуск отменён. Попробуй пересобрать позже или поменять сборку." }
+}
+"Defender: сборка чистая."
 $hash  = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $shash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 
@@ -95,4 +107,25 @@ $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
 & $gh release create $tag $setup $exe $linux --repo $repo --title "Game Optimizer $version" --notes-file $notesFile 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { throw 'Не получилось создать выпуск на GitHub.' }
+
+# После выпуска: скачать файлы так, как их скачают люди, и проверить Defender ещё раз — ложные срабатывания
+# бывают именно на файлах «из интернета» (так было с 1.7.90). Ругается — новый выпуск прячем, главным снова прежний.
+$chk = Join-Path $env:TEMP ("game-optimizer-postcheck-" + $version)
+Remove-Item -LiteralPath $chk -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Path $chk | Out-Null
+$bad = @()
+foreach ($n in @('GameOptimizer.exe', 'GameOptimizer-Setup.exe')) {
+    $f = Join-Path $chk $n
+    try { Invoke-WebRequest -Uri "https://github.com/$repo/releases/download/$tag/$n" -OutFile $f -UseBasicParsing } catch { $bad += "$n не скачался"; continue }
+    Start-Sleep -Seconds 5
+    $v = Test-DefenderClean $f
+    if ($v -ne 'clean' -and $v -ne 'no-defender') { $bad += "$n — $v" }
+}
+Remove-Item -LiteralPath $chk -Recurse -Force -ErrorAction SilentlyContinue
+if ($bad.Count -gt 0) {
+    & $gh release edit $tag --repo $repo --draft=true 2>&1 | Out-Null
+    if ($prevTag) { & $gh release edit $prevTag --repo $repo --draft=false --latest 2>&1 | Out-Null }
+    throw "После выпуска Defender ругается ($($bad -join '; ')). Выпуск $tag скрыт в черновики, главным снова $prevTag — программы его не увидят."
+}
+"Defender: файлы, скачанные с GitHub, чистые."
 "Готово: выпуск $tag опубликован (SHA256 $hash)."

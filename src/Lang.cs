@@ -718,6 +718,15 @@ namespace VrOptimizer
             new[] { "Частота памяти", "Частота пам'яті", "Memory clock" },
             new[] { "{0} об/мин", "{0} об/хв", "{0} RPM" },
 
+            // ---- без NVIDIA: встроенная графика Intel
+            new[] { "У встроенной графики Intel разгона нет.", "У вбудованої графіки Intel розгону немає.", "Intel integrated graphics can't be overclocked." },
+            new[] { "Для игр важнее играть от сети и включить режим «Турбо» выше.", "Для ігор важливіше грати від мережі та ввімкнути режим «Турбо» вище.", "For games it matters more to play plugged in and turn on «Turbo» mode above." },
+            new[] { "Для игр важнее играть от сети и включить режим «Турбо».", "Для ігор важливіше грати від мережі та ввімкнути режим «Турбо».", "For games it matters more to play plugged in and turn on «Turbo» mode." },
+            new[] { "У встроенной графики Intel разгона нет — показывать нечего.", "У вбудованої графіки Intel розгону немає — показувати нічого.", "Intel integrated graphics can't be overclocked — nothing to show." },
+            new[] { "У AMD частоты и разгон видны в AMD Software → «Производительность» → «Настройка».", "В AMD частоти й розгін видно в AMD Software → «Продуктивність» → «Налаштування».", "On AMD, clocks and overclocking are in AMD Software → «Performance» → «Tuning»." },
+            new[] { "Видеокарта NVIDIA не найдена — разгон недоступен.", "Відеокарту NVIDIA не знайдено — розгін недоступний.", "No NVIDIA GPU found — overclocking unavailable." },
+            new[] { "загрузка за минуту", "завантаження за хвилину", "load over a minute" },
+
             // ---- переезд в Program Files из «Настроек»
             new[] { "Перенести в Program Files", "Перенести в Program Files", "Move to Program Files" },
             new[] { "Перенести", "Перенести", "Move" },

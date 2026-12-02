@@ -1,1 +1,2 @@
 DLSS 5: the NVIDIA section now explains why it can't officially be turned on in other games and why fan-made mods are risky — viruses in fake copies, flickering and bans in online games with anti-cheat.
+Laptops with Intel graphics: «Overclock and cooling» clearly says integrated graphics can't be overclocked; «Monitoring» no longer shows «0 °C», and when Windows doesn't know the temperature the graph shows load instead.

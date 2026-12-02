@@ -1087,7 +1087,7 @@ namespace VrOptimizer
                     new[] { "Видеопамять", N1(g.VramUsedMB / 1024, "") + (double.IsNaN(g.VramTotalMB) ? " ГБ" : " из " + N1(g.VramTotalMB / 1024, " ГБ")) },
                     new[] { "Частота памяти", N0(g.MemMHz, " МГц") },
                     new[] { "Вентилятор", double.IsNaN(g.FanRpm) ? "—" : g.FanRpm.ToString("0") + " об/мин" },
-                    new[] { "Максимум", N0(SysMonitor.PeakGpuTemp, " °C") + " · " + N0(SysMonitor.PeakGpuUtil, " %") }
+                    new[] { "Максимум", (SysMonitor.PeakGpuTemp > 0 ? N0(SysMonitor.PeakGpuTemp, " °C") + " · " : "") + N0(SysMonitor.PeakGpuUtil, " %") }
                 };
             else
             gpuCard.Details = new List<string[]> {
@@ -1101,9 +1101,11 @@ namespace VrOptimizer
                 new[] { "Загрузка памяти", N0(g.MemUtil, " %") },
                 new[] { "Максимум", N0(SysMonitor.PeakGpuTemp, " °C") + " · " + N0(SysMonitor.PeakGpuUtil, " %") + " · " + N0(SysMonitor.PeakGpuPower, " Вт") }
             };
-            gpuCard.Graph = SysMonitor.Hist(SysMonitor.HistGpuTemp);
+            // встроенная графика (Intel) часто не сообщает температуру — тогда на графике загрузка
+            bool gpuTemp = !double.IsNaN(g.Temp) || SysMonitor.PeakGpuTemp > 0;
+            gpuCard.Graph = SysMonitor.Hist(gpuTemp ? SysMonitor.HistGpuTemp : SysMonitor.HistGpuUtil);
             gpuCard.GraphMax = 100;
-            gpuCard.GraphLabel = "температура за минуту";
+            gpuCard.GraphLabel = gpuTemp ? "температура за минуту" : "загрузка за минуту";
 
             cpuCard.Value = N0(s.CpuUsage, " %") + "   ·   " + (double.IsNaN(s.CpuMHz) ? "—" : (s.CpuMHz / 1000).ToString("0.00") + " ГГц") +
                             (double.IsNaN(s.CpuWatts) ? "" : "   ·   " + N0(s.CpuWatts, " Вт"));
@@ -1750,7 +1752,15 @@ namespace VrOptimizer
                 ocRow.Invalidate();
                 now = null;
             }
-            else if (!NvDrsSession.Available) now = "Видеокарта NVIDIA не найдена — разгон недоступен.";
+            else if (!NvDrsSession.Available || GpuVendor.Main == "intel" || GpuVendor.Main == "")
+            {
+                // без NVIDIA: никаких «обычно держит…» — только понятное объяснение
+                ocRow.Description = GpuVendor.Main == "intel"
+                    ? "У встроенной графики Intel разгона нет. Для игр важнее играть от сети и включить режим «Турбо» выше."
+                    : "Видеокарта NVIDIA не найдена — разгон недоступен.";
+                ocRow.Invalidate();
+                now = null;
+            }
             else if (tuneOc == null) now = "Читаю текущий разгон…";
             else if (!tuneOc.Ok) now = "Не получилось прочитать разгон: " + tuneOc.Error + ".";
             else if (Math.Abs(tuneOc.CoreMHz) < 1 && Math.Abs(tuneOc.MemMHz) < 1) now = "Сейчас: заводские частоты, разгона нет.";
@@ -1808,6 +1818,7 @@ namespace VrOptimizer
                 }
                 return;
             }
+            if (GpuVendor.Main == "intel") { ShowMsg("У встроенной графики Intel разгона нет. Для игр важнее играть от сети и включить режим «Турбо»."); return; }
             if (!NvDrsSession.Available) { ShowMsg("Видеокарта NVIDIA не найдена — разгонять нечего."); return; }
             if (!TuneAllowed()) return;
             GpuOcInfo oc = null;

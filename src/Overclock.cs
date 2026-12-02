@@ -154,6 +154,8 @@ namespace VrOptimizer
         public static void ShowStatus()
         {
             Log.Head("Разгон видеокарты сейчас");
+            if (GpuVendor.Main == "intel") { Log.Dim("У встроенной графики Intel разгона нет — показывать нечего."); return; }
+            if (GpuVendor.IsAmd) { Log.Dim("У AMD частоты и разгон видны в AMD Software → «Производительность» → «Настройка»."); return; }
             var r = Read();
             if (!r.Ok) { Log.Warn("Не получилось прочитать: " + r.Error + "."); return; }
             if (r.HasCore) Log.Info("Ядро: " + Signed(r.CoreMHz) + (r.CoreMaxMHz > r.CoreMinMHz ? string.Format("   (драйвер допускает от {0} до {1})", Signed(r.CoreMinMHz), Signed(r.CoreMaxMHz)) : ""));
