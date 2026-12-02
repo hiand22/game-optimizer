@@ -1,10 +1,10 @@
+**Язык:** **Русский** · [Українська](README.uk.md) · [English](README.en.md)
+
 # Игровой оптимизатор
 
 Программа для Windows, которая готовит компьютер к играм и VR (Meta Quest Link, Air Link, Virtual Desktop, SteamVR): находит, что мешает, ускоряет систему, показывает температуры и нагрузку, разгоняет и охлаждает видеокарту. Всё, что программа меняет, можно вернуть одной кнопкой.
 
 Язык программы: русский, українська, English. Есть версия для Linux.
-
-*A Windows app that tunes your PC for games and VR. Interface in Russian, Ukrainian and English; a Linux script is included.*
 
 **[⬇ Скачать для Windows](https://github.com/hiand22/game-optimizer/releases/latest/download/GameOptimizer-Setup.exe)** · [Все файлы последней версии](https://github.com/hiand22/game-optimizer/releases/latest)
 
