@@ -44,8 +44,8 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 | **Before gaming** | Close chosen apps and free up memory, priority for VR. |
 | **Game profiles** | Games from Steam and Epic: a profile for each and graphics tips for your hardware. |
 | **Memory** | Remove unneeded startup items (telemetry, launchers, Copilot). Nothing is uninstalled. |
-| **NVIDIA** | Only with an NVIDIA card: driver settings one by one (power, latency, textures, V-Sync, DLSS 4.5, DLAA) with hints and ready-made profiles. |
-| **AMD** | Only with an AMD Radeon card: what to turn on in AMD Software for games and VR, and your card's technologies (FSR 4, Fluid Motion Frames 2, HYPR-RX, Anti-Lag 2, Smart Access Memory). |
+| **NVIDIA** | Only with an NVIDIA card: driver settings one by one (power, latency, textures, V-Sync, DLSS 4.5, DLAA) with hints and ready-made profiles, plus your card's technologies (DLSS 4.5, DLSS 5 on RTX 50, frame generation, Smooth Motion, Reflex, RTX HDR). |
+| **AMD** | Only with an AMD Radeon card: what to turn on in AMD Software for games and VR, and your card's technologies (FSR 4.1, Fluid Motion Frames 2, HYPR-RX, Anti-Lag 2, Smart Access Memory). |
 | **Overclock and cooling** | «Silent», «Balanced», «Turbo» and «Manual» modes: GPU power and fan curve, auto or slider overclocking, CPU boost and frequency cap. Voltage is never touched; a reboot resets the overclock. |
 | **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
 | **VR** | Checks VR apps and the network for wireless VR, tips. |

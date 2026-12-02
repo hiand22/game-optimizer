@@ -86,7 +86,8 @@ namespace VrOptimizer
                 {
                     string av = AmdGpu.SoftwareVersion();
                     if (av != null) Log.Ok("AMD Software " + av + " установлен.");
-                    else if (!AmdGpu.SoftwareInstalled) Log.Warn("AMD Software (Adrenalin) не найден — без него нет Anti-Lag, FSR 4, Fluid Motion Frames и автоматического разгона. Скачай драйвер с сайта AMD.");
+                    else if (!AmdGpu.SoftwareInstalled) Log.Warn("AMD Software (Adrenalin) не найден — без него нет Anti-Lag, FSR 4.1, Fluid Motion Frames и автоматического разгона. Скачай драйвер с сайта AMD.");
+                    if (av != null && AmdGpu.Fsr41NeedsNewDriver(AmdGpu.Name, av)) Log.Warn("Для FSR 4.1 на RX 6000 нужен AMD Software 26.10.1 или новее — обнови драйвер.");
                     Log.Tip("Раздел AMD подскажет, что включить в AMD Software для игр и VR, и какие технологии есть у " + AmdGpu.ShortName + ".");
                 }
 
@@ -193,7 +194,7 @@ namespace VrOptimizer
             Log.Head("Советы для игр");
             Log.Tip("В самих играх в первую очередь снижай тени, сглаживание (MSAA) и дальность прорисовки — они сильнее всего влияют на FPS.");
             Log.Tip(GpuVendor.V("Если в игре есть DLSS — включай его в режиме «Качество»: FPS выше, картинка почти не хуже.",
-                                AmdGpu.Gen >= 4 ? "Если в игре есть FSR — включай FSR 4 в режиме «Качество»: FPS выше, картинка почти не хуже."
+                                AmdGpu.HasFsr41 ? "Если в игре есть FSR — включай FSR 4.1 в режиме «Качество»: FPS выше, картинка почти не хуже."
                                                 : "Если в игре есть FSR — включай его в режиме «Качество»: FPS выше, картинка почти не хуже."));
             Log.Tip("Перед игрой загляни в раздел «Перед игрой» — закроет лишнее и освободит память.");
             if (soft.Count > 0) Log.Tip("Для VR — отдельная проверка и советы в разделе «VR».");
@@ -296,9 +297,9 @@ namespace VrOptimizer
             }
             else Log.Ok("Майнеров не найдено.");
 
-            if (Install.IsUserLocation(Updater.Dir) && Util.IsAdmin())
+            if (Util.IsAdmin() && Install.UsersCanWrite(Updater.Dir))
             {
-                Log.Warn("Эта программа запущена из папки пользователя и с правами администратора. Любая программа на компьютере может подменить её файл — и подмена тоже получит права администратора.");
+                Log.Warn("Эта программа запущена с правами администратора из папки, куда может писать любая программа. Её файл можно незаметно подменить — и подмена тоже получит права администратора.");
                 Log.Tip("Установи её через GameOptimizer-Setup.exe: она переедет в Program Files, куда без прав администратора ничего не подложить.");
             }
         }

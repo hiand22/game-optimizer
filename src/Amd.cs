@@ -25,19 +25,28 @@ namespace VrOptimizer
             return "";
         }
 
+        static readonly object gate = new object();
+
+        // Один раз; из окна и из фонового мониторинга одновременно — поэтому под замком
         static void Detect()
         {
             if (done) return;
-            done = true;
-            if (Pretend != null)
+            lock (gate)
             {
-                main = Pretend == "none" ? "" : Pretend;
-                if (Pretend == "amd") mainGpu = new GpuInfo { Name = "AMD Radeon RX 7800 XT", VramGB = 16, Driver = "32.0.21030.2001", DriverDate = DateTime.Today.AddDays(-40), AgeDays = 40 };
-                else if (Pretend == "nvidia") mainGpu = new GpuInfo { Name = "NVIDIA GeForce RTX 5070", VramGB = 12 };
-                return;
+                if (done) return;
+                if (Pretend != null)
+                {
+                    main = Pretend == "none" ? "" : Pretend;
+                    if (Pretend == "amd") mainGpu = new GpuInfo { Name = "AMD Radeon RX 7800 XT", VramGB = 16, Driver = "32.0.21030.2001", DriverDate = DateTime.Today.AddDays(-40), AgeDays = 40 };
+                    else if (Pretend == "nvidia") mainGpu = new GpuInfo { Name = "NVIDIA GeForce RTX 5070", VramGB = 12 };
+                }
+                else
+                {
+                    try { mainGpu = Pick(Info.GetGpus()); } catch { }
+                    main = mainGpu == null ? "" : Of(mainGpu.Name);
+                }
+                done = true;
             }
-            try { mainGpu = Pick(Info.GetGpus()); } catch { }
-            main = mainGpu == null ? "" : Of(mainGpu.Name);
         }
 
         // Главная — отдельная (игровая) видеокарта; встроенная (Radeon в Ryzen, Intel) — только если отдельной нет
@@ -88,6 +97,28 @@ namespace VrOptimizer
                 default: return "GCN";
             }
         }
+
+        // FSR 4.1 — апскейлер на нейросети. Есть у RX 9000, RX 7000 (с июля 2026), RX 6000 (с AMD Software 26.10.1, октябрь 2026)
+        // и встроенной графики Ryzen AI 9 (880M/890M) и Ryzen AI Max (8050S/8060S). У RX 5000 и старше — нет (только FSR 3.1).
+        public static bool Fsr41(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            var m = Regex.Match(name, @"RX\s*(\d)\d{3}", RegexOptions.IgnoreCase);
+            if (m.Success) return "679".IndexOf(m.Groups[1].Value[0]) >= 0;
+            return Regex.IsMatch(name, @"Radeon\s*(?:\(TM\)\s*)?(8[89]0M|80[56]0S)\b", RegexOptions.IgnoreCase);
+        }
+
+        // RX 6000 получила FSR 4.1 только с AMD Software 26.10.1
+        public static bool Fsr41NeedsNewDriver(string name, string softwareVersion)
+        {
+            if (!Regex.IsMatch(name ?? "", @"RX\s*6\d{3}", RegexOptions.IgnoreCase) || string.IsNullOrEmpty(softwareVersion)) return false;
+            var m = Regex.Match(softwareVersion, @"(\d+)\.(\d+)(?:\.(\d+))?");   // «26.10.1», «26.10.1 WHQL», «Adrenalin 26.10»
+            if (!m.Success) return false;
+            int a = int.Parse(m.Groups[1].Value), b = int.Parse(m.Groups[2].Value), c = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0;
+            return a < 26 || (a == 26 && (b < 10 || (b == 10 && c < 1)));
+        }
+
+        public static bool HasFsr41 { get { return Fsr41(Name); } }
 
         public static string Name { get { var g = GpuVendor.MainGpu; return g != null ? g.Name : "AMD Radeon"; } }
         public static string ShortName { get { return Regex.Replace(Name, @"^AMD\s+|\(TM\)|\(R\)", "").Trim(); } }
@@ -167,8 +198,8 @@ namespace VrOptimizer
             Log.Tip("Anti-Lag 2 — вкл в самой игре, если он там есть. AMD Fluid Motion Frames — выкл: генерация кадров добавляет задержку.");
             Log.Tip("FSR — «Качество» или выкл. Ограничь FPS чуть ниже частоты монитора (например 141 для 144 Гц).");
             Log.Head("Для красивых одиночных игр");
-            Log.Tip(g >= 4 ? "FSR 4 «Качество» — на RX 9000 он заметно чище FSR 3. Трассировка лучей — по вкусу, с FSR «Баланс»."
-                           : "FSR «Качество». Трассировка лучей — только с FSR «Баланс» или «Производительность».");
+            Log.Tip(HasFsr41 ? "FSR 4.1 «Качество» — он заметно чище FSR 3. Трассировка лучей — по вкусу, с FSR «Баланс»."
+                             : "FSR «Качество». Трассировка лучей — только с FSR «Баланс» или «Производительность».");
             if (g >= 2) Log.Tip("AMD Fluid Motion Frames 2 — вкл, если FPS ниже 60: драйвер дорисует кадры почти в любой игре.");
             Log.Head("Для VR");
             Log.Tip("Radeon Chill, Boost, Fluid Motion Frames и Super Resolution — выкл: в VR они дают рывки и мыло.");
@@ -182,7 +213,13 @@ namespace VrOptimizer
         {
             int g = Gen;
             Log.Head("Технологии AMD для " + ShortName);
-            if (g >= 4) Log.Ok("FSR 4 — апскейлер на нейросети, только для RX 9000: картинка заметно чище, чем у FSR 3. В играх с FSR 3.1 включается в AMD Software для этой игры.");
+            if (HasFsr41)
+            {
+                Log.Ok("FSR 4.1 — апскейлер на нейросети: картинка заметно чище, чем у FSR 3. Работает на RX 9000, RX 7000, RX 6000 и встроенной графике Ryzen AI. В играх с FSR 3.1 включается в AMD Software для этой игры.");
+                if (Fsr41NeedsNewDriver(Name, SoftwareVersion()))
+                    Log.Warn("Для FSR 4.1 на RX 6000 нужен AMD Software 26.10.1 или новее — обнови драйвер.");
+            }
+            else Log.Dim("FSR 4.1 (апскейлер на нейросети) есть у RX 6000 и новее и у встроенной графики Ryzen AI — у этой видеокарты его нет.");
             Log.Ok("FSR 3 / 3.1 — в настройках игры: «Качество» даёт больше FPS почти без потери картинки, Frame Generation — ещё больше, если FPS ниже 60.");
             if (g >= 2) Log.Ok("AMD Fluid Motion Frames 2 (AFMF) — генерация кадров драйвером почти в любой игре DX11/DX12/Vulkan. Для одиночных игр — да, для соревновательных и VR — нет.");
             if (g >= 1) Log.Ok("Radeon Super Resolution (RSR) — для игр без FSR: поставь в игре разрешение ниже, драйвер растянет его до экрана.");

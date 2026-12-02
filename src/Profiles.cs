@@ -268,11 +268,11 @@ namespace VrOptimizer
             }
         }
 
-        // Видеокарта AMD: DLSS → FSR (на RX 9000 — FSR 4), DLAA → FSR Native AA
+        // Видеокарта AMD: DLSS → FSR (на RX 6000 и новее — FSR 4.1), DLAA → FSR Native AA
         static string Up(string s)
         {
             if (!GpuVendor.IsAmd) return s;
-            string fsr = AmdGpu.Gen >= 4 ? "FSR 4" : "FSR";
+            string fsr = AmdGpu.HasFsr41 ? "FSR 4.1" : "FSR";
             return s.Replace("DLAA вместо DLSS", "FSR Native AA вместо апскейла").Replace("DLAA", "FSR Native AA").Replace("DLSS", fsr);
         }
 

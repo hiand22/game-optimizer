@@ -37,10 +37,22 @@ namespace VrOptimizer
 
         static string FilePath { get { return Path.Combine(Backup.DirPath, "laptop.json"); } }
 
+        static readonly object detectGate = new object();
+
+        // Один раз; под замком — вызывается и из окна, и из фоновых проверок
         public static void Detect()
         {
             if (detected) return;
-            detected = true;
+            lock (detectGate)
+            {
+                if (detected) return;
+                DetectNow();
+                detected = true;
+            }
+        }
+
+        static void DetectNow()
+        {
             if (Pretend != null)
             {
                 isLaptop = true; vendor = Pretend;

@@ -53,12 +53,41 @@ namespace VrOptimizer
             catch { return false; }
         }
 
+        // Может ли в эту папку писать программа без прав администратора: сам пользователь (его профиль), «Пользователи»,
+        // «Прошедшие проверку», «Все» или «Интерактивные». Так бывает не только в профиле, но и, например, в D:\Games.
+        public static bool UsersCanWrite(string dir)
+        {
+            try
+            {
+                var weak = new List<System.Security.Principal.SecurityIdentifier>();
+                foreach (var t in new[] { System.Security.Principal.WellKnownSidType.BuiltinUsersSid, System.Security.Principal.WellKnownSidType.AuthenticatedUserSid,
+                                          System.Security.Principal.WellKnownSidType.WorldSid, System.Security.Principal.WellKnownSidType.InteractiveSid })
+                    weak.Add(new System.Security.Principal.SecurityIdentifier(t, null));
+                var me = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+                if (me != null && !me.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid)) weak.Add(me);
+                const System.Security.AccessControl.FileSystemRights write =
+                    System.Security.AccessControl.FileSystemRights.WriteData | System.Security.AccessControl.FileSystemRights.AppendData |
+                    System.Security.AccessControl.FileSystemRights.Delete | System.Security.AccessControl.FileSystemRights.ChangePermissions |
+                    System.Security.AccessControl.FileSystemRights.TakeOwnership;
+                var rules = Directory.GetAccessControl(dir).GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier));
+                foreach (System.Security.AccessControl.FileSystemAccessRule r in rules)
+                {
+                    if (r.AccessControlType != System.Security.AccessControl.AccessControlType.Allow) continue;
+                    if ((r.PropagationFlags & System.Security.AccessControl.PropagationFlags.InheritOnly) != 0) continue;   // только для вложенных
+                    if (!weak.Contains((System.Security.Principal.SecurityIdentifier)r.IdentityReference)) continue;
+                    if ((r.FileSystemRights & write) != 0) return true;
+                }
+                return false;
+            }
+            catch { return IsUserLocation(dir); }
+        }
+
         // Установленная копия лежит в папке пользователя — предложить переезд в Program Files (один раз)
         public static bool NeedsMove()
         {
             if (TestRoot != null) return false;
             string reg = InstalledDir();
-            if (reg == null || !SameDir(reg, Updater.Dir) || !IsUserLocation(Updater.Dir)) return false;
+            if (reg == null || !SameDir(reg, Updater.Dir) || !UsersCanWrite(Updater.Dir)) return false;   // профиль пользователя, D:\Games и т. п.
             try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey)) if (k != null && Convert.ToInt32(k.GetValue("MoveDeclined", 0)) == 1) return false; }
             catch { }
             return true;
@@ -80,14 +109,45 @@ namespace VrOptimizer
             if (File.Exists(newExe)) File.Delete(newExe);
             File.Copy(Application.ExecutablePath, newExe);
             RepointShortcuts(oldExe, newExe, to);
+            bool registered;
             using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true))
+            {
+                registered = k != null;
                 if (k != null)
                 {
                     k.SetValue("DisplayIcon", newExe + ",0");
                     k.SetValue("InstallLocation", to);
                     k.SetValue("UninstallString", "\"" + newExe + "\" --uninstall");
                 }
+            }
+            // программу просто скачали и запустили (без установщика) — после переезда нужны ярлыки и запись
+            // в «Установленных приложениях», иначе новую копию не найти и человек будет запускать старую
+            if (!registered)
+            {
+                Register(to, newExe);
+                if (!string.Equals(ShortcutTarget(StartLnk), newExe, StringComparison.OrdinalIgnoreCase)) CreateShortcut(StartLnk, newExe, to);
+                if (!string.Equals(ShortcutTarget(DesktopLnk), newExe, StringComparison.OrdinalIgnoreCase)) CreateShortcut(DesktopLnk, newExe, to);
+            }
             return newExe;
+        }
+
+        // Запись в «Параметры → Приложения → Установленные приложения»
+        static void Register(string dir, string exe)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
+            {
+                k.SetValue("DisplayName", AppName);
+                k.SetValue("DisplayVersion", BuildInfo.Version);
+                k.SetValue("Publisher", Owner);
+                k.SetValue("DisplayIcon", exe + ",0");
+                k.SetValue("InstallLocation", dir);
+                k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
+                if (!string.IsNullOrEmpty(BuildInfo.UpdateRepo)) k.SetValue("URLInfoAbout", "https://github.com/" + BuildInfo.UpdateRepo);
+                k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+                k.SetValue("EstimatedSize", (int)(new FileInfo(exe).Length / 1024), RegistryValueKind.DWord);
+                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
         }
 
         static void RepointShortcuts(string oldExe, string newExe, string dir)
@@ -210,20 +270,7 @@ namespace VrOptimizer
             if (desktop) CreateShortcut(DesktopLnk, exe, dir);
 
             progress("Добавляю в «Установленные приложения»…", 0.8);
-            using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
-            {
-                k.SetValue("DisplayName", AppName);
-                k.SetValue("DisplayVersion", BuildInfo.Version);
-                k.SetValue("Publisher", Owner);
-                k.SetValue("DisplayIcon", exe + ",0");
-                k.SetValue("InstallLocation", dir);
-                k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
-                if (!string.IsNullOrEmpty(BuildInfo.UpdateRepo)) k.SetValue("URLInfoAbout", "https://github.com/" + BuildInfo.UpdateRepo);
-                k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
-                k.SetValue("EstimatedSize", (int)(new FileInfo(exe).Length / 1024), RegistryValueKind.DWord);
-                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-            }
+            Register(dir, exe);
 
             // Переезд из старой папки: ярлыки на панели задач — на новое место, старую копию — удалить (если не открыта)
             if (oldDir != null && !SameDir(oldDir, dir))

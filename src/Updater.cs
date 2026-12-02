@@ -115,7 +115,7 @@ namespace VrOptimizer
 
         // Новая сборка «рядом с программой» — только если папка защищена (Program Files). В папку пользователя файл может
         // подложить любая программа, а запустится он с правами администратора — такое обновление не предлагаем.
-        public static bool LocalAllowed { get { return !Install.IsUserLocation(Dir); } }
+        public static bool LocalAllowed { get { return !Install.UsersCanWrite(Dir); } }
 
         public static bool NewerAvailable(out string version)
         {

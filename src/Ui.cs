@@ -37,6 +37,17 @@ namespace VrOptimizer
                 if (args[i] == "--pretend-gpu" && (next == "amd" || next == "nvidia" || next == "intel" || next == "none")) GpuVendor.Pretend = next;   // снимки раздела «AMD» без AMD
                 if (args[i] == "--pretend-laptop" && next != null && System.Text.RegularExpressions.Regex.IsMatch(next, "^[a-z]{2,10}$")) Laptop.Pretend = next;   // снимки раздела «Ноутбук» без ноутбука
             }
+            // Самопроверка путей: где лежит программа и совпадает ли это с записью в «Установленных приложениях»
+            int dpi = Array.IndexOf(args, "--diag-paths");
+            if (dpi >= 0 && dpi + 1 < args.Length)
+            {
+                string reg = Install.InstalledDir();
+                File.WriteAllText(args[dpi + 1], "exe=" + Application.ExecutablePath + "\r\ndir=" + Updater.Dir + "\r\nreg=" + reg +
+                    "\r\nsame=" + (reg != null && Install.SameDir(reg, Updater.Dir)) + "\r\nuserWritable=" + Install.UsersCanWrite(Updater.Dir) +
+                    "\r\nregisteredVersion=" + Install.InstalledVersion() + "\r\nneedsMove=" + Install.NeedsMove() + "\r\n", new UTF8Encoding(true));
+                return 0;
+            }
+
             // Проверка подписи обновления этой сборкой (publish.ps1 проверяет, что программа примет свой же выпуск)
             int vsi = Array.IndexOf(args, "--verify-update-signature");
             if (vsi >= 0 && vsi + 3 < args.Length)
@@ -249,6 +260,15 @@ namespace VrOptimizer
                     log.AppendLine("registry InstallLocation=" + Install.InstalledDir());
                     bool ok = Install.SameDir(Install.ShortcutTarget(Install.DesktopLnk), newExe) && Install.SameDir(Install.ShortcutTarget(Install.StartLnk), newExe) &&
                               Install.SameDir(Install.InstalledDir(), Path.Combine(root, "pf"));
+                    // программа без установщика: ни записи в «Установленных приложениях», ни ярлыков — после переезда они должны появиться
+                    Registry.CurrentUser.DeleteSubKeyTree(Install.UninstallKey, false);
+                    try { File.Delete(Install.DesktopLnk); } catch { }
+                    try { File.Delete(Install.StartLnk); } catch { }
+                    string newExe2 = Install.MoveToProgramFiles(Path.Combine(root, "pf2"));
+                    log.AppendLine("portable: registry=" + Install.InstalledDir() + " version=" + Install.InstalledVersion() +
+                                   " desktop -> " + Install.ShortcutTarget(Install.DesktopLnk) + " start -> " + Install.ShortcutTarget(Install.StartLnk));
+                    ok = ok && Install.SameDir(Install.InstalledDir(), Path.Combine(root, "pf2")) && Install.InstalledVersion() == BuildInfo.Version &&
+                         Install.SameDir(Install.ShortcutTarget(Install.DesktopLnk), newExe2) && Install.SameDir(Install.ShortcutTarget(Install.StartLnk), newExe2);
                     log.AppendLine(ok ? "RESULT: PASS" : "RESULT: FAIL");
                 }
                 catch (Exception ex) { log.AppendLine("EXCEPTION " + ex); }
@@ -1297,7 +1317,14 @@ namespace VrOptimizer
             pages["nvidia"] = new Control[] {
                 new SettingRow(Glyph.Display, "Настройки видеокарты",
                     "Электропитание, задержка, качество текстур, V-Sync и DLSS 4.5 — каждая настройка отдельно, с подсказками и готовыми профилями.",
-                    Btn("Открыть настройки…", true, StartNvidia))
+                    Btn("Открыть настройки…", true, StartNvidia)),
+                new SettingRow(Glyph.View, "DLSS 5",
+                    (NvTech.HasDlss5 ? "Твоя видеокарта поддерживает. " : "Только для RTX 50. ") +
+                    "Нейросеть дорисовывает реалистичный свет и материалы. Включается и выключается в настройках графики игры — покажу, в каких твоих играх он есть.",
+                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowDlss5(foundGames); }); })),
+                new SettingRow(Glyph.Speed, "Технологии NVIDIA",
+                    "DLSS 4.5, генерация кадров, Smooth Motion, Reflex, RTX HDR, G-SYNC — что есть у твоей видеокарты и где включается. Ничего не меняет.",
+                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowTech(); }); }))
             };
 
             // AMD: показывается вместо NVIDIA, если главная видеокарта — Radeon
@@ -1311,7 +1338,7 @@ namespace VrOptimizer
                         "Anti-Lag, Chill, Boost, Image Sharpening, FreeSync и генерация кадров — что включить для обычных, соревновательных игр и VR. Ничего не меняет.",
                         Btn("Показать", false, delegate { Busy(delegate { ClearOut(); AmdGpu.ShowSettings(); }); })),
                     new SettingRow(Glyph.Speed, "Технологии AMD",
-                        "FSR 4, FSR 3, Fluid Motion Frames, Super Resolution, HYPR-RX, Anti-Lag 2, Smart Access Memory — что есть у твоей видеокарты и где включается.",
+                        "FSR 4.1, FSR 3, Fluid Motion Frames, Super Resolution, HYPR-RX, Anti-Lag 2, Smart Access Memory — что есть у твоей видеокарты и где включается.",
                         Btn("Показать", false, delegate { Busy(delegate { ClearOut(); AmdGpu.ShowTech(); }); })),
                     new SettingRow(Glyph.Power, "Разгон и андервольтинг",
                         "У AMD это делает сам драйвер: AMD Software → «Производительность» → «Настройка» → «Автоматический разгон GPU» или «Андервольтинг GPU». Это безопасно и сбрасывается кнопкой «Сбросить».", null)
@@ -1328,8 +1355,13 @@ namespace VrOptimizer
             updBtn = Btn("Проверить обновления", false, OnUpdateButton);
             updRow = new SettingRow(Glyph.Download, "Обновления", UpdBase, updBtn);
             pageTitles["settings"] = "Настройки";
-            pages["settings"] = new Control[] {
-                updRow,
+            var settingsRows = new List<Control> { updRow };
+            // Программа лежит там, куда может писать любая программа, — кнопка переезда в Program Files (пока не перенесена)
+            if (Install.UsersCanWrite(Updater.Dir))
+                settingsRows.Add(new SettingRow(Glyph.Shield, "Перенести в Program Files",
+                    "Сейчас программа лежит в папке, куда может писать любая программа, — её файл можно незаметно подменить, а запускается она с правами администратора. В Program Files так нельзя. Ярлыки и настройки сохранятся.",
+                    Btn("Перенести", true, delegate { if (TuneAllowed()) OfferMove(); })));
+            pages["settings"] = settingsRows.Concat(new Control[] {
                 new SettingRow(Glyph.History, "Вернуть как было",
                     "Всё, что меняла программа, можно вернуть целиком или по отдельным пунктам.",
                     Btn("Выбрать, что вернуть…", true, StartRestore)),
@@ -1338,7 +1370,7 @@ namespace VrOptimizer
                     "Что-то не работает или выдаёт ошибку? Отправь отчёт разработчику — перед отправкой покажу, что в нём. Личных данных там нет.",
                     Btn("Сообщить…", false, OpenReport)),
                 new SettingRow(Glyph.Info, "Перевод", "Основной интерфейс переведён. Подробные отчёты в «Результате» и подсказки к настройкам NVIDIA пока частично на русском — переведу в следующих версиях.", null)
-            };
+            }).ToArray();
             SetUpdateRow(null);
         }
 
@@ -2235,6 +2267,8 @@ namespace VrOptimizer
                 fanT("quiet", 40), fanT("quiet", 60), fanT("quiet", 70), fanT("quiet", 79), fanT("quiet", 81), fanT("quiet", 86),
                 fanT("turbo", 40), fanT("turbo", 65), fanT("turbo", 76), fanT("fixed", 60), fanT("fixed", 82), fanT("fixed", 90), fanT("quiet", double.NaN)));
             foreach (var m in Tuning.Modes) sb.AppendLine("mode " + m + ": " + Tuning.Describe(m));
+            sb.AppendLine("folders writable without admin: program files install=" + (Directory.Exists(Install.DefaultDir) ? Install.UsersCanWrite(Install.DefaultDir).ToString() : "not installed") +
+                          " | this copy=" + Install.UsersCanWrite(Updater.Dir) + " | local updates allowed=" + Updater.LocalAllowed);
             sb.AppendLine("gpu vendor: main=" + GpuVendor.Main + " (" + (GpuVendor.MainGpu != null ? GpuVendor.MainGpu.Name : "-") + ") showNvidia=" + GpuVendor.ShowNvidia + " isAmd=" + GpuVendor.IsAmd);
             GpuEngines.Sample(); Util.Wait(1.1); GpuEngines.Sample();
             var d3 = D3dGpu.Sample();
@@ -2292,6 +2326,7 @@ namespace VrOptimizer
             sb.AppendLine("--- OC STATUS ---"); sb.Append(capture(Overclock.ShowStatus));
             sb.AppendLine("--- PROFILE ADVICE ---"); sb.Append(capture(Profiles.ShowAdvice));
             sb.AppendLine("--- AMD GUIDE (" + AmdGpu.Name + ", gen " + AmdGpu.Gen + ") ---"); sb.Append(capture(AmdGpu.ShowSettings)); sb.Append(capture(AmdGpu.ShowTech));
+            sb.AppendLine("--- NVIDIA TECH (" + NvTech.Name + ", gen " + NvTech.Generation(NvTech.Name) + ") ---"); sb.Append(capture(NvTech.ShowTech));
             sb.AppendLine("--- REAL BACKUP (read-only) ---");
             var bk = Backup.Load();
             foreach (var g in bk.Groups()) sb.AppendLine(g + " = " + bk.GroupTitle(g));
@@ -2509,6 +2544,8 @@ namespace VrOptimizer
                 check(BitConverter.ToString(AsusAcpi.Packet(0x53564544, AsusAcpi.BatteryLimit, 80)) == "44-45-56-53-08-00-00-00-57-00-12-00-50-00-00-00", "ASUS packet: DEVS battery limit 80");
                 check(AsusAcpi.ModeValue("balance", false) == 0 && AsusAcpi.ModeValue("turbo", false) == 1 && AsusAcpi.ModeValue("quiet", false) == 2 &&
                       AsusAcpi.ModeValue("turbo", true) == 2 && AsusAcpi.ModeValue("quiet", true) == 1 && AsusAcpi.ModeValue("balance", true) == 0, "ASUS mode values (ROG and Vivobook)");
+                // папка, куда может писать любая программа: профиль пользователя — да, Windows\System32 — нет
+                check(Install.UsersCanWrite(Path.GetTempPath()) && !Install.UsersCanWrite(Environment.SystemDirectory), "user-writable folder detection");
                 // безопасность: обновления только с подписью разработчика, майнеры узнаются по имени
                 check(UpdateSignature.Required && !UpdateSignature.Verify(new byte[32], "AAAA") && !UpdateSignature.Verify(new byte[32], null) &&
                       !UpdateSignature.Verify(new byte[32], Convert.ToBase64String(new byte[384])), "update signature required, fake signatures rejected");
@@ -2522,6 +2559,18 @@ namespace VrOptimizer
                       vend(GpuVendor.Pick(new List<GpuInfo> { gi("AMD Radeon(TM) Graphics", true, 0.5) })) == "amd" &&
                       vend(GpuVendor.Pick(new List<GpuInfo> { gi("AMD Radeon 680M", true, 0.5), gi("Microsoft Basic Display Adapter", false, 0) })) == "amd",
                       "main GPU: discrete wins over built-in (AMD iGPU + NVIDIA → NVIDIA)");
+                var d5 = NvTech.Dlss5Installed(new List<GameInfo> { new GameInfo { Name = "Hogwarts Legacy" }, new GameInfo { Name = "NARAKA: BLADEPOINT" },
+                                                                    new GameInfo { Name = "Assassin’s Creed Shadows" }, new GameInfo { Name = "Half-Life: Alyx" } });
+                check(d5.Count == 3 && !d5.Contains("Half-Life: Alyx"), "DLSS 5 games found among installed: " + string.Join(", ", d5));
+                check(NvTech.Generation("NVIDIA GeForce RTX 5070") == 5 && NvTech.Generation("NVIDIA GeForce RTX 4060 Laptop GPU") == 4 &&
+                      NvTech.Generation("NVIDIA GeForce RTX 3050") == 3 && NvTech.Generation("NVIDIA GeForce RTX 2080 SUPER") == 2 &&
+                      NvTech.Generation("NVIDIA GeForce GTX 1660 Ti") == 1 && NvTech.Generation("AMD Radeon RX 7800 XT") == 0, "NVIDIA generation by name");
+                check(AmdGpu.Fsr41("AMD Radeon RX 9070 XT") && AmdGpu.Fsr41("AMD Radeon RX 7800 XT") && AmdGpu.Fsr41("AMD Radeon RX 6700 XT") &&
+                      !AmdGpu.Fsr41("AMD Radeon RX 5700 XT") && !AmdGpu.Fsr41("Radeon RX 580 Series") && AmdGpu.Fsr41("AMD Radeon 890M Graphics") &&
+                      AmdGpu.Fsr41("AMD Radeon 8060S Graphics") && !AmdGpu.Fsr41("AMD Radeon 780M Graphics") && !AmdGpu.Fsr41("NVIDIA GeForce RTX 5070"), "FSR 4.1 support by GPU");
+                check(AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "25.12.1") && AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "26.9.2") &&
+                      !AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "26.10.1") && !AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "26.11.1") &&
+                      !AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 7800 XT", "25.1.1"), "FSR 4.1 on RX 6000 needs AMD Software 26.10.1+");
                 check(AmdGpu.Generation("AMD Radeon RX 9070 XT") == 4 && AmdGpu.Generation("AMD Radeon RX 7900 XTX") == 3 && AmdGpu.Generation("AMD Radeon RX 7600M XT") == 3 &&
                       AmdGpu.Generation("AMD Radeon RX 6700 XT") == 2 && AmdGpu.Generation("AMD Radeon RX 5700 XT") == 1 && AmdGpu.Generation("Radeon RX 580 Series") == 0 &&
                       AmdGpu.Generation("AMD Radeon 780M Graphics") == 3 && AmdGpu.Generation("AMD Radeon(TM) 680M") == 2 && AmdGpu.Generation("AMD Radeon 8060S Graphics") == 3, "AMD generation by name");
