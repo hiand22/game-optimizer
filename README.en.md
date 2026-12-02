@@ -68,4 +68,4 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 ```
 
 - Self-test: `GameOptimizer.exe --selftest result.txt`; the Linux script on a fake system: `bash linux/test-linux.sh`.
-- New version: bump `src/version.txt`, describe changes in `src/whatsnew.txt` and run `src\publish.ps1`. It builds the app, signs it, checks the signature, pushes the code and creates the GitHub release.
+- New version: bump `src/version.txt`, describe changes in `src/whatsnew.txt` (translations in `src/whatsnew.uk.txt` and `src/whatsnew.en.txt`) and run `src\publish.ps1`. It builds the app, signs it, checks the signature, pushes the code and creates the GitHub release.

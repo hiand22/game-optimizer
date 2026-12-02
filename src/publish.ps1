@@ -1,5 +1,5 @@
 ﻿# Выпуск новой версии на GitHub: сборка → контрольная сумма → коммит → выпуск (Release) с GameOptimizer.exe.
-# Перед запуском: подними номер в version.txt и опиши изменения в whatsnew.txt.
+# Перед запуском: подними номер в version.txt и опиши изменения в whatsnew.txt, а их перевод — в whatsnew.uk.txt и whatsnew.en.txt.
 # git и gh пишут обычные сообщения в поток ошибок — поэтому не 'Stop', а проверка кода выхода после каждой команды
 $ErrorActionPreference = 'Continue'
 $src  = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -11,6 +11,14 @@ $version  = ([IO.File]::ReadAllLines((Join-Path $src 'version.txt'), [Text.Encod
 $whatsNew = [IO.File]::ReadAllText((Join-Path $src 'whatsnew.txt'), [Text.Encoding]::UTF8).Trim()
 $repo     = ([IO.File]::ReadAllText((Join-Path $src 'update-repo.txt'), [Text.Encoding]::UTF8)).Trim()
 if (-not $repo) { throw 'В update-repo.txt не указан репозиторий GitHub.' }
+# Перевод «Что нового» для описания выпуска: столько же пунктов, сколько в whatsnew.txt (иначе, скорее всего, перевод от прошлой версии)
+function Read-Lines([string]$name) { $p = Join-Path $src $name; if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8).Trim() } else { '' } }
+$whatsNewUk = Read-Lines 'whatsnew.uk.txt'
+$whatsNewEn = Read-Lines 'whatsnew.en.txt'
+$count = { param($t) @($t -split "`r?`n" | Where-Object { $_.Trim() }).Count }
+foreach ($pair in @(@('whatsnew.uk.txt', $whatsNewUk), @('whatsnew.en.txt', $whatsNewEn))) {
+    if ((& $count $pair[1]) -ne (& $count $whatsNew)) { throw "В $($pair[0]) другое число пунктов, чем в whatsnew.txt — обнови перевод для этой версии." }
+}
 $tag = "v$version"
 
 # Такой выпуск уже есть?
@@ -82,7 +90,7 @@ finally { Pop-Location }
 
 # Выпуск: установщик (для людей) + сама программа (для автообновления) + Linux-скрипт, контрольные суммы и подпись.
 . (Join-Path $src 'release-notes.ps1')
-$notes = New-ReleaseNotes $version $whatsNew $repo $hash $shash $lhash $sig
+$notes = New-ReleaseNotes $version $whatsNew $repo $hash $shash $lhash $sig $whatsNewUk $whatsNewEn
 $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
 & $gh release create $tag $setup $exe $linux --repo $repo --title "Игровой оптимизатор $version" --notes-file $notesFile 2>&1 | Out-String

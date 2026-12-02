@@ -1,0 +1,5 @@
+Update protection: every update is now signed with the developer's key. Even if someone breaks into GitHub and uploads an «update» with a virus or a miner, the app won't install it.
+The app also won't install an old build disguised as a new one: the version inside the file must match the release.
+PC check: a new «Security» block — whether antivirus is on and whether a crypto miner is running (XMRig, NiceHash, T-Rex and others).
+If the app runs from a user folder where any program could replace its file, it warns you and suggests installing it into Program Files. Updates «from a file next to the app» are no longer offered in such a folder.
+Linux: the release notes explain how to check the script with sha256sum.

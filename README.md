@@ -68,4 +68,4 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 ```
 
 - Самопроверка: `GameOptimizer.exe --selftest result.txt`; Linux-скрипт на подменённой системе: `bash linux/test-linux.sh`.
-- Новая версия: подними номер в `src/version.txt`, опиши изменения в `src/whatsnew.txt` и запусти `src\publish.ps1`. Он соберёт программу, подпишет её, проверит подпись, отправит код и создаст выпуск на GitHub.
+- Новая версия: подними номер в `src/version.txt`, опиши изменения в `src/whatsnew.txt` (перевод — в `src/whatsnew.uk.txt` и `src/whatsnew.en.txt`) и запусти `src\publish.ps1`. Он соберёт программу, подпишет её, проверит подпись, отправит код и создаст выпуск на GitHub.
