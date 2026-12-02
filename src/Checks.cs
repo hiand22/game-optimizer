@@ -186,6 +186,9 @@ namespace VrOptimizer
             if (Util.Running("wallpaper32", "wallpaper64")) Log.Tip("Работает Wallpaper Engine — он немного нагружает видеокарту. Совет: ставь его на паузу во время игры.");
             if (Util.Running("obs64", "obs32")) Log.Warn("Работает OBS — запись/стрим занимает видеокарту и её кодировщик (он нужен и для записи, и для беспроводного VR).");
 
+            // --- Безопасность: антивирус, майнеры, где лежит сама программа
+            SecuritySection();
+
             // --- Советы
             Log.Head("Советы для игр");
             Log.Tip("В самих играх в первую очередь снижай тени, сглаживание (MSAA) и дальность прорисовки — они сильнее всего влияют на FPS.");
@@ -242,6 +245,62 @@ namespace VrOptimizer
                 Log.Tip("SteamVR: Настройки → Графика → разрешение рендеринга «Вручную», 70–100%. На слабом ПК — меньше.");
             Log.Tip("Перед VR закрой лишнее в разделе «Перед игрой» — VR-программы получат высокий приоритет.");
             Log.Tip("Wallpaper Engine и OBS во время VR лучше закрыть: они занимают видеокарту и её кодировщик.");
+        }
+
+        // Майнеры: известные программы для добычи криптовалюты (их часто прячут в «бесплатные» игры и читы)
+        public static readonly string[] MinerNames = {
+            "xmrig", "xmrig-nvidia", "xmrig-amd", "xmr-stak", "xmr-stak-rx", "nbminer", "t-rex", "lolminer", "teamredminer", "phoenixminer",
+            "ethminer", "nicehashminer", "nicehashquickminer", "excavator", "cgminer", "bfgminer", "srbminer-multi", "cpuminer", "minerd",
+            "nanominer", "ccminer", "ethdcrminer64", "rigel", "bzminer", "onezerominer", "wildrig", "kawpowminer"
+        };
+
+        public static List<string> RunningMiners()
+        {
+            var found = new List<string>();
+            foreach (var p in System.Diagnostics.Process.GetProcesses())
+            {
+                try { if (MinerNames.Contains(p.ProcessName.ToLowerInvariant()) && !found.Contains(p.ProcessName)) found.Add(p.ProcessName); }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return found;
+        }
+
+        // Антивирус по данным «Безопасности Windows»: имя и включён ли он
+        public static List<KeyValuePair<string, bool>> Antivirus()
+        {
+            var res = new List<KeyValuePair<string, bool>>();
+            foreach (var o in Util.Wmi(@"root\SecurityCenter2", "SELECT displayName, productState FROM AntiVirusProduct"))
+            {
+                string name = S(o, "displayName");
+                long state = L(o, "productState");
+                if (name.Length > 0) res.Add(new KeyValuePair<string, bool>(name, (state & 0x1000) != 0));
+            }
+            return res;
+        }
+
+        static void SecuritySection()
+        {
+            Log.Head("Безопасность");
+            var av = Antivirus();
+            var on = av.Where(a => a.Value).Select(a => a.Key).Distinct().ToList();
+            if (on.Count > 0) Log.Ok("Антивирус включён: " + string.Join(", ", on) + ".");
+            else if (av.Count > 0) Log.Bad("Антивирус выключен (" + string.Join(", ", av.Select(a => a.Key).Distinct()) + ") — включи его: «Безопасность Windows» → «Защита от вирусов и угроз».");
+            else Log.Dim("Не получилось узнать, включён ли антивирус.");
+
+            var miners = RunningMiners();
+            if (miners.Count > 0)
+            {
+                Log.Bad("Работает майнер: " + string.Join(", ", miners) + " — он грузит видеокарту и процессор на 100 % и съедает FPS.");
+                Log.Tip("Если ты его не ставил сам — это вирус: проверь компьютер антивирусом (полная проверка) и удали программу, с которой он пришёл.");
+            }
+            else Log.Ok("Майнеров не найдено.");
+
+            if (Install.IsUserLocation(Updater.Dir) && Util.IsAdmin())
+            {
+                Log.Warn("Эта программа запущена из папки пользователя и с правами администратора. Любая программа на компьютере может подменить её файл — и подмена тоже получит права администратора.");
+                Log.Tip("Установи её через GameOptimizer-Setup.exe: она переедет в Program Files, куда без прав администратора ничего не подложить.");
+            }
         }
 
         static void NetworkSection()

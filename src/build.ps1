@@ -3,7 +3,8 @@
 #
 # Перед новой сборкой: подними номер в version.txt и опиши изменения в whatsnew.txt.
 # Номер версии: мелкие правки и исправления — третья цифра (1.3.1, 1.3.2…), новые возможности и разделы — вторая (1.4, 1.5…).
-# Если программа в это время открыта, она заметит новую версию и предложит обновиться.
+# Если программа в это время открыта и установлена в Program Files, она заметит новую версию и предложит обновиться
+# (в папке пользователя — нет: туда файл может подложить любая программа).
 # update-repo.txt — репозиторий GitHub для обновлений через интернет (например: имя/game-optimizer), можно оставить пустым.
 # -OutDir — куда положить программу (по умолчанию — в папку программы; publish.ps1 собирает в dist).
 param([string]$OutDir)
@@ -20,6 +21,10 @@ $version  = ([IO.File]::ReadAllLines((Join-Path $src 'version.txt'), [Text.Encod
 $whatsNew = [IO.File]::ReadAllText((Join-Path $src 'whatsnew.txt'), [Text.Encoding]::UTF8).Trim()
 $repoFile = Join-Path $src 'update-repo.txt'
 $repo     = if (Test-Path -LiteralPath $repoFile) { ([IO.File]::ReadAllText($repoFile, [Text.Encoding]::UTF8)).Trim() } else { '' }
+# Открытый ключ подписи обновлений (создаёт publish.ps1). С ним программа ставит только подписанные обновления.
+$keyFile  = Join-Path $src 'update-key.txt'
+$updKey   = if (Test-Path -LiteralPath $keyFile) { ([IO.File]::ReadAllText($keyFile, [Text.Encoding]::UTF8)).Trim() } else { '' }
+if ($updKey -and $updKey -notmatch '^<RSAKeyValue><Modulus>[A-Za-z0-9+/=]+</Modulus><Exponent>[A-Za-z0-9+/=]+</Exponent></RSAKeyValue>$') { throw 'update-key.txt испорчен — это должен быть открытый ключ RSA.' }
 $stamp    = Get-Date -Format 'yyyyMMddHHmmss'
 $parts    = @($version.Split('.'))
 while ($parts.Count -lt 4) { $parts += '0' }
@@ -39,6 +44,7 @@ namespace VrOptimizer
         public const string Version = "$version";
         public const string Stamp = "$stamp";
         public const string UpdateRepo = "$repo";
+        public const string UpdateKey = "$updKey";
         public const string WhatsNew = @"$($whatsNew.Replace('"', '""'))";
     }
 }

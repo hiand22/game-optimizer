@@ -17,6 +17,25 @@ $tag = "v$version"
 $null = & $gh release view $tag --repo $repo 2>&1
 if ($LASTEXITCODE -eq 0) { throw "Выпуск $tag уже есть на GitHub — подними номер в version.txt." }
 
+# Подпись обновлений. Закрытый ключ — только на этом компьютере (в папке пользователя, зашифрован Windows для этой учётной
+# записи), открытый — src\update-key.txt, он попадает в программу. Без закрытого ключа подписать «обновление» нельзя —
+# даже с доступом к GitHub подделку установленные программы не примут.
+Add-Type -AssemblyName System.Security
+$keyDir  = Join-Path $env:USERPROFILE '.game-optimizer'
+$keyFile = Join-Path $keyDir 'update-signing-key.bin'
+$pubFile = Join-Path $src 'update-key.txt'
+if (-not (Test-Path -LiteralPath $keyFile)) {
+    if (Test-Path -LiteralPath $pubFile) { throw "Нет закрытого ключа подписи ($keyFile), а программа уже ждёт подписанные обновления. Верни файл ключа из резервной копии — иначе установленные копии не примут обновление." }
+    New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
+    $rsaNew = New-Object System.Security.Cryptography.RSACryptoServiceProvider 3072
+    $rsaNew.PersistKeyInCsp = $false
+    $plain = [Text.Encoding]::UTF8.GetBytes($rsaNew.ToXmlString($true))
+    [IO.File]::WriteAllBytes($keyFile, [System.Security.Cryptography.ProtectedData]::Protect($plain, $null, 'CurrentUser'))
+    [IO.File]::WriteAllText($pubFile, $rsaNew.ToXmlString($false), (New-Object Text.UTF8Encoding $false))
+    $rsaNew.Dispose()
+    "Создан ключ подписи обновлений: $keyFile (открытый — src\update-key.txt)."
+}
+
 # Сборка
 $dist = Join-Path $root 'dist'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $src 'build.ps1') -OutDir $dist
@@ -33,6 +52,22 @@ $sh = [IO.File]::ReadAllText($linuxSrc, [Text.Encoding]::UTF8).Replace("`r`n", "
 $sh = [regex]::Replace($sh, '(?m)^VERSION="[^"]*"', 'VERSION="' + $version + '"')
 [IO.File]::WriteAllText($linux, $sh, (New-Object Text.UTF8Encoding $false))
 $lhash = (Get-FileHash -LiteralPath $linux -Algorithm SHA256).Hash.ToLowerInvariant()
+
+# Подписать программу и проверить, что собранная программа эту подпись принимает (иначе — ничего не публикуем)
+$rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+$rsa.PersistKeyInCsp = $false
+$rsa.FromXmlString([Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($keyFile), $null, 'CurrentUser')))
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$exeHash = $sha.ComputeHash([IO.File]::ReadAllBytes($exe))
+$sig = [Convert]::ToBase64String($rsa.SignHash($exeHash, [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256')))
+$rsa.Dispose(); $sha.Dispose()
+$vf = Join-Path $env:TEMP 'game-optimizer-sigcheck.txt'
+Remove-Item -LiteralPath $vf -ErrorAction SilentlyContinue
+Start-Process -FilePath $exe -ArgumentList @('--verify-update-signature', "`"$exe`"", $sig, "`"$vf`"") -Wait | Out-Null
+$vres = if (Test-Path -LiteralPath $vf) { (Get-Content -LiteralPath $vf -Raw).Trim() } else { 'нет ответа' }
+Remove-Item -LiteralPath $vf -ErrorAction SilentlyContinue
+if ($vres -ne 'ok') { throw "Собранная программа не принимает подпись ($vres) — выпуск отменён." }
+"Подпись обновления проверена."
 
 # Код — в репозиторий
 Push-Location $root
@@ -58,9 +93,11 @@ $notes = "## Как установить`n`n" +
          "curl -LO https://github.com/$repo/releases/latest/download/game-optimizer-linux.sh`n" +
          "sudo bash game-optimizer-linux.sh`n" +
          "```````n`n" +
+         "Проверить, что файл настоящий: ``sha256sum game-optimizer-linux.sh`` должен показать SHA256 Linux-скрипта ниже.`n`n" +
          "SHA256: " + $hash + "`n" +
          "SHA256 установщика: " + $shash + "`n" +
-         "SHA256 Linux-скрипта: " + $lhash + "`n"
+         "SHA256 Linux-скрипта: " + $lhash + "`n`n" +
+         "Подпись обновления: " + $sig + "`n"
 $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
 & $gh release create $tag $setup $exe $linux --repo $repo --title "Игровой оптимизатор $version" --notes-file $notesFile 2>&1 | Out-String

@@ -18,8 +18,41 @@ namespace VrOptimizer
 {
     class OnlineRelease
     {
-        public string Version, Notes, Url, Sha256;
+        public string Version, Notes, Url, Sha256, Signature;
         public long Size;
+    }
+
+    // Подпись обновлений. Закрытый ключ есть только на компьютере разработчика (publish.ps1), открытый — в программе.
+    // Даже если кто-то получит доступ к GitHub и выложит «обновление» со своим файлом, подписать его он не сможет —
+    // и программа его не поставит.
+    static class UpdateSignature
+    {
+        public static bool Required { get { return !string.IsNullOrEmpty(BuildInfo.UpdateKey); } }
+
+        // hash — SHA-256 файла, signature — подпись в base64 (RSA, PKCS#1 v1.5)
+        public static bool Verify(byte[] hash, string signature)
+        {
+            if (!Required) return true;
+            if (hash == null || string.IsNullOrEmpty(signature)) return false;
+            try
+            {
+                byte[] sig = Convert.FromBase64String(signature.Trim());
+                using (var rsa = new RSACryptoServiceProvider())
+                {
+                    rsa.PersistKeyInCsp = false;
+                    rsa.FromXmlString(BuildInfo.UpdateKey);
+                    if (rsa.KeySize < 2048) return false;
+                    return rsa.VerifyHash(hash, CryptoConfig.MapNameToOID("SHA256"), sig);
+                }
+            }
+            catch { return false; }
+        }
+
+        public static bool VerifyFile(string path, string signature)
+        {
+            try { using (var sha = SHA256.Create()) using (var f = File.OpenRead(path)) return Verify(sha.ComputeHash(f), signature); }
+            catch { return false; }
+        }
     }
 
     // Обновление программы:
@@ -79,6 +112,10 @@ namespace VrOptimizer
             }
             catch { return false; }
         }
+
+        // Новая сборка «рядом с программой» — только если папка защищена (Program Files). В папку пользователя файл может
+        // подложить любая программа, а запустится он с правами администратора — такое обновление не предлагаем.
+        public static bool LocalAllowed { get { return !Install.IsUserLocation(Dir); } }
 
         public static bool NewerAvailable(out string version)
         {
@@ -199,6 +236,8 @@ namespace VrOptimizer
                 rel.Notes = d.TryGetValue("body", out body) ? (body as string ?? "") : "";
                 var m = Regex.Match(rel.Notes, @"SHA256:\s*([0-9a-fA-F]{64})");
                 if (m.Success) rel.Sha256 = m.Groups[1].Value.ToLowerInvariant();
+                var sm = Regex.Match(rel.Notes, @"Подпись обновления:\s*([A-Za-z0-9+/=]{100,})");
+                if (sm.Success) rel.Signature = sm.Groups[1].Value;
                 if (d.TryGetValue("assets", out assets) && assets is IEnumerable)
                 {
                     foreach (var a in (IEnumerable)assets)
@@ -219,6 +258,7 @@ namespace VrOptimizer
                     !u.AbsolutePath.StartsWith("/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
                 { error = "ссылка на файл обновления ведёт не туда — обновление отменено"; return null; }
                 if (rel.Sha256 == null) { error = "в описании выпуска нет контрольной суммы — без неё обновлять небезопасно"; return null; }
+                if (UpdateSignature.Required && rel.Signature == null) { error = "у выпуска нет подписи разработчика — это может быть подделка, обновление отменено"; return null; }
                 if (rel.Size > 100L * 1024 * 1024) { error = "файл обновления подозрительно большой — обновление отменено"; return null; }
                 return rel;
             }
@@ -276,6 +316,24 @@ namespace VrOptimizer
                 {
                     string got = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
                     if (got != rel.Sha256) throw new IOException("файл повреждён (контрольная сумма не совпала) — обновление отменено");
+                }
+                // подпись разработчика: без неё файл не ставим (защита от подмены выпуска на GitHub)
+                if (!UpdateSignature.Verify(sha.Hash, rel.Signature))
+                {
+                    output.Close();
+                    try { File.Delete(tmp); } catch { }
+                    throw new IOException("подпись разработчика не совпала — это не официальная сборка, обновление отменено");
+                }
+            }
+            // внутри файла — именно та версия, что объявлена (а не старая подписанная сборка под новым номером)
+            {
+                string pv = "";
+                try { pv = FileVersionInfo.GetVersionInfo(tmp).ProductVersion ?? ""; } catch { }
+                int plus = pv.IndexOf('+');
+                if (plus <= 0 || Normalize(pv.Substring(0, plus)) != Normalize(rel.Version))
+                {
+                    try { File.Delete(tmp); } catch { }
+                    throw new IOException("внутри файла другая версия (" + (plus > 0 ? pv.Substring(0, plus) : "?") + ") — обновление отменено");
                 }
             }
 

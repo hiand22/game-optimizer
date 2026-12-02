@@ -37,6 +37,14 @@ namespace VrOptimizer
                 if (args[i] == "--pretend-gpu" && (next == "amd" || next == "nvidia" || next == "intel" || next == "none")) GpuVendor.Pretend = next;   // снимки раздела «AMD» без AMD
                 if (args[i] == "--pretend-laptop" && next != null && System.Text.RegularExpressions.Regex.IsMatch(next, "^[a-z]{2,10}$")) Laptop.Pretend = next;   // снимки раздела «Ноутбук» без ноутбука
             }
+            // Проверка подписи обновления этой сборкой (publish.ps1 проверяет, что программа примет свой же выпуск)
+            int vsi = Array.IndexOf(args, "--verify-update-signature");
+            if (vsi >= 0 && vsi + 3 < args.Length)
+            {
+                File.WriteAllText(args[vsi + 3], !UpdateSignature.Required ? "no-key" : UpdateSignature.VerifyFile(args[vsi + 1], args[vsi + 2]) ? "ok" : "fail");
+                return 0;
+            }
+
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
             bool testMode = selfTestOut != null || shotsDir != null || updateTest != null || onlineTest != null || args.Contains("--instance-test") || args.Contains("--tune-test") || args.Contains("--move-test");
@@ -832,7 +840,7 @@ namespace VrOptimizer
         {
             if (updateCard.Visible) return;
             string v;
-            if (!Updater.NewerAvailable(out v)) return;
+            if (!Updater.LocalAllowed || !Updater.NewerAvailable(out v)) return;
             pendingOnline = null;
             pendingLocal = v;
             updateText.Text = "Вышла новая версия " + v + ". Обновление займёт пару секунд.";
@@ -938,7 +946,7 @@ namespace VrOptimizer
         void CheckUpdatesNow()
         {
             string v;
-            if (Updater.NewerAvailable(out v)) { CheckForUpdate(); return; }
+            if (Updater.LocalAllowed && Updater.NewerAvailable(out v)) { CheckForUpdate(); return; }
             if (!Updater.OnlineConfigured) { SetUpdateRow("Новые сборки в папке программы подхватываются сами."); return; }
             updBtn.Enabled = false;
             updRow.Description = UpdBase + " Проверяю, есть ли новая версия…";
@@ -2501,6 +2509,10 @@ namespace VrOptimizer
                 check(BitConverter.ToString(AsusAcpi.Packet(0x53564544, AsusAcpi.BatteryLimit, 80)) == "44-45-56-53-08-00-00-00-57-00-12-00-50-00-00-00", "ASUS packet: DEVS battery limit 80");
                 check(AsusAcpi.ModeValue("balance", false) == 0 && AsusAcpi.ModeValue("turbo", false) == 1 && AsusAcpi.ModeValue("quiet", false) == 2 &&
                       AsusAcpi.ModeValue("turbo", true) == 2 && AsusAcpi.ModeValue("quiet", true) == 1 && AsusAcpi.ModeValue("balance", true) == 0, "ASUS mode values (ROG and Vivobook)");
+                // безопасность: обновления только с подписью разработчика, майнеры узнаются по имени
+                check(UpdateSignature.Required && !UpdateSignature.Verify(new byte[32], "AAAA") && !UpdateSignature.Verify(new byte[32], null) &&
+                      !UpdateSignature.Verify(new byte[32], Convert.ToBase64String(new byte[384])), "update signature required, fake signatures rejected");
+                check(Checks.MinerNames.Contains("xmrig") && Checks.MinerNames.Contains("t-rex") && Checks.MinerNames.All(n => n == n.ToLowerInvariant()), "miner names");
                 check(GpuVendor.Of("NVIDIA GeForce RTX 5070") == "nvidia" && GpuVendor.Of("AMD Radeon RX 7800 XT") == "amd" && GpuVendor.Of("AMD Radeon(TM) 780M Graphics") == "amd" &&
                       GpuVendor.Of("Intel(R) Arc(TM) B580 Graphics") == "intel" && GpuVendor.Of("Microsoft Basic Display Adapter") == "", "GPU vendor by name");
                 Func<string, bool, double, GpuInfo> gi = (n, integ, vr) => new GpuInfo { Name = n, Integrated = integ, VramGB = vr, Basic = n.Contains("Basic Display") };
