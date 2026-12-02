@@ -93,6 +93,6 @@ finally { Pop-Location }
 $notes = New-ReleaseNotes $version $whatsNew $repo $hash $shash $lhash $sig $whatsNewUk $whatsNewEn
 $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
-& $gh release create $tag $setup $exe $linux --repo $repo --title "Игровой оптимизатор $version" --notes-file $notesFile 2>&1 | Out-String
+& $gh release create $tag $setup $exe $linux --repo $repo --title "Game Optimizer $version" --notes-file $notesFile 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { throw 'Не получилось создать выпуск на GitHub.' }
 "Готово: выпуск $tag опубликован (SHA256 $hash)."
