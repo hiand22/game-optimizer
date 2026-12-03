@@ -1,9 +1,38 @@
-# Готовая программа выкладывается в «Выпуски» (Releases), а не в код
+# Built program — published in Releases, not in the code
 GameOptimizer*.exe
 *.old*.exe
 *.new.exe
+dist/
 
-# Старая версия на PowerShell — только для истории на этом компьютере
+# Old PowerShell version — kept on the developer's PC only, for history
 src/старая версия на PowerShell/
 
-dist/
+# Temporary files: interrupted settings writes, damaged settings set aside, self-test output
+*.tmp
+*.broken
+selftest*.txt
+screenshots/
+preview*/
+
+# Signing keys and certificates must never get into the repository
+# (the private update key lives in %USERPROFILE%\.game-optimizer; src/update-key.txt is the public key and stays)
+*.pfx
+*.p12
+*.pem
+*.key
+*.snk
+update-signing-key*
+
+# Windows and OneDrive
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# Editors and local tool settings
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+.claude/settings.local.json
