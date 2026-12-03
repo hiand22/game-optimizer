@@ -5,7 +5,7 @@ GameOptimizer*.exe
 dist/
 
 # Old PowerShell version — kept on the developer's PC only, for history
-src/старая версия на PowerShell/
+src/*PowerShell*/
 
 # Temporary files: interrupted settings writes, damaged settings set aside, self-test output
 *.tmp
