@@ -65,11 +65,17 @@ foreach ($f in @($exe, $setup)) {
 $hash  = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $shash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 
-# Linux-версия: тот же номер, переводы строк — только LF (иначе bash не запустит)
+# Linux-версия: тот же номер, переводы строк — только LF (иначе bash не запустит).
+# Один файл: скрипт + окно программы (Python + GTK 4) + значок — их скрипт достаёт из себя сам (после «exit $?»).
 $linuxSrc = Join-Path $root 'linux\game-optimizer-linux.sh'
 $linux    = Join-Path $dist 'game-optimizer-linux.sh'
 $sh = [IO.File]::ReadAllText($linuxSrc, [Text.Encoding]::UTF8).Replace("`r`n", "`n")
 $sh = [regex]::Replace($sh, '(?m)^VERSION="[^"]*"', 'VERSION="' + $version + '"')
+if ($sh -notmatch "(?m)^exit \`$\?$") { throw 'В Linux-скрипте нет строки «exit $?» перед местом для окна программы.' }
+$gui = [IO.File]::ReadAllText((Join-Path $root 'linux\game-optimizer-gui.py'), [Text.Encoding]::UTF8).Replace("`r`n", "`n").TrimEnd("`n")
+if ($gui -match '(?m)^__GO_') { throw 'В окне программы встречается служебная строка __GO_ — упаковка сломается.' }
+$png = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'linux\game-optimizer.png')), 'InsertLineBreaks').Replace("`r`n", "`n")
+$sh = $sh.TrimEnd("`n") + "`n__GO_GUI_BEGIN__`n" + $gui + "`n__GO_GUI_END__`n__GO_ICON_BEGIN__`n" + $png + "`n__GO_ICON_END__`n"
 [IO.File]::WriteAllText($linux, $sh, (New-Object Text.UTF8Encoding $false))
 $lhash = (Get-FileHash -LiteralPath $linux -Algorithm SHA256).Hash.ToLowerInvariant()
 

@@ -128,6 +128,24 @@ namespace VrOptimizer
                     check(File.ReadAllText(copy).Contains("\n   \"steamvr\" : {"), "steamvr file keeps its 3-space format");
                 }
 
+                // --- сводка о компьютере («Главное», «Мониторинг»)
+                check(PcSummary.CleanCpu("Intel(R) Core(TM) Ultra 7 265F") == "Intel Core Ultra 7 265F" &&
+                      PcSummary.CleanCpu("AMD Ryzen 7 7800X3D 8-Core Processor") == "AMD Ryzen 7 7800X3D" &&
+                      PcSummary.CleanCpu("Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz") == "Intel Core i5-8250U", "cpu names cleaned");
+                check(PcSummary.ShortMaker("ASUSTeK COMPUTER INC.") == "ASUS" && PcSummary.ShortMaker("Micro-Star International Co., Ltd.") == "MSI" &&
+                      PcSummary.ShortMaker("Acer") == "Acer", "maker names shortened");
+                check(PcSummary.Bytes(2000398934016) == string.Format("{0:0.00} ТБ", 1.82) && PcSummary.Bytes(729.7 * 1073741824.0) == string.Format("{0:0.#} ГБ", 729.7),
+                      "sizes: " + PcSummary.Bytes(2000398934016) + ", " + PcSummary.Bytes(729.7 * 1073741824.0));
+                var pcs = PcSummary.Read();
+                sb.AppendLine("pc summary: " + pcs.Platform + " | " + pcs.Cpu + " | " + pcs.Gpu + " | " + pcs.Ram + " | " + pcs.Storage + " | " + pcs.Windows + " | apps " + pcs.Apps);
+                check(pcs.Cpu != "—" && pcs.Ram != "—" && pcs.Windows != "—" && pcs.Apps > 0, "pc summary read");
+                long nrx, ntx;
+                bool net = PcLive.NetTotals(out nrx, out ntx);
+                var drv = PcLive.Drives();
+                sb.AppendLine("live: uptime " + PcLive.UptimeText + " | processes " + PcLive.Processes() + " | services " + PcLive.RunningServices() +
+                              " | net " + net + " " + PcSummary.Bytes(nrx) + "/" + PcSummary.Bytes(ntx) + " | drives " + string.Join(", ", drv.Select(d => d.Name + (d.System ? "*" : "") + " " + PcSummary.Bytes(d.Total - d.Free) + "/" + PcSummary.Bytes(d.Total))));
+                check(PcLive.Uptime.TotalSeconds > 0 && PcLive.Processes() > 10 && PcLive.RunningServices() > 10 && drv.Any(d => d.System), "live counters work");
+
                 // --- проверка файлов программы (только чтение)
                 foreach (var l in SelfCheck.Run(false)) sb.AppendLine("  selfcheck [" + l.Kind + "] " + l.Text);
             }

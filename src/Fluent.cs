@@ -8,21 +8,33 @@ using Microsoft.Win32;
 
 namespace VrOptimizer
 {
-    // Цвета и шрифты в стиле «Параметров» Windows 11 (тёмная тема)
+    // Цвета и шрифты. Стиль «Windows 11» — как «Параметры» Windows 11 (тёмная тема);
+    // стиль «Linux» — как окно Linux-версии (GNOME / libadwaita): светлее карточки, круглее углы, оранжевые кнопки.
+    // Рамка окна (заголовок и кнопки «свернуть / развернуть / закрыть») в обоих стилях — родная, от Windows.
     static class Theme
     {
-        public static readonly Color Bg = ColorTranslator.FromHtml("#202020");
-        public static readonly Color Card = ColorTranslator.FromHtml("#2B2B2B");
-        public static readonly Color Stroke = ColorTranslator.FromHtml("#1C1C1C");
-        public static readonly Color Control = ColorTranslator.FromHtml("#2D2D2D");
-        public static readonly Color ControlHover = ColorTranslator.FromHtml("#383838");
-        public static readonly Color NavHover = ColorTranslator.FromHtml("#2A2A2A");
-        public static readonly Color NavSelected = ColorTranslator.FromHtml("#2D2D2D");
+        public static Color Bg = ColorTranslator.FromHtml("#202020");
+        public static Color Card = ColorTranslator.FromHtml("#2B2B2B");
+        public static Color Stroke = ColorTranslator.FromHtml("#1C1C1C");
+        public static Color Control = ColorTranslator.FromHtml("#2D2D2D");
+        public static Color ControlHover = ColorTranslator.FromHtml("#383838");
+        public static Color NavHover = ColorTranslator.FromHtml("#2A2A2A");
+        public static Color NavSelected = ColorTranslator.FromHtml("#2D2D2D");
         public static readonly Color Text = Color.White;
         public static readonly Color TextSecondary = ColorTranslator.FromHtml("#C5C5C5");
         public static readonly Color TextDim = ColorTranslator.FromHtml("#9D9D9D");
         public static Color Accent = ColorTranslator.FromHtml("#4CC2FF");
         public static Color AccentHover, AccentPressed;
+        public static Color AccentText = Color.Black;   // текст на акцентной кнопке: тёмный на светлом цвете, белый на тёмном
+        public static Color SystemAccent;                // цвет акцента Windows (для «Как в Windows»)
+
+        public static string Style = "windows";          // windows | linux
+        public static string ForceStyle;                  // для проверки: --style linux (настройку не меняет)
+        public static float Corner = 1f;                  // во сколько раз круглее углы (Linux — заметно круглее)
+        public static double WindowOpacity = 1.0;         // прозрачность окна: 1 — выкл, 0.93 — лёгкая, 0.85 — сильная
+        public static readonly string[] Styles = { "windows", "linux" };
+        public static readonly double[] Opacities = { 1.0, 0.93, 0.85 };
+        public static readonly Color LinuxOrange = ColorTranslator.FromHtml("#E95420");
 
         public static string FontText = "Segoe UI", FontSemi = "Segoe UI Semibold", FontTitle = "Segoe UI Semibold", FontIcons = "Segoe MDL2 Assets";
         public static Font Body, Small, Semibold, Title, Icons, IconsSmall;
@@ -56,15 +68,55 @@ namespace VrOptimizer
                 }
             }
             catch { }
-            AccentHover = Blend(Accent, Bg, 0.12f);
-            AccentPressed = Blend(Accent, Bg, 0.25f);
+            SystemAccent = Accent;
+
+            // Оформление из «Настроек»: стиль, прозрачность, свой цвет кнопок
+            Style = (ForceStyle ?? AppSettings.GetString("Style")) == "linux" ? "linux" : "windows";
+            int op; int.TryParse(AppSettings.GetString("Glass") ?? "0", out op);
+            WindowOpacity = Opacities[Math.Max(0, Math.Min(Opacities.Length - 1, op))];
+            if (Style == "linux")
+            {
+                Bg = ColorTranslator.FromHtml("#242424"); Card = ColorTranslator.FromHtml("#363636"); Stroke = ColorTranslator.FromHtml("#2B2B2B");
+                Control = ColorTranslator.FromHtml("#404040"); ControlHover = ColorTranslator.FromHtml("#4B4B4B");
+                NavHover = ColorTranslator.FromHtml("#303030"); NavSelected = ColorTranslator.FromHtml("#393939");
+                Corner = 1.9f;
+                Accent = LinuxOrange;
+            }
+            Color custom;
+            if (TryParseColor(AppSettings.GetString("Accent"), out custom)) Accent = custom;
+            SetAccent(Accent);
 
             Body = new Font(FontText, 10.5f);
             Small = new Font(FontText, 9f);
             Semibold = new Font(FontSemi, 10.5f);
-            Title = new Font(FontTitle, 20f);
+            Title = new Font(FontTitle, Style == "linux" ? 21f : 20f, Style == "linux" ? FontStyle.Bold : FontStyle.Regular);
             Icons = new Font(FontIcons, 14f);
             IconsSmall = new Font(FontIcons, 11f);
+        }
+
+        // Цвет кнопок можно менять на ходу: кнопки берут его при каждой перерисовке
+        public static void SetAccent(Color c)
+        {
+            Accent = c;
+            AccentHover = Blend(Accent, Bg, 0.12f);
+            AccentPressed = Blend(Accent, Bg, 0.25f);
+            AccentText = AccentTextFor(c);
+        }
+
+        public static Color AccentTextFor(Color c)
+        {
+            double lum = (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+            return lum > 0.55 ? Color.FromArgb(16, 16, 16) : Color.White;
+        }
+
+        // Цвет для стиля «по умолчанию» (без своего цвета): Windows — акцент системы, Linux — оранжевый
+        public static Color DefaultAccent { get { return Style == "linux" ? LinuxOrange : SystemAccent; } }
+
+        public static bool TryParseColor(string s, out Color c)
+        {
+            c = Color.Empty;
+            if (string.IsNullOrEmpty(s) || !System.Text.RegularExpressions.Regex.IsMatch(s, "^#[0-9A-Fa-f]{6}$")) return false;
+            try { c = ColorTranslator.FromHtml(s); return true; } catch { return false; }
         }
 
         public static Color Blend(Color a, Color b, float t)
@@ -75,7 +127,7 @@ namespace VrOptimizer
         public static GraphicsPath Round(RectangleF r, float rad)
         {
             var p = new GraphicsPath();
-            float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+            float d = Math.Min(rad * Corner * 2, Math.Min(r.Width, r.Height));
             if (d <= 0) { p.AddRectangle(r); return p; }
             p.AddArc(r.X, r.Y, d, d, 180, 90);
             p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
@@ -272,7 +324,7 @@ namespace VrOptimizer
             {
                 var r = new Rectangle(Ui.Px(4) + i * iw, Ui.Px(4), iw, Height - Ui.Px(8));
                 Color bg = Theme.Control, fg = Enabled ? Theme.Text : Theme.TextDim;
-                if (i == sel) { bg = Enabled ? Theme.Accent : Theme.TextDim; fg = Color.Black; }
+                if (i == sel) { bg = Enabled ? Theme.Accent : Theme.TextDim; fg = Enabled ? Theme.AccentText : Color.Black; }
                 else if (i == hover && Enabled) bg = Theme.ControlHover;
                 if (bg != Theme.Control)
                     using (var p = Theme.Round(new RectangleF(r.X + 1, r.Y, r.Width - 2, r.Height), Ui.Px(4))) using (var b = new SolidBrush(bg)) g.FillPath(b, p);
@@ -378,7 +430,7 @@ namespace VrOptimizer
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
             Color bg, fg;
             if (!Enabled) { bg = Theme.Control; fg = Theme.TextDim; }
-            else if (Accent) { bg = pressed ? Theme.AccentPressed : hover ? Theme.AccentHover : Theme.Accent; fg = Color.Black; }
+            else if (Accent) { bg = pressed ? Theme.AccentPressed : hover ? Theme.AccentHover : Theme.Accent; fg = Theme.AccentText; }
             else { bg = pressed ? Theme.Card : hover ? Theme.ControlHover : Theme.Control; fg = Theme.Text; }
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var p = Theme.Round(r, Ui.Px(4)))
@@ -458,7 +510,7 @@ namespace VrOptimizer
             float k = Ui.Px(on ? 14 : 12);
             float cx = on ? tr.Right - th / 2f : tr.Left + th / 2f;
             float cy = tr.Top + th / 2f;
-            using (var b = new SolidBrush(on ? Color.Black : (Enabled ? Theme.TextSecondary : Theme.TextDim)))
+            using (var b = new SolidBrush(on ? (Enabled ? Theme.AccentText : Color.Black) : (Enabled ? Theme.TextSecondary : Theme.TextDim)))
                 g.FillEllipse(b, cx - k / 2, cy - k / 2, k, k);
         }
     }

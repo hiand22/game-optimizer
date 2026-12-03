@@ -103,6 +103,10 @@ public static class GoIcon
 '@
 [GoIcon]::Save($Out, [int[]]@(16, 20, 24, 32, 40, 48, 64, 256))
 "Значок сохранён: $Out"
+# Тот же значок для Linux-версии (меню приложений, окно программы)
+$png = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'linux\game-optimizer.png'
+$b = [GoIcon]::Draw(256); $b.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
+"Значок для Linux: $png"
 if ($PreviewDir) {
     foreach ($s in 16, 24, 32, 48, 256) { $b = [GoIcon]::Draw($s); $b.Save((Join-Path $PreviewDir "go-$s.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose() }
 }

@@ -12,6 +12,7 @@
 
 VERSION="dev"
 set -u
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"   # сам скрипт (и через ярлык /usr/local/bin/game-optimizer)
 
 R="${GO_ROOT:-}"                                   # для самопроверки: подменённый корень файловой системы
 STATE="$R/var/lib/game-optimizer"
@@ -56,6 +57,8 @@ RU=(
  [m4]="4) Лимит заряда батареи…"
  [m5]="5) Советы для игр на Linux"
  [m6]="6) Вернуть как было"
+ [m7]="7) Сведения о компьютере"
+ [m8]="8) Установить программу (значок в меню приложений)"
  [m0]="0) Выход"
  [choose]="Выбери пункт: "
  [badchoice]="Нет такого пункта."
@@ -95,6 +98,48 @@ RU=(
  [tip5]="Ноутбук: играй от сети — от батареи мощность сильно урезается."
  [tip6]="Настройки этой программы действуют до перезагрузки — после неё всё возвращается само."
  [enter]="Нажми Enter…"
+ [h_info]="Сведения о компьютере"
+ [i_pc]="Компьютер:    %s"
+ [i_cpu]="Процессор:    %s"
+ [i_gpu]="Видеокарта:   %s"
+ [i_ram]="Память:       %s"
+ [i_disk]="Накопители:   %s"
+ [i_os]="Система:      %s"
+ [i_up]="Время работы: %s"
+ [i_load]="Сейчас:       %s"
+ [i_net]="Интернет:     %s"
+ [threads]="%s потоков"
+ [ramused]="%s, занято %s%%"
+ [ndisks]="дисков: %s"
+ [days]="%s дн %s"
+ [loadline]="процессор %s%% · процессов %s · служб работает %s"
+ [loadline2]="процессор %s%% · процессов %s"
+ [netline]="с включения скачано %s, отправлено %s"
+ [sysdisk]="Диск /:       занято %s из %s (%s)"
+ [unknown]="не удалось узнать"
+ [nvsleep]="NVIDIA спит, чтобы беречь батарею — проснётся, когда понадобится игре"
+ [cmon]="сбережение батареи вкл"
+ [cmset]="Сбережение батареи Lenovo включено: заряд примерно до 60–80 % (точнее решает сам ноутбук)."
+ [left]="Часть настроек сейчас вернуть не вышло (служба не запущена или драйвер не загружен) — они запомнены, повтори «Вернуть как было» позже."
+ [guiroot]="Окно программы запускается без sudo: bash game-optimizer-linux.sh — права она попросит сама. Сейчас — меню в терминале."
+ [nodisplay]="Нет графического сеанса — открываю меню в терминале."
+ [nogtk]="Для окна программы нужны Python и GTK 4. Установить: %s"
+ [askdeps]="Установить сейчас? [Д/н] "
+ [noguifile]="Файл окна программы не найден — скачай game-optimizer-linux.sh заново со страницы выпуска."
+ [installed]="Программа установлена: «Игровой оптимизатор» есть в меню приложений, в терминале — game-optimizer."
+ [needdeps]="Для окна программы ещё нужны Python и GTK 4: %s"
+ [uninstalled]="Программа удалена из меню приложений и /opt/game-optimizer."
+ [notrestored]="Программа меняла настройки, а вернуть их без пароля нельзя — сначала нажми «Вернуть как было», потом удаляй (или они вернутся сами после перезагрузки, кроме профиля питания и лимита заряда)."
+ [deck]="Steam Deck: %s · %s"
+ [deckcharge]="Если лимит сбрасывается — поставь его и в настройках Steam Deck (раздел «Питание»): Steam в режиме игры может задать свой."
+ [h_deck]="Steam Deck"
+ [tipd1]="Режим игры → кнопка «…» → «Производительность»: ограничение FPS и частоты экрана (40 Гц на LCD, 45 Гц на OLED — заметно дольше от батареи), лимит мощности (TDP) и FSR."
+ [tipd2]="Режимы этой программы действуют в режиме рабочего стола. В режиме игры мощностью управляет Steam — там её задают в «Производительности»."
+ [tipd3]="Для изменений нужен пароль администратора: у пользователя deck его по умолчанию нет — задай его в Konsole командой passwd."
+ [tipd4]="Лимит заряда есть и в настройках Steam Deck (раздел «Питание», в новых SteamOS) — для ноутбука-приставки, которая всё время на зарядке, ставь 80 %."
+ [tipd5]="Перед покупкой игры смотри значок совместимости Steam Deck в магазине («Проверено» / «Играбельно») и отзывы на ProtonDB."
+ [installed_user]="Программа установлена в твою папку: «Игровой оптимизатор» есть в меню приложений, в терминале — ~/.local/bin/game-optimizer."
+ [nogtk_deck]="На Steam Deck окну программы не хватает GTK 4 (системная часть SteamOS только для чтения, ставить её нельзя) — открываю меню в терминале: все функции те же."
  [usage]="Команды:
   (без аргументов)   меню
   --status           что сейчас включено
@@ -103,6 +148,11 @@ RU=(
   --gpu-power ВАТТ   мощность видеокарты NVIDIA или AMD
   --charge-limit N   заряжать батарею до N %% (50–100)
   --restore          вернуть как было
+  --info             сведения о компьютере
+  --gui              окно программы
+  --menu             меню в терминале
+  --install          установить (значок в меню приложений; нужен sudo)
+  --uninstall        удалить (сначала вернёт настройки)
   --lang ru|uk|en    язык
   --version          версия"
 )
@@ -137,6 +187,8 @@ UK=(
  [m4]="4) Ліміт заряду батареї…"
  [m5]="5) Поради для ігор на Linux"
  [m6]="6) Повернути як було"
+ [m7]="7) Відомості про комп'ютер"
+ [m8]="8) Встановити програму (значок у меню застосунків)"
  [m0]="0) Вихід"
  [choose]="Вибери пункт: "
  [badchoice]="Немає такого пункту."
@@ -176,6 +228,48 @@ UK=(
  [tip5]="Ноутбук: грай від мережі — від батареї потужність сильно урізається."
  [tip6]="Налаштування цієї програми діють до перезавантаження — після нього все повертається саме."
  [enter]="Натисни Enter…"
+ [h_info]="Відомості про комп'ютер"
+ [i_pc]="Комп'ютер:    %s"
+ [i_cpu]="Процесор:     %s"
+ [i_gpu]="Відеокарта:   %s"
+ [i_ram]="Пам'ять:      %s"
+ [i_disk]="Накопичувачі: %s"
+ [i_os]="Система:      %s"
+ [i_up]="Час роботи:   %s"
+ [i_load]="Зараз:        %s"
+ [i_net]="Інтернет:     %s"
+ [threads]="%s потоків"
+ [ramused]="%s, зайнято %s%%"
+ [ndisks]="дисків: %s"
+ [days]="%s дн %s"
+ [loadline]="процесор %s%% · процесів %s · служб працює %s"
+ [loadline2]="процесор %s%% · процесів %s"
+ [netline]="з увімкнення завантажено %s, надіслано %s"
+ [sysdisk]="Диск /:       зайнято %s з %s (%s)"
+ [unknown]="не вдалося дізнатися"
+ [nvsleep]="NVIDIA спить, щоб берегти батарею — прокинеться, коли знадобиться грі"
+ [cmon]="збереження батареї увімк"
+ [cmset]="Збереження батареї Lenovo увімкнено: заряд приблизно до 60–80 % (точніше вирішує сам ноутбук)."
+ [left]="Частину налаштувань зараз повернути не вдалося (служба не запущена або драйвер не завантажений) — їх запам'ятовано, повтори «Повернути як було» пізніше."
+ [guiroot]="Вікно програми запускається без sudo: bash game-optimizer-linux.sh — права вона попросить сама. Зараз — меню в терміналі."
+ [nodisplay]="Немає графічного сеансу — відкриваю меню в терміналі."
+ [nogtk]="Для вікна програми потрібні Python і GTK 4. Встановити: %s"
+ [askdeps]="Встановити зараз? [Т/н] "
+ [noguifile]="Файл вікна програми не знайдено — завантаж game-optimizer-linux.sh заново зі сторінки випуску."
+ [installed]="Програму встановлено: «Ігровий оптимізатор» є в меню застосунків, у терміналі — game-optimizer."
+ [needdeps]="Для вікна програми ще потрібні Python і GTK 4: %s"
+ [uninstalled]="Програму видалено з меню застосунків і /opt/game-optimizer."
+ [notrestored]="Програма змінювала налаштування, а повернути їх без пароля не можна — спершу натисни «Повернути як було», потім видаляй (або вони повернуться самі після перезавантаження, крім профілю живлення й ліміту заряду)."
+ [deck]="Steam Deck: %s · %s"
+ [deckcharge]="Якщо ліміт скидається — встанови його й у налаштуваннях Steam Deck (розділ «Живлення»): Steam у режимі гри може задати свій."
+ [h_deck]="Steam Deck"
+ [tipd1]="Режим гри → кнопка «…» → «Продуктивність»: обмеження FPS і частоти екрана (40 Гц на LCD, 45 Гц на OLED — помітно довше від батареї), ліміт потужності (TDP) і FSR."
+ [tipd2]="Режими цієї програми діють у режимі робочого столу. У режимі гри потужністю керує Steam — там її задають у «Продуктивності»."
+ [tipd3]="Для змін потрібен пароль адміністратора: у користувача deck його за замовчуванням немає — задай його в Konsole командою passwd."
+ [tipd4]="Ліміт заряду є й у налаштуваннях Steam Deck (розділ «Живлення», у нових SteamOS) — якщо приставка весь час на зарядці, став 80 %."
+ [tipd5]="Перед купівлею гри дивись значок сумісності Steam Deck у магазині («Перевірено» / «Придатна для гри») і відгуки на ProtonDB."
+ [installed_user]="Програму встановлено у твою папку: «Ігровий оптимізатор» є в меню застосунків, у терміналі — ~/.local/bin/game-optimizer."
+ [nogtk_deck]="На Steam Deck вікну програми бракує GTK 4 (системна частина SteamOS лише для читання, ставити її не можна) — відкриваю меню в терміналі: усі функції ті самі."
  [usage]="Команди:
   (без аргументів)   меню
   --status           що зараз увімкнено
@@ -184,6 +278,11 @@ UK=(
   --gpu-power ВАТТ   потужність відеокарти NVIDIA або AMD
   --charge-limit N   заряджати батарею до N %% (50–100)
   --restore          повернути як було
+  --info             відомості про комп'ютер
+  --gui              вікно програми
+  --menu             меню в терміналі
+  --install          встановити (значок у меню застосунків; потрібен sudo)
+  --uninstall        видалити (спершу поверне налаштування)
   --lang ru|uk|en    мова
   --version          версія"
 )
@@ -218,6 +317,8 @@ EN=(
  [m4]="4) Battery charge limit…"
  [m5]="5) Tips for gaming on Linux"
  [m6]="6) Restore"
+ [m7]="7) PC information"
+ [m8]="8) Install the app (icon in the app menu)"
  [m0]="0) Exit"
  [choose]="Choose: "
  [badchoice]="No such option."
@@ -257,6 +358,48 @@ EN=(
  [tip5]="Laptop: play plugged in — on battery the power is heavily limited."
  [tip6]="This app's settings last until reboot — after that everything goes back by itself."
  [enter]="Press Enter…"
+ [h_info]="PC information"
+ [i_pc]="Computer: %s"
+ [i_cpu]="CPU:      %s"
+ [i_gpu]="GPU:      %s"
+ [i_ram]="Memory:   %s"
+ [i_disk]="Storage:  %s"
+ [i_os]="System:   %s"
+ [i_up]="Uptime:   %s"
+ [i_load]="Now:      %s"
+ [i_net]="Internet: %s"
+ [threads]="%s threads"
+ [ramused]="%s, %s%% used"
+ [ndisks]="drives: %s"
+ [days]="%s d %s"
+ [loadline]="CPU %s%% · %s processes · %s services running"
+ [loadline2]="CPU %s%% · %s processes"
+ [netline]="since boot: %s downloaded, %s uploaded"
+ [sysdisk]="Drive /:  %s of %s used (%s)"
+ [unknown]="couldn't find out"
+ [nvsleep]="NVIDIA is asleep to save battery — it wakes up when a game needs it"
+ [cmon]="battery conservation on"
+ [cmset]="Lenovo battery conservation is on: charging stops at about 60–80% (the laptop decides exactly)."
+ [left]="Some settings couldn't be restored right now (a service isn't running or a driver isn't loaded) — they're remembered; run «Restore» again later."
+ [guiroot]="The app window runs without sudo: bash game-optimizer-linux.sh — it asks for rights when needed. Opening the terminal menu now."
+ [nodisplay]="No graphical session — opening the terminal menu."
+ [nogtk]="The app window needs Python and GTK 4. Install: %s"
+ [askdeps]="Install now? [Y/n] "
+ [noguifile]="App window file not found — download game-optimizer-linux.sh again from the release page."
+ [installed]="Installed: «Game Optimizer» is in the app menu; in a terminal — game-optimizer."
+ [needdeps]="The app window still needs Python and GTK 4: %s"
+ [uninstalled]="Removed from the app menu and /opt/game-optimizer."
+ [notrestored]="The app changed settings and can't restore them without a password — press «Restore» first, then uninstall (or they go back after a reboot, except the power profile and charge limit)."
+ [deck]="Steam Deck: %s · %s"
+ [deckcharge]="If the limit resets, also set it in the Steam Deck settings (Power section): Steam in Gaming Mode may apply its own."
+ [h_deck]="Steam Deck"
+ [tipd1]="Gaming Mode → «…» button → Performance: frame rate and refresh rate limits (40 Hz on LCD, 45 Hz on OLED — noticeably longer battery life), power limit (TDP) and FSR."
+ [tipd2]="This app's modes work in Desktop Mode. In Gaming Mode Steam controls power — set it under Performance."
+ [tipd3]="Changes need an admin password: the deck user has none by default — set one in Konsole with passwd."
+ [tipd4]="The Steam Deck settings also have a charge limit (Power section, in newer SteamOS) — if the Deck is always plugged in, use 80%."
+ [tipd5]="Before buying a game, check its Steam Deck compatibility badge in the store (Verified / Playable) and ProtonDB reports."
+ [installed_user]="Installed in your home folder: «Game Optimizer» is in the app menu; in a terminal — ~/.local/bin/game-optimizer."
+ [nogtk_deck]="On Steam Deck the app window needs GTK 4, which can't be installed (SteamOS system files are read-only) — opening the terminal menu: all features are the same."
  [usage]="Commands:
   (no arguments)     menu
   --status           what is on now
@@ -265,6 +408,11 @@ EN=(
   --gpu-power WATTS  NVIDIA or AMD GPU power limit
   --charge-limit N   charge the battery up to N %% (50–100)
   --restore          restore
+  --info             PC information
+  --gui              app window
+  --menu             terminal menu
+  --install          install (icon in the app menu; needs sudo)
+  --uninstall        uninstall (restores settings first)
   --lang ru|uk|en    language
   --version          version"
 )
@@ -376,7 +524,51 @@ amd_read() {
 amd_can() { [ "$AMD_MAX" -gt 0 ] && [ "$AMD_MAX" -ge "$AMD_MIN" ]; }
 amd_set() { wr "$AMD_HW/power1_cap" $(( $1 * 1000000 )); }
 
-bat_dir() { local b; for b in "$PSUP"/BAT*; do [ -e "$b/capacity" ] && { echo "$b"; return 0; }; done; return 1; }
+# Батарея ноутбука: не только BAT0/BAT1 (бывает CMB0, BATC…), но не батарейки мышек и геймпадов
+bat_dir() {
+  local b
+  for b in "$PSUP"/*; do
+    [ -e "$b/capacity" ] || continue
+    [ ! -e "$b/type" ] || [ "$(rd "$b/type")" = "Battery" ] || continue
+    [ "$(rd "$b/scope")" = "Device" ] && continue
+    case "${b##*/}" in hidpp_*|hid-*|ps-controller*|*-battery-*|wacom_*|nintendo_*) continue ;; esac
+    echo "$b"; return 0
+  done
+  return 1
+}
+
+# Steam Deck: Valve Jupiter — LCD, Galileo — OLED; SteamOS — Linux на основе Arch с системой «только для чтения»
+deck_model() {
+  [ "$(rd "$R/sys/class/dmi/id/sys_vendor")" = "Valve" ] || return 1
+  case "$(rd "$R/sys/class/dmi/id/product_name")" in
+    Jupiter) echo "Steam Deck LCD" ;;
+    Galileo) echo "Steam Deck OLED" ;;
+    *) echo "Steam Deck" ;;
+  esac
+}
+is_steamos() { grep -qx 'ID=steamos' "$R/etc/os-release" 2>/dev/null; }
+os_version() { sed -n 's/^VERSION_ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$R/etc/os-release" 2>/dev/null | head -n1; }
+# лимит заряда Steam Deck — у его контроллера заряда (файл в hwmon; номер hwmon на LCD и OLED разный)
+deck_charge_file() {
+  deck_model >/dev/null || return 1
+  local h; for h in "$R"/sys/class/hwmon/hwmon*; do [ -e "$h/max_battery_charge_level" ] && { echo "$h/max_battery_charge_level"; return 0; }; done
+  return 1
+}
+
+# Lenovo IdeaPad / Legion: «режим сбережения батареи» вместо точного лимита заряда
+ideapad_cm() { local f; for f in "$R"/sys/bus/platform/drivers/ideapad_acpi/*/conservation_mode; do [ -e "$f" ] && { echo "$f"; return 0; }; done; return 1; }
+
+# Дискретная NVIDIA на ноутбуке спит (экономит батарею) — не будим её только ради цифр в состоянии
+nv_asleep() {
+  local d any=0
+  for d in "$R"/sys/bus/pci/devices/*; do
+    [ "$(rd "$d/vendor")" = "0x10de" ] || continue
+    case "$(rd "$d/class")" in 0x03*) ;; *) continue ;; esac
+    any=1
+    [ "$(rd "$d/power/runtime_status")" = "suspended" ] || return 1
+  done
+  [ $any = 1 ]
+}
 
 # ---------------------------------------------------------------- запоминание «как было»
 bk_get() { [ -f "$BACKUP" ] && sed -n "s/^$1=//p" "$BACKUP" | head -n1; }
@@ -391,7 +583,8 @@ bk_put() {   # запоминаем только самое первое зна�
 # ---------------------------------------------------------------- состояние
 status() {
   printf '%s%s%s\n' "$C_HEAD" "$(msg title "$VERSION")" "$C_0"
-  local c g b p
+  local c g b p dm
+  if dm="$(deck_model)"; then msg deck "$dm" "$(if is_steamos; then echo "SteamOS $(os_version)"; else echo Linux; fi)"; echo; fi
   c="$(cpu_name)"; c="${c:-?}"
   g="$(gov_get)"; [ -n "$g" ] && c="$c · $(msg gov "$g")"
   b="$(boost_get)"; [ -n "$b" ] && c="$c · $(msg "boost$b")"
@@ -401,7 +594,8 @@ status() {
   else p="$(msg pnone)"; fi
   msg power "$p"; echo
   local anygpu=0 s
-  if nv_read; then
+  if nv_asleep; then msg gpu "$(msg nvsleep)"; echo; anygpu=1
+  elif nv_read; then
     s="$NV_NAME"
     nv_can && s="$s · $(msg gpupw "$NV_CUR" "$NV_DEF" "$NV_MIN" "$NV_MAX")"
     [ "$NV_TEMP" -gt 0 ] 2>/dev/null && s="$s · $NV_TEMP °C"
@@ -421,6 +615,8 @@ status() {
     stt="$(msg "s_$st")"; [ "$stt" = "s_$st" ] && stt="$st"
     lim="$(rd "$bd/charge_control_end_threshold")"
     [ -n "$lim" ] && stt="$stt · $(msg batlim "$lim")"
+    local cm; cm="$(ideapad_cm)" && [ "$(rd "$cm")" = "1" ] && stt="$stt · $(msg cmon)"
+    local dcf dv; if dcf="$(deck_charge_file)"; then dv=$(int "$(rd "$dcf")"); [ "$dv" -gt 0 ] && [ "$dv" -lt 100 ] && stt="$stt · $(msg batlim "$dv")"; fi
     msg bat "$(rd "$bd/capacity")" "$stt"; echo
   fi
   local gm
@@ -527,7 +723,21 @@ set_charge() {
   if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -lt 50 ] || [ "$n" -gt 100 ]; then warn chbad; return 1; fi
   bd="$(bat_dir)" || { warn chnone; return 1; }
   f="$bd/charge_control_end_threshold"
-  [ -e "$f" ] || { warn chnone; return 1; }
+  if [ ! -e "$f" ]; then
+    # Steam Deck: свой файл; 0 — без лимита (так же, как «100 %»)
+    local df; if df="$(deck_charge_file)"; then
+      bk_put deck_charge "$(int "$(rd "$df")")"
+      local dv=$n; [ "$n" -ge 100 ] && dv=0
+      if wr "$df" "$dv"; then ok chset "$n"; dim deckcharge; else warn fail "max_battery_charge_level"; return 1; fi
+      return 0
+    fi
+    # Lenovo IdeaPad / Legion: точного лимита нет — есть «сбережение батареи» (заряд примерно до 60–80 %, решает ноутбук)
+    local cm; cm="$(ideapad_cm)" || { warn chnone; return 1; }
+    bk_put conservation "$(rd "$cm")"
+    local want=1; [ "$n" -ge 100 ] && want=0
+    if wr "$cm" "$want"; then if [ $want = 1 ]; then ok cmset; else ok chset 100; fi; else warn fail "conservation_mode"; return 1; fi
+    return 0
+  fi
   bk_put charge "$(rd "$f")"
   # у некоторых ноутбуков (ThinkPad) порог начала заряда должен быть ниже порога конца
   local s="$bd/charge_control_start_threshold"
@@ -539,43 +749,345 @@ restore_all() {
   need_root || return 1
   head_ h_restore
   if [ ! -f "$BACKUP" ]; then dim nothing; return 0; fi
-  local v bd
-  v="$(bk_get ppd)";       if [[ "$v" =~ ^[a-z-]+$ ]] && ppd_ok; then powerprofilesctl set "$v" >/dev/null 2>&1 && ok back "power-profiles-daemon" "$v"; fi
-  v="$(bk_get profile)";   if [[ "$v" =~ ^[a-z-]+$ ]]; then wr "$PROFILE" "$v" && ok back "platform_profile" "$v"; fi
-  v="$(bk_get governor)";  if [[ "$v" =~ ^[a-z_]+$ ]]; then gov_set "$v" && ok back "scaling_governor" "$v"; fi
-  v="$(bk_get boost)";     if [[ "$v" =~ ^[01]$ ]]; then boost_set "$v" && ok back "CPU Boost" "$v"; fi
-  v="$(bk_get nv_power)";  if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ] && has nvidia-smi; then nv_set "$v" >/dev/null && ok back "NVIDIA power limit" "$v W"; fi
-  v="$(bk_get amd_power_uw)"; if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ] && amd_read; then wr "$AMD_HW/power1_cap" "$v" && ok back "AMD power limit" "$(( v / 1000000 )) W"; fi
-  v="$(bk_get maxmap)";    if [[ "$v" =~ ^[0-9]+$ ]]; then wr "$MAXMAP" "$v" && ok back "vm.max_map_count" "$v"; fi
-  v="$(bk_get splitlock)"; if [[ "$v" =~ ^[0-9]+$ ]]; then wr "$SPLITLOCK" "$v" && ok back "split_lock_mitigate" "$v"; fi
-  if bd="$(bat_dir)"; then
-    v="$(bk_get charge)";       if [[ "$v" =~ ^[0-9]+$ ]]; then wr "$bd/charge_control_end_threshold" "$v" && ok back "charge_control_end_threshold" "$v"; fi
-    v="$(bk_get charge_start)"; if [[ "$v" =~ ^[0-9]+$ ]]; then wr "$bd/charge_control_start_threshold" "$v"; fi
+  # что вернуть не вышло (служба не запущена, драйвер не загружен) — остаётся в копии, вернётся в следующий раз
+  local v bd left=""
+  keep() { left="$left$1=$2"$'\n'; }
+  v="$(bk_get ppd)"
+  if [[ "$v" =~ ^[a-z-]+$ ]]; then
+    if ppd_ok && powerprofilesctl set "$v" >/dev/null 2>&1; then ok back "power-profiles-daemon" "$v"; else keep ppd "$v"; fi
   fi
-  rm -f "$BACKUP"
-  ok restored
+  v="$(bk_get profile)";   if [[ "$v" =~ ^[a-z-]+$ ]]; then if wr "$PROFILE" "$v"; then ok back "platform_profile" "$v"; else keep profile "$v"; fi; fi
+  v="$(bk_get governor)";  if [[ "$v" =~ ^[a-z_]+$ ]]; then if gov_set "$v"; then ok back "scaling_governor" "$v"; else keep governor "$v"; fi; fi
+  v="$(bk_get boost)";     if [[ "$v" =~ ^[01]$ ]]; then if boost_set "$v"; then ok back "CPU Boost" "$v"; else keep boost "$v"; fi; fi
+  v="$(bk_get nv_power)"
+  if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ]; then
+    if has nvidia-smi && nv_set "$v" >/dev/null; then ok back "NVIDIA power limit" "$v W"; else keep nv_power "$v"; fi
+  fi
+  v="$(bk_get amd_power_uw)"
+  if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ]; then
+    if amd_read && wr "$AMD_HW/power1_cap" "$v"; then ok back "AMD power limit" "$(( v / 1000000 )) W"; else keep amd_power_uw "$v"; fi
+  fi
+  v="$(bk_get maxmap)";    if [[ "$v" =~ ^[0-9]+$ ]]; then if wr "$MAXMAP" "$v"; then ok back "vm.max_map_count" "$v"; else keep maxmap "$v"; fi; fi
+  v="$(bk_get splitlock)"; if [[ "$v" =~ ^[0-9]+$ ]]; then if wr "$SPLITLOCK" "$v"; then ok back "split_lock_mitigate" "$v"; else keep splitlock "$v"; fi; fi
+  if bd="$(bat_dir)"; then
+    v="$(bk_get charge)";       if [[ "$v" =~ ^[0-9]+$ ]]; then if wr "$bd/charge_control_end_threshold" "$v"; then ok back "charge_control_end_threshold" "$v"; else keep charge "$v"; fi; fi
+    v="$(bk_get charge_start)"; if [[ "$v" =~ ^[0-9]+$ ]]; then wr "$bd/charge_control_start_threshold" "$v" || keep charge_start "$v"; fi
+  fi
+  local cm
+  v="$(bk_get conservation)"; if [[ "$v" =~ ^[01]$ ]]; then if cm="$(ideapad_cm)" && wr "$cm" "$v"; then ok back "conservation_mode" "$v"; else keep conservation "$v"; fi; fi
+  local dcf
+  v="$(bk_get deck_charge)"; if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -le 100 ]; then if dcf="$(deck_charge_file)" && wr "$dcf" "$v"; then ok back "Steam Deck charge limit" "$v"; else keep deck_charge "$v"; fi; fi
+  if [ -n "$left" ]; then
+    printf '%s' "$left" > "$BACKUP"
+    warn left
+  else
+    rm -f "$BACKUP"
+    ok restored
+  fi
 }
 
 tips() {
   head_ h_tips
   local i
   for i in 1 2 3 4 5 6; do printf '  • %s\n' "$(msg "tip$i")"; done
+  if deck_model >/dev/null; then
+    head_ h_deck
+    for i in 1 2 3 4 5; do printf '  • %s\n' "$(msg "tipd$i")"; done
+  fi
 }
 
+# ---------------------------------------------------------------- сведения о компьютере (ничего не меняет, root не нужен)
+human() {   # байты → «1,86 ТБ», «729,7 ГБ»
+  awk -v b="$1" -v l="$LNG" 'BEGIN {
+    n = split(l == "en" ? "B KB MB GB TB" : "Б КБ МБ ГБ ТБ", u, " "); i = 1
+    while (b >= 1024 && i < n) { b /= 1024; i++ }
+    s = sprintf(i >= 5 ? "%.2f" : (i >= 4 ? "%.1f" : "%.0f"), b)
+    if (l != "en") gsub(/\./, ",", s)
+    printf "%s %s", s, u[i] }'
+}
+
+pc_model() {
+  local d="$R/sys/class/dmi/id" v p dm
+  if dm="$(deck_model)"; then echo "$dm"; return 0; fi
+  v="$(rd "$d/sys_vendor")"; p="$(rd "$d/product_name")"
+  case "$(echo "$p" | tr 'A-Z' 'a-z')" in ""|"system product name"|"to be filled by o.e.m."|"default string"|"not applicable")
+    v="$(rd "$d/board_vendor")"; p="$(rd "$d/board_name")" ;;
+  esac
+  case "$v" in *ASUSTeK*) v=ASUS ;; *Micro-Star*) v=MSI ;; *Gigabyte*|*GIGABYTE*) v=Gigabyte ;; *Hewlett*) v=HP ;; *"To be filled"*|"System manufacturer") v="" ;; esac
+  [ -n "$p" ] || return 1
+  case "$p" in "$v"*) echo "$p" ;; *) echo "${v:+$v }$p" ;; esac
+}
+
+pc_gpu() {
+  if nv_read; then echo "$NV_NAME"; return 0; fi
+  if amd_read; then echo "$AMD_NAME"; return 0; fi
+  if [ -z "$R" ] && has lspci; then
+    lspci 2>/dev/null | grep -iE 'vga|3d controller' | head -n1 | sed 's/^[^:]*: //'
+    return 0
+  fi
+  return 1
+}
+
+pc_storage() {   # «1,86 ТБ · дисков: 2» — только внутренние диски (без флешек, CD, виртуальных)
+  local b sz total=0 n=0
+  for b in "$R"/sys/block/*; do
+    [ -e "$b/size" ] || continue
+    case "${b##*/}" in loop*|ram*|zram*|sr*|dm-*|md*|fd*) continue ;; esac
+    [ "$(rd "$b/removable")" = "1" ] && continue
+    sz=$(int "$(rd "$b/size")")
+    [ "$sz" -gt 0 ] || continue
+    total=$(( total + sz * 512 )); n=$(( n + 1 ))
+  done
+  [ $n -gt 0 ] || return 1
+  if [ $n -gt 1 ]; then echo "$(human $total) · $(msg ndisks $n)"; else human $total; fi
+}
+
+pc_uptime() {
+  local s d h m
+  s=$(int "$(cut -d' ' -f1 "$R/proc/uptime" 2>/dev/null)")
+  d=$(( s / 86400 )); h=$(( s % 86400 / 3600 )); m=$(( s % 3600 / 60 ))
+  if [ $d -gt 0 ]; then msg days "$d" "$(printf '%d:%02d' $h $m)"; else printf '%d:%02d' $h $m; fi
+}
+
+cpu_load() {   # загрузка процессора за полсекунды, %
+  local a b
+  a=$(awk '/^cpu /{print $2+$3+$4+$7+$8+$9, $5+$6}' "$R/proc/stat" 2>/dev/null)
+  sleep 0.5
+  b=$(awk '/^cpu /{print $2+$3+$4+$7+$8+$9, $5+$6}' "$R/proc/stat" 2>/dev/null)
+  echo "$a $b" | awk '{ busy = $3 - $1; idle = $4 - $2; t = busy + idle; printf "%d", (t > 0 ? busy * 100 / t : 0) }'
+}
+
+pc_info() {
+  head_ h_info
+  local v
+  v="$(pc_model)" || v="$(msg unknown)"; msg i_pc "$v"; echo
+  v="$(cpu_name)"; v="${v:-$(msg unknown)}"
+  local th; th=$(grep -c '^processor' "$R/proc/cpuinfo" 2>/dev/null); [ "${th:-0}" -gt 0 ] && v="$v · $(msg threads "$th")"
+  msg i_cpu "$v"; echo
+  v="$(pc_gpu)"; msg i_gpu "${v:-$(msg gpunone)}"; echo
+  local mt ma
+  mt=$(awk '/^MemTotal:/{print $2}' "$R/proc/meminfo" 2>/dev/null); ma=$(awk '/^MemAvailable:/{print $2}' "$R/proc/meminfo" 2>/dev/null)
+  if [ -n "$mt" ] && [ "$mt" -gt 0 ]; then
+    msg i_ram "$(msg ramused "$(human $(( mt * 1024 )))" "$(( (mt - ${ma:-$mt}) * 100 / mt ))")"; echo
+  fi
+  v="$(pc_storage)" && { msg i_disk "$v"; echo; }
+  local os kern
+  os="$(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$R/etc/os-release" 2>/dev/null | head -n1)"
+  kern="$(rd "$R/proc/sys/kernel/osrelease")"
+  msg i_os "${os:-Linux}${kern:+ · $kern}"; echo
+  [ -r "$R/proc/uptime" ] && { msg i_up "$(pc_uptime)"; echo; }
+  local procs svcs load
+  procs=$(find "$R/proc" -maxdepth 1 -name '[0-9]*' -type d 2>/dev/null | wc -l)
+  load="$(cpu_load)"
+  if [ -z "$R" ] && has systemctl; then
+    svcs=$(systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | wc -l)
+    msg i_load "$(msg loadline "$load" "$procs" "$svcs")"
+  else msg i_load "$(msg loadline2 "$load" "$procs")"; fi
+  echo
+  local rx tx
+  read -r rx tx < <(awk 'NR > 2 { sub(/^ +/, ""); split($0, a, /[: ]+/); n = a[1]
+      if (n == "" || n ~ /^(lo|docker|veth|br-|virbr|vnet|tun|tap)/) next
+      rx += a[2]; tx += a[10] } END { printf "%d %d", rx, tx }' "$R/proc/net/dev" 2>/dev/null)
+  [ -n "${rx:-}" ] && [ "$rx" -gt 0 ] && { msg i_net "$(msg netline "$(human "$rx")" "$(human "$tx")")"; echo; }
+  local dl
+  dl=$(df -Pk "${R:-/}" 2>/dev/null | awk 'NR == 2 { print $3 * 1024, $2 * 1024, $5 }')
+  if [ -n "$dl" ]; then
+    local u t p; read -r u t p <<< "$dl"
+    msg sysdisk "$(human "$u")" "$(human "$t")" "$p"; echo
+  fi
+  local bd
+  if bd="$(bat_dir)"; then
+    local st stt; st="$(rd "$bd/status")"; stt="$(msg "s_$st")"; [ "$stt" = "s_$st" ] && stt="$st"
+    msg bat "$(rd "$bd/capacity")" "$stt"; echo
+  fi
+}
+
+# ---------------------------------------------------------------- состояние для окна программы (ключ=значение, без прав root)
+kv() { printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr -d '\n\r')"; }
+status_kv() {
+  kv version "$VERSION"
+  if is_root; then kv root 1; else kv root 0; fi
+  local dm; if dm="$(deck_model)"; then kv deck "$dm"; else kv deck ""; fi
+  if is_steamos; then kv steamos 1; else kv steamos 0; fi
+  kv os_version "$(os_version)"
+  if ppd_ok; then kv ppd "$(ppd_get)"; kv ppd_list "$(powerprofilesctl list 2>/dev/null | sed -n 's/^[ *]*\([a-z-]*\):$/\1/p' | tr '\n' ' ')"; else kv ppd ""; fi
+  [ -e "$PROFILE" ] && { kv profile "$(rd "$PROFILE")"; kv profile_choices "$(rd "${PROFILE}_choices")"; }
+  kv governor "$(gov_get)"
+  kv boost "$(boost_get)"
+  if nv_asleep; then kv gpu sleep
+  elif nv_read; then
+    kv gpu nvidia; kv gpu_name "$NV_NAME"; kv gpu_cur "$NV_CUR"; kv gpu_def "$NV_DEF"; kv gpu_min "$NV_MIN"; kv gpu_max "$NV_MAX"; kv gpu_temp "$NV_TEMP"
+    if nv_can; then kv gpu_can 1; else kv gpu_can 0; fi
+  elif amd_read; then
+    kv gpu amd; kv gpu_name "$AMD_NAME"; kv gpu_cur "$AMD_CUR"; kv gpu_def "$AMD_DEF"; kv gpu_min "$AMD_MIN"; kv gpu_max "$AMD_MAX"; kv gpu_temp "$AMD_TEMP"
+    if amd_can; then kv gpu_can 1; else kv gpu_can 0; fi
+  else kv gpu none; fi
+  local bd cm
+  if bd="$(bat_dir)"; then
+    kv bat 1; kv bat_cap "$(rd "$bd/capacity")"; kv bat_status "$(rd "$bd/status")"
+    local dcf dv
+    if [ -e "$bd/charge_control_end_threshold" ]; then kv charge_kind threshold; kv charge "$(rd "$bd/charge_control_end_threshold")"
+    elif dcf="$(deck_charge_file)"; then dv=$(int "$(rd "$dcf")"); [ "$dv" -le 0 ] && dv=100; kv charge_kind deck; kv charge "$dv"
+    elif cm="$(ideapad_cm)"; then kv charge_kind ideapad; kv conservation "$(rd "$cm")"
+    else kv charge_kind none; fi
+  else kv bat 0; fi
+  [ -e "$MAXMAP" ] && kv maxmap "$(rd "$MAXMAP")"
+  [ -e "$SPLITLOCK" ] && kv splitlock "$(rd "$SPLITLOCK")"
+  if has gamemoderun; then kv gamemode 1; else kv gamemode 0; fi
+  if has mangohud; then kv mangohud 1; else kv mangohud 0; fi
+  if [ -f "$BACKUP" ]; then kv changed 1; else kv changed 0; fi
+  if [ -x "$GO_OPT/game-optimizer-linux.sh" ]; then kv installed 1; kv install_scope system
+  else install_paths user; if [ -x "$I_DIR/game-optimizer-linux.sh" ]; then kv installed 1; kv install_scope user; else kv installed 0; fi; fi
+  return 0
+}
+
+# ---------------------------------------------------------------- окно программы (GTK 4) и установка в меню приложений
+GO_OPT="$R/opt/game-optimizer"
+GO_DESKTOP="$R/usr/share/applications/io.github.hiand22.GameOptimizer.desktop"
+GO_ICON="$R/usr/share/icons/hicolor/256x256/apps/game-optimizer.png"
+GO_LINK="$R/usr/local/bin/game-optimizer"
+
+self_dir() { cd "$(dirname "$SELF")" 2>/dev/null && pwd; }
+
+# Файл окна: рядом со скриптом (установленная программа, исходники) или в конце этого же файла (скачанный выпуск)
+gui_file() {
+  local here; here="$(self_dir)"
+  if [ -n "$here" ] && [ -f "$here/game-optimizer-gui.py" ]; then echo "$here/game-optimizer-gui.py"; return 0; fi
+  grep -q '^__GO_GUI_BEGIN__$' "$SELF" 2>/dev/null || return 1
+  local dir="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/game-optimizer" f
+  mkdir -p -m 700 "$dir" 2>/dev/null || return 1
+  f="$dir/game-optimizer-gui-$VERSION.py"
+  sed -n '/^__GO_GUI_BEGIN__$/,/^__GO_GUI_END__$/{/^__GO_GUI_/d;p;}' "$SELF" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f" || return 1
+  [ -f "$dir/game-optimizer.png" ] || icon_to "$dir/game-optimizer.png" 2>/dev/null   # значок окна
+  echo "$f"
+}
+
+icon_to() {   # icon_to ФАЙЛ — значок программы (PNG)
+  local here; here="$(self_dir)"
+  if [ -n "$here" ] && [ -f "$here/game-optimizer.png" ]; then install -m 644 "$here/game-optimizer.png" "$1"; return; fi
+  grep -q '^__GO_ICON_BEGIN__$' "$SELF" 2>/dev/null || return 1
+  sed -n '/^__GO_ICON_BEGIN__$/,/^__GO_ICON_END__$/{/^__GO_ICON_/d;p;}' "$SELF" | base64 -d > "$1" 2>/dev/null && chmod 644 "$1"
+}
+
+graphical() { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; }
+gui_ok() { has python3 && python3 -c 'import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' >/dev/null 2>&1; }
+gui_deps() {   # как поставить Python + GTK 4 в этом дистрибутиве
+  if has apt-get; then echo "sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1"
+  elif has dnf; then echo "sudo dnf install -y python3-gobject gtk4 libadwaita"
+  elif has pacman; then echo "sudo pacman -S --needed --noconfirm python-gobject gtk4 libadwaita"
+  elif has zypper; then echo "sudo zypper install -y python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1"
+  else return 1; fi
+}
+
+run_gui() {   # открывает окно; если не получилось — 1 (тогда меню в терминале)
+  if [ -z "$R" ] && [ "$(id -u)" -eq 0 ]; then warn guiroot; return 1; fi
+  graphical || { warn nodisplay; return 1; }
+  if ! gui_ok; then
+    if is_steamos; then warn nogtk_deck; return 1; fi   # системная часть SteamOS только для чтения — ставить пакеты нельзя
+    local cmd; cmd="$(gui_deps)" || { warn nogtk "python3-gi, GTK 4, libadwaita"; return 1; }
+    warn nogtk "$cmd"
+    [ -t 0 ] || return 1
+    printf '%s' "$(msg askdeps)"
+    local a; read -r a || a=n
+    case "$a" in ""|y|Y|д|Д|т|Т|yes|да|так) eval "$cmd" && gui_ok || return 1 ;; *) return 1 ;; esac
+  fi
+  local g; g="$(gui_file)" || { warn noguifile; return 1; }
+  GO_ENGINE="$SELF" GO_LANG="$LNG" GO_VERSION="$VERSION" exec python3 "$g"
+}
+
+# Куда ставить: system — /opt и /usr/share (с sudo), user — в домашнюю папку (без пароля; на Steam Deck — только так:
+# системная часть SteamOS только для чтения и стирается при обновлениях)
+install_scope() {
+  if [ -n "${GO_USER_INSTALL:-}" ] || is_steamos || ! is_root; then echo user; else echo system; fi
+}
+install_paths() {
+  I_OWNER=""
+  if [ "$1" = user ]; then
+    local home="${HOME:-}"
+    # sudo на Steam Deck: ставим в папку того, кто запустил sudo
+    if [ -z "$R" ] && [ "$(id -u)" -eq 0 ]; then
+      local who=""
+      if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then who="$SUDO_USER"
+      elif [ -n "${PKEXEC_UID:-}" ] && [ "$PKEXEC_UID" != 0 ]; then who="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1)"; fi
+      if [ -n "$who" ]; then home="$(getent passwd "$who" 2>/dev/null | cut -d: -f6)"; home="${home:-/home/$who}"; I_OWNER="$who"; fi
+    fi
+    local base="$home/.local/share"
+    [ -n "${XDG_DATA_HOME:-}" ] && [ "$(id -u)" -ne 0 ] && base="$XDG_DATA_HOME"
+    I_DIR="$base/game-optimizer"; I_DESKTOP="$base/applications/io.github.hiand22.GameOptimizer.desktop"
+    I_ICON="$base/icons/hicolor/256x256/apps/game-optimizer.png"; I_LINK="$home/.local/bin/game-optimizer"; I_EXEC="$I_DIR/game-optimizer-linux.sh"
+  else
+    I_DIR="$GO_OPT"; I_DESKTOP="$GO_DESKTOP"; I_ICON="$GO_ICON"; I_LINK="$GO_LINK"; I_EXEC="/opt/game-optimizer/game-optimizer-linux.sh"
+  fi
+}
+
+install_app() {
+  local scope; scope="$(install_scope)"
+  install_paths "$scope"
+  local gui; gui="$(gui_file)" || { warn noguifile; return 1; }
+  mkdir -p "$I_DIR" "$(dirname "$I_DESKTOP")" "$(dirname "$I_ICON")" "$(dirname "$I_LINK")" || { warn fail "mkdir $I_DIR"; return 1; }
+  if [ "$SELF" != "$(readlink -f "$I_DIR/game-optimizer-linux.sh" 2>/dev/null)" ]; then
+    install -m 755 "$SELF" "$I_DIR/game-optimizer-linux.sh" || { warn fail "$I_DIR"; return 1; }
+  fi
+  [ "$gui" = "$I_DIR/game-optimizer-gui.py" ] || install -m 644 "$gui" "$I_DIR/game-optimizer-gui.py" || { warn fail "$I_DIR"; return 1; }
+  icon_to "$I_ICON" || warn fail "icon"
+  icon_to "$I_DIR/game-optimizer.png" 2>/dev/null
+  {
+    printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=Game Optimizer" "Name[ru]=Игровой оптимизатор" "Name[uk]=Ігровий оптимізатор" \
+      "Comment=Gaming and quiet modes, GPU power, battery limit, PC information" \
+      "Comment[ru]=Игровой и тихий режим, мощность видеокарты, лимит заряда, сведения о компьютере" \
+      "Comment[uk]=Ігровий і тихий режим, потужність відеокарти, ліміт заряду, відомості про комп'ютер"
+    printf 'Exec=%s --gui\n' "$I_EXEC"
+    printf '%s\n' "Icon=game-optimizer" "Terminal=false" "Categories=Game;Utility;Settings;" "Keywords=game;optimizer;performance;fps;gpu;battery;steam deck;" \
+      "StartupWMClass=io.github.hiand22.GameOptimizer"
+  } > "$I_DESKTOP"
+  chmod 644 "$I_DESKTOP"
+  ln -sfn "$I_EXEC" "$I_LINK"
+  # ставили с sudo в папку пользователя — файлы должны принадлежать ему
+  if [ "$scope" = user ] && [ -z "$R" ] && [ "$(id -u)" -eq 0 ] && [ -n "${I_OWNER:-}" ]; then
+    chown -R "$I_OWNER:" "$I_DIR" "$I_DESKTOP" "$I_ICON" 2>/dev/null; chown -h "$I_OWNER:" "$I_LINK" 2>/dev/null
+  fi
+  if [ -z "$R" ]; then
+    has update-desktop-database && update-desktop-database -q "$(dirname "$I_DESKTOP")" 2>/dev/null
+    has gtk-update-icon-cache && [ "$scope" = system ] && gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null
+  fi
+  if [ "$scope" = user ]; then ok installed_user; else ok installed; fi
+  if ! gui_ok; then
+    if is_steamos; then dim nogtk_deck; else local cmd; cmd="$(gui_deps)" && dim needdeps "$cmd"; fi
+  fi
+  return 0
+}
+
+uninstall_app() {
+  if [ -f "$BACKUP" ]; then if is_root; then restore_all; else warn notrestored; fi; fi
+  local s did=0
+  for s in user system; do
+    install_paths "$s"
+    [ -e "$I_DIR/game-optimizer-linux.sh" ] || [ -e "$I_DESKTOP" ] || continue
+    if [ "$s" = system ] && ! is_root; then warn need_root "$SELF"; continue; fi
+    rm -f "$I_DESKTOP" "$I_ICON" "$I_DIR/game-optimizer-linux.sh" "$I_DIR/game-optimizer-gui.py" "$I_DIR/game-optimizer.png"
+    [ -L "$I_LINK" ] && rm -f "$I_LINK"
+    rmdir "$I_DIR" 2>/dev/null
+    did=1
+  done
+  if [ -z "$R" ]; then has update-desktop-database && update-desktop-database -q /usr/share/applications 2>/dev/null; fi
+  [ $did = 1 ] && ok uninstalled
+  return 0
+}
 # ---------------------------------------------------------------- меню
 pause_() { printf '\n%s' "$(msg enter)"; read -r _ || true; }
 
 menu() {
-  if ! is_root && [ -t 0 ] && has sudo; then
+  # перезапуск с sudo — только если скрипт лежит файлом (при «curl … | bash» перезапускать нечего)
+  if ! is_root && [ -t 0 ] && has sudo && [ -f "$SELF" ]; then
     status; echo
-    warn need_root "$0"
+    warn need_root "$SELF"
     printf '%s' "$(msg rerun)"
     local a; read -r a || a=n
-    case "$a" in ""|y|Y|д|Д|т|Т|yes|да|так) exec sudo LANG="${LANG:-}" bash "$0" --lang "$LNG" ;; esac
+    case "$a" in ""|y|Y|д|Д|т|Т|yes|да|так) exec sudo LANG="${LANG:-}" bash "$SELF" --menu --lang "$LNG" ;; esac
   fi
   while true; do
     echo; status; echo
-    local i; for i in 1 2 3 4 5 6 0; do printf '  %s\n' "$(msg "m$i")"; done
+    local i; for i in 1 2 3 4 5 6 7 8 0; do printf '  %s\n' "$(msg "m$i")"; done
     printf '\n%s' "$(msg choose)"
     local c; read -r c || exit 0
     case "$c" in
@@ -592,6 +1104,8 @@ menu() {
          pause_ ;;
       5) tips; pause_ ;;
       6) restore_all; pause_ ;;
+      7) pc_info; pause_ ;;
+      8) install_app; pause_ ;;
       0|q|Q|"") exit 0 ;;
       *) warn badchoice ;;
     esac
@@ -606,10 +1120,19 @@ main() {
       case "${args[$((i + 1))]}" in ru|uk|en) LNG="${args[$((i + 1))]}" ;; esac
     fi
   done
-  if [ $# -eq 0 ] || { [ $# -eq 2 ] && [ "$1" = "--lang" ]; }; then menu; return; fi
+  # без команд: в графическом сеансе без sudo — окно программы, иначе меню в терминале
+  if [ $# -eq 0 ] || { [ $# -eq 2 ] && [ "$1" = "--lang" ]; }; then
+    if ! is_root && graphical; then run_gui; fi
+    menu; return
+  fi
   local rc=0
   while [ $# -gt 0 ]; do
     case "$1" in
+      --gui) run_gui; menu; return ;;
+      --menu) menu; return ;;
+      --install) install_app || rc=1 ;;
+      --uninstall) uninstall_app || rc=1 ;;
+      --status-kv) status_kv ;;
       --status) status ;;
       --game) apply_mode game || rc=1 ;;
       --quiet) apply_mode quiet || rc=1 ;;
@@ -617,6 +1140,7 @@ main() {
       --charge-limit) set_charge "${2:-}" || rc=1; shift ;;
       --restore) restore_all || rc=1 ;;
       --tips) tips ;;
+      --info) pc_info ;;
       --lang) shift ;;
       --version) echo "$VERSION" ;;
       -h|--help) msg title "$VERSION"; echo; msg usage; echo ;;
@@ -628,3 +1152,5 @@ main() {
 }
 
 main "$@"
+exit $?
+# Ниже в выпуске — окно программы (Python + GTK 4) и значок; их добавляет src/publish.ps1.

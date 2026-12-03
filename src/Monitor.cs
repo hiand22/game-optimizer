@@ -494,6 +494,9 @@ namespace VrOptimizer
 
         public static void Release() { lock (sync) { if (users > 0) users--; } }
 
+        public static void StartStats() { lock (sync) Stats = new SessionStats(); }
+        public static SessionStats TakeStats() { lock (sync) { var s = Stats; Stats = null; return s; } }
+
         public static void ResetPeaks()
         {
             lock (sync) { PeakGpuTemp = PeakGpuUtil = PeakGpuPower = PeakCpu = PeakRam = PeakVram = PeakCpuWatts = 0; PeakSince = DateTime.Now; }
@@ -633,7 +636,8 @@ namespace VrOptimizer
                 lock (sync)
                 {
                     latest = s;
-                    if (stats != null) stats.Add(s, onBattery, vrNow);
+                    // Stats читаем под замком: после TakeStats() в отчёт уже ничего не допишется (иначе — гонка с окном отчёта)
+                    if (Stats != null) Stats.Add(s, onBattery, vrNow);
                     Push(HistGpuTemp, s.Gpu.Temp); Push(HistGpuUtil, s.Gpu.Util); Push(HistCpu, s.CpuUsage); Push(HistRam, s.RamPct);
                     Push(HistNet, s.NetDownMbit);
                     if (!double.IsNaN(s.Gpu.Temp)) PeakGpuTemp = Math.Max(PeakGpuTemp, s.Gpu.Temp);

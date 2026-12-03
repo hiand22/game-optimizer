@@ -477,7 +477,7 @@ namespace VrOptimizer
 
             SysMonitor.Acquire();
             SysMonitor.ResetPeaks();
-            SysMonitor.Stats = new SessionStats();
+            SysMonitor.StartStats();
             lock (sync) active = s;
             Say("Запущена игра «" + g.Name + "» — включён профиль «" + KindNames[kind] + "»" + (s.OurPlan != null ? ", питание на максимуме" : "") + ".", "ok");
         }
@@ -494,8 +494,7 @@ namespace VrOptimizer
             catch { }
             restorePlan = null;
             SaveSettings();
-            var stats = SysMonitor.Stats;
-            SysMonitor.Stats = null;
+            var stats = SysMonitor.TakeStats();
             SysMonitor.Release();
 
             // Отчёт об игре: цифры, выводы и советы; хранится в истории (последние 30 игр)

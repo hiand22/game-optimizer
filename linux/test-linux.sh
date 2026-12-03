@@ -167,6 +167,155 @@ check "D menu: tips and exit" "echo \"\$out\" | grep -q 'Советы для и�
 out="$(printf '1\n\n6\n\n0\n' | run)"
 check "D menu: game then restore" "echo \"\$out\" | grep -q 'Всё вернулось как было' && [ \"\$(cat $R/sys/firmware/acpi/platform_profile)\" = balanced ]"
 
+# ---- G: сведения о компьютере (--info, пункт 7) — подменённые /sys, /proc, /etc
+R="$TMP/g"; make_root "$R" intel noppd
+mkdir -p "$R/sys/class/dmi/id" "$R/sys/block/nvme0n1" "$R/sys/block/loop0" "$R/sys/block/sdb" "$R/etc" "$R/proc/net" "$R/proc/1" "$R/proc/42"
+echo "Acer" > "$R/sys/class/dmi/id/sys_vendor"; echo "Predator PO3-665" > "$R/sys/class/dmi/id/product_name"
+echo 3907029168 > "$R/sys/block/nvme0n1/size"; echo 0 > "$R/sys/block/nvme0n1/removable"
+echo 999999 > "$R/sys/block/loop0/size"                                  # loop — не диск
+echo 60000000 > "$R/sys/block/sdb/size"; echo 1 > "$R/sys/block/sdb/removable"   # флешка — не считаем
+printf 'MemTotal:       33554432 kB\nMemFree:         1000000 kB\nMemAvailable:   15435038 kB\n' > "$R/proc/meminfo"
+printf 'PRETTY_NAME="Ubuntu 26.04 LTS"\nNAME="Ubuntu"\n' > "$R/etc/os-release"
+echo "7.0.0-15-generic" > "$R/proc/sys/kernel/osrelease"
+echo "937226.55 1800000.00" > "$R/proc/uptime"
+printf 'cpu  1000 0 500 8000 100 0 0 0 0 0\n' > "$R/proc/stat"
+cat > "$R/proc/net/dev" <<'EOF'
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 5000000000 100 0 0 0 0 0 0 5000000000 100 0 0 0 0 0 0
+wlp0s20f3: 1099511627776 900 0 0 0 0 0 0 55834574848 800 0 0 0 0 0 0
+docker0: 7000000000 1 0 0 0 0 0 0 7000000000 1 0 0 0 0 0 0
+EOF
+out="$(run --info)"; rc=$?
+check "G info: exit 0" "[ $rc -eq 0 ]"
+check "G info: computer model" "echo \"\$out\" | grep -q 'Компьютер:    Acer Predator PO3-665'"
+check "G info: memory 32 GB, 54% used" "echo \"\$out\" | grep -q 'Память:       32,0 ГБ, занято 54%'"
+check "G info: only the internal drive counted" "echo \"\$out\" | grep -q 'Накопители:   1,82 ТБ\$'"
+check "G info: system and kernel" "echo \"\$out\" | grep -q 'Ubuntu 26.04 LTS · 7.0.0-15-generic'"
+check "G info: uptime 10 days" "echo \"\$out\" | grep -q 'Время работы: 10 дн 20:20'"
+check "G info: processes counted" "echo \"\$out\" | grep -q 'процессов 2'"
+check "G info: internet without lo and docker (long name parsed)" "echo \"\$out\" | grep -q 'скачано 1,00 ТБ, отправлено 52,0 ГБ'"
+check "G info: battery" "echo \"\$out\" | grep -q '76% (заряжается)'"
+check "G info: nothing changed" "[ ! -f $R/var/lib/game-optimizer/backup.conf ]"
+for l in uk en; do
+  out="$(run --info --lang $l)"
+  check "G info $l: no printf garbage" "! echo \"\$out\" | grep -q '%!\\|%s\\|%d'"
+done
+check "G info en: units in English" "run --info --lang en | grep -q 'Storage:  1.82 TB'"
+out="$(printf '7\n\n0\n' | run)"
+check "G menu: item 7 shows the info" "echo \"\$out\" | grep -q 'Сведения о компьютере' && echo \"\$out\" | grep -q 'Acer Predator'"
+
+# ---- I: состояние для окна, батарея с другим именем, мышка с батарейкой, Lenovo, спящая NVIDIA
+R="$TMP/i"; make_root "$R" intel noppd
+mv "$R/sys/class/power_supply/BAT0" "$R/sys/class/power_supply/CMB0"
+mkdir -p "$R/sys/class/power_supply/AC" "$R/sys/class/power_supply/hidpp_battery_0"
+echo Mains > "$R/sys/class/power_supply/AC/type"
+echo 40 > "$R/sys/class/power_supply/hidpp_battery_0/capacity"; echo Device > "$R/sys/class/power_supply/hidpp_battery_0/scope"
+out="$(run --status)"
+check "I battery CMB0 found, mouse battery ignored" "echo \"\$out\" | grep -q '76% (заряжается'"
+kv="$(run --status-kv)"
+check "I status-kv: gpu nvidia 250" "echo \"\$kv\" | grep -qx 'gpu=nvidia' && echo \"\$kv\" | grep -qx 'gpu_cur=250' && echo \"\$kv\" | grep -qx 'gpu_can=1'"
+check "I status-kv: battery and threshold" "echo \"\$kv\" | grep -qx 'bat=1' && echo \"\$kv\" | grep -qx 'charge_kind=threshold' && echo \"\$kv\" | grep -qx 'charge=100'"
+check "I status-kv: profile and boost" "echo \"\$kv\" | grep -qx 'profile=balanced' && echo \"\$kv\" | grep -qx 'boost=1' && echo \"\$kv\" | grep -qx 'changed=0'"
+# Lenovo IdeaPad: лимита нет, есть conservation_mode
+rm "$R/sys/class/power_supply/CMB0/charge_control_end_threshold"
+CM="$R/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00"; mkdir -p "$CM"; echo 0 > "$CM/conservation_mode"
+run --charge-limit 80 >/dev/null; rc=$?
+check "I lenovo: conservation on" "[ $rc -eq 0 ] && [ \"\$(cat $CM/conservation_mode)\" = 1 ]"
+check "I lenovo: status-kv ideapad" "run --status-kv | grep -qx 'charge_kind=ideapad' && run --status-kv | grep -qx 'conservation=1'"
+run --restore >/dev/null
+check "I lenovo: restore turns it off" "[ \"\$(cat $CM/conservation_mode)\" = 0 ]"
+# спящая NVIDIA на ноутбуке: состояние её не будит
+P="$R/sys/bus/pci/devices/0000:01:00.0"; mkdir -p "$P/power"
+echo 0x10de > "$P/vendor"; echo 0x030200 > "$P/class"; echo suspended > "$P/power/runtime_status"
+printf '#!/usr/bin/env bash\necho called >> "%s/nv_calls"\nexit 1\n' "$R" > "$R/bin/nvidia-smi"; chmod +x "$R/bin/nvidia-smi"
+out="$(run --status)"
+check "I sleeping NVIDIA: not woken by status" "[ ! -f $R/nv_calls ] && echo \"\$out\" | grep -q 'NVIDIA спит'"
+check "I sleeping NVIDIA: status-kv gpu=sleep" "run --status-kv | grep -qx 'gpu=sleep' && [ ! -f $R/nv_calls ]"
+# «Вернуть как было» не теряет то, что вернуть не вышло
+printf 'nv_power=250\nmaxmap=65530\n' > "$R/var/lib/game-optimizer/backup.conf" 2>/dev/null || { mkdir -p "$R/var/lib/game-optimizer"; printf 'nv_power=250\nmaxmap=65530\n' > "$R/var/lib/game-optimizer/backup.conf"; }
+echo 2147483642 > "$R/proc/sys/vm/max_map_count"
+out="$(run --restore)"
+check "I restore: failed item kept, others restored" "grep -qx 'nv_power=250' $R/var/lib/game-optimizer/backup.conf && ! grep -q maxmap $R/var/lib/game-optimizer/backup.conf && [ \"\$(cat $R/proc/sys/vm/max_map_count)\" = 65530 ] && echo \"\$out\" | grep -q 'повтори'"
+
+# ---- J: установка в меню приложений (в подменённый корень) и удаление
+R="$TMP/j"; make_root "$R" intel noppd
+cp "$HERE/game-optimizer-gui.py" "$TMP/" 2>/dev/null
+out="$(run --install)"; rc=$?
+check "J install: exit 0" "[ $rc -eq 0 ]"
+check "J install: script and window in /opt" "[ -x $R/opt/game-optimizer/game-optimizer-linux.sh ] && [ -f $R/opt/game-optimizer/game-optimizer-gui.py ]"
+check "J install: app menu entry" "grep -q '^Exec=/opt/game-optimizer/game-optimizer-linux.sh --gui$' $R/usr/share/applications/io.github.hiand22.GameOptimizer.desktop && grep -q '^Name\\[ru\\]=Игровой оптимизатор$' $R/usr/share/applications/io.github.hiand22.GameOptimizer.desktop"
+check "J install: icon is a PNG" "head -c 8 $R/usr/share/icons/hicolor/256x256/apps/game-optimizer.png | od -An -c | grep -q 'P   N   G'"
+check "J install: terminal command" "[ \"\$(readlink $R/usr/local/bin/game-optimizer)\" = /opt/game-optimizer/game-optimizer-linux.sh ]"
+check "J status-kv: installed=1" "run --status-kv | grep -qx 'installed=1'"
+run --game >/dev/null
+out="$(run --uninstall)"; rc=$?
+check "J uninstall: removed and settings restored" "[ $rc -eq 0 ] && [ ! -e $R/opt/game-optimizer ] && [ ! -e $R/usr/share/applications/io.github.hiand22.GameOptimizer.desktop ] && [ ! -e $R/usr/local/bin/game-optimizer ] && [ \"\$(cat $R/sys/firmware/acpi/platform_profile)\" = balanced ]"
+
+# ---- N: Steam Deck OLED на SteamOS — модель, лимит заряда Deck, советы, установка в домашнюю папку
+make_deck() {   # make_deck DIR
+  make_root "$1" amd noppd
+  mkdir -p "$1/sys/class/dmi/id" "$1/etc" "$1/sys/class/hwmon/hwmon5" "$1/sys/class/hwmon/hwmon2"
+  echo Valve > "$1/sys/class/dmi/id/sys_vendor"; echo Galileo > "$1/sys/class/dmi/id/product_name"
+  printf 'NAME="SteamOS"\nPRETTY_NAME="SteamOS"\nID=steamos\nID_LIKE=arch\nVERSION_ID=3.7.13\n' > "$1/etc/os-release"
+  rm -f "$1/sys/class/power_supply/BAT0/charge_control_end_threshold"
+  echo 0 > "$1/sys/class/hwmon/hwmon5/max_battery_charge_level"
+  echo steamdeck_hwmon > "$1/sys/class/hwmon/hwmon5/name"; echo 2900 > "$1/sys/class/hwmon/hwmon5/fan1_input"
+  printf '#!/usr/bin/env bash\nexit 9\n' > "$1/bin/nvidia-smi"   # у Deck нет NVIDIA
+}
+R="$TMP/n"; make_deck "$R"
+out="$(run --status)"
+check "N deck: model and SteamOS in status" "echo \"\$out\" | grep -q 'Steam Deck: Steam Deck OLED · SteamOS 3.7.13'"
+check "N deck: info shows the model" "run --info | grep -q 'Компьютер:    Steam Deck OLED'"
+kv="$(run --status-kv)"
+check "N deck: status-kv" "echo \"\$kv\" | grep -qx 'deck=Steam Deck OLED' && echo \"\$kv\" | grep -qx 'steamos=1' && echo \"\$kv\" | grep -qx 'charge_kind=deck' && echo \"\$kv\" | grep -qx 'charge=100'"
+run --charge-limit 80 >/dev/null; rc=$?
+check "N deck: charge limit 80" "[ $rc -eq 0 ] && [ \"\$(cat $R/sys/class/hwmon/hwmon5/max_battery_charge_level)\" = 80 ] && run --status | grep -q 'заряд до 80%'"
+run --charge-limit 100 >/dev/null
+check "N deck: 100% = no limit (0)" "[ \"\$(cat $R/sys/class/hwmon/hwmon5/max_battery_charge_level)\" = 0 ]"
+run --charge-limit 70 >/dev/null; run --restore >/dev/null
+check "N deck: restore puts the original back" "[ \"\$(cat $R/sys/class/hwmon/hwmon5/max_battery_charge_level)\" = 0 ]"
+check "N deck: Steam Deck tips with passwd" "run --tips | grep -q 'passwd'"
+DH="$TMP/deckhome"; mkdir -p "$DH"
+out="$(HOME="$DH" run --install)"; rc=$?
+check "N deck install: into the home folder, not /opt" "[ $rc -eq 0 ] && [ -x \"$DH/.local/share/game-optimizer/game-optimizer-linux.sh\" ] && [ ! -e $R/opt/game-optimizer ]"
+check "N deck install: menu entry points to the home copy" "grep -qx \"Exec=$DH/.local/share/game-optimizer/game-optimizer-linux.sh --gui\" \"$DH/.local/share/applications/io.github.hiand22.GameOptimizer.desktop\""
+check "N deck install: status-kv scope user" "HOME=\"$DH\" run --status-kv | grep -qx 'install_scope=user'"
+out="$(HOME="$DH" run --uninstall)"
+check "N deck uninstall: home copy removed" "[ ! -e \"$DH/.local/share/game-optimizer\" ] && [ ! -e \"$DH/.local/share/applications/io.github.hiand22.GameOptimizer.desktop\" ]"
+
+# ---- L: выпуск одним файлом — окно и значок внутри скрипта (так же упаковывает src/publish.ps1)
+mkdir -p "$TMP/pack"
+{ cat "$S"; echo "__GO_GUI_BEGIN__"; cat "$HERE/game-optimizer-gui.py"; echo "__GO_GUI_END__"
+  echo "__GO_ICON_BEGIN__"; base64 "$HERE/game-optimizer.png"; echo "__GO_ICON_END__"; } > "$TMP/pack/game-optimizer-linux.sh"
+# bash читает файл по командам и останавливается на «exit $?» — окно на Python после него не выполняется
+sed '/^__GO_GUI_BEGIN__$/,$d' "$TMP/pack/game-optimizer-linux.sh" | bash -n && check "L packed: script part syntax" true || check "L packed: script part syntax" false
+check "L packed: stops before the window code" "grep -n '^exit \\\$?\$' \"$TMP/pack/game-optimizer-linux.sh\" | head -n1 | cut -d: -f1 | xargs -I{} test {} -lt \$(grep -n '^__GO_GUI_BEGIN__\$' \"$TMP/pack/game-optimizer-linux.sh\" | cut -d: -f1)"
+R="$TMP/l"; make_root "$R" intel noppd
+out="$(GO_ROOT="$R" PATH="$R/bin:/usr/bin:/bin" LANG=ru_RU.UTF-8 XDG_CACHE_HOME="$TMP/cache" bash "$TMP/pack/game-optimizer-linux.sh" --install)"; rc=$?
+check "L packed install: window extracted from the script" "[ $rc -eq 0 ] && cmp -s \"$R/opt/game-optimizer/game-optimizer-gui.py\" \"$HERE/game-optimizer-gui.py\""
+check "L packed install: icon extracted" "cmp -s \"$R/usr/share/icons/hicolor/256x256/apps/game-optimizer.png\" \"$HERE/game-optimizer.png\""
+check "L packed: status still works" "GO_ROOT=$R PATH=$R/bin:/usr/bin:/bin bash $TMP/pack/game-optimizer-linux.sh --status-kv | grep -qx 'gpu=nvidia'"
+
+# ---- M: скачанный файл открывает окно (на невидимом экране Xvfb, если он есть): скрипт → окно из себя → снимки разделов
+if command -v xvfb-run >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && \
+   python3 -c 'import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' >/dev/null 2>&1; then
+  R="$TMP/g"
+  GO_ROOT="$R" GO_SHOTS="$TMP/shots" GO_PKEXEC= GO_FORCE_LANG=ru GO_CONFIG_DIR="$TMP/conf" XDG_CACHE_HOME="$TMP/cache2" GSK_RENDERER=cairo GDK_BACKEND=x11 \
+    WAYLAND_DISPLAY= PATH="$R/bin:/usr/bin:/bin" timeout 120 xvfb-run -a bash "$TMP/pack/game-optimizer-linux.sh" --gui >/dev/null 2>&1
+  check "M window opened from the downloaded file (all sections shown)" "[ \$(ls $TMP/shots/linux-*.png 2>/dev/null | wc -l) -ge 7 ]"
+else
+  echo "SKIP  M window start: no xvfb-run or GTK 4"
+fi
+
+# ---- K: окно программы (Python): логика без окна — на подменённой системе с компьютером из G
+if command -v python3 >/dev/null 2>&1; then
+  R="$TMP/g"
+  out="$(GO_ROOT="$R" GO_ENGINE="$S" GO_PKEXEC= GO_FORCE_LANG=ru GO_CONFIG_DIR="$TMP/conf" PATH="$R/bin:/usr/bin:/bin" python3 "$HERE/game-optimizer-gui.py" --selftest 2>&1)"; rc=$?
+  echo "$out" | sed 's/^/      /'
+  check "K window logic selftest" "[ $rc -eq 0 ]"
+fi
+
 # ---- E: без прав root на настоящей системе — отказ с подсказкой (под root этот шаг пропускается, чтобы ничего не менять)
 if [ "$(id -u)" -ne 0 ]; then
   out="$(LANG=ru_RU.UTF-8 bash "$S" --game </dev/null 2>&1)"; rc=$?

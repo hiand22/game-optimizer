@@ -1,0 +1,1778 @@
+#!/usr/bin/env python3
+# Игровой оптимизатор для Linux — окно программы (Python 3 + GTK 4, если есть — libadwaita).
+# Само окно работает без прав root: всё, что меняет систему, делает game-optimizer-linux.sh,
+# запущенный через pkexec (Linux спросит пароль в своём окне). Сведения и мониторинг — из /proc и /sys.
+#
+# Запуск: bash game-optimizer-linux.sh (без sudo) или из меню приложений после «Установить программу».
+# Для проверки: --selftest (логика, без окна) и --screenshots ПАПКА (снимки всех разделов).
+
+import os
+import re
+import sys
+import json
+import time
+import shutil
+import threading
+import subprocess
+import urllib.request
+from collections import deque
+
+R = os.environ.get("GO_ROOT", "")                     # самопроверка: подменённый корень файловой системы
+HERE = os.path.dirname(os.path.abspath(__file__))
+ENGINE = os.environ.get("GO_ENGINE") or os.path.join(HERE, "game-optimizer-linux.sh")
+VERSION = os.environ.get("GO_VERSION", "dev")
+REPO = "hiand22/game-optimizer"
+APP_ID = "io.github.hiand22.GameOptimizer"
+CONF_DIR = os.environ.get("GO_CONFIG_DIR") or os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "game-optimizer")
+CONF = os.path.join(CONF_DIR, "settings.conf")
+
+# ------------------------------------------------------------------ язык
+LANGS = ("ru", "uk", "en")
+LANG_NAMES = ("Русский", "Українська", "English")
+
+
+def _conf_get(key):
+    try:
+        with open(CONF, encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k == key:
+                    return v
+    except OSError:
+        pass
+    return ""
+
+
+def _conf_set(key, value):
+    os.makedirs(CONF_DIR, exist_ok=True)
+    lines = []
+    try:
+        with open(CONF, encoding="utf-8") as f:
+            lines = [l.rstrip("\n") for l in f if not l.startswith(key + "=")]
+    except OSError:
+        pass
+    lines.append(key + "=" + value)
+    with open(CONF, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def detect_lang():
+    for v in (os.environ.get("GO_FORCE_LANG", ""), _conf_get("lang"), os.environ.get("GO_LANG", "")):
+        if v in LANGS:
+            return v
+    loc = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "en"
+    return "uk" if loc.startswith("uk") else "ru" if loc.startswith("ru") else "en"
+
+
+LANG = detect_lang()
+IDX = LANGS.index(LANG)
+
+TX = {
+    "app": ("Игровой оптимизатор", "Ігровий оптимізатор", "Game Optimizer"),
+    "subtitle": ("Ускорение ПК для игр · Linux", "Прискорення ПК для ігор · Linux", "PC speed-up for games · Linux"),
+    # разделы
+    "p_home": ("Главное", "Головне", "Home"),
+    "p_mon": ("Мониторинг", "Моніторинг", "Monitoring"),
+    "p_modes": ("Режимы", "Режими", "Modes"),
+    "p_gpu": ("Видеокарта", "Відеокарта", "GPU"),
+    "p_laptop": ("Ноутбук", "Ноутбук", "Laptop"),
+    "p_tips": ("Советы", "Поради", "Tips"),
+    "p_settings": ("Настройки", "Налаштування", "Settings"),
+    "p_deck": ("Steam Deck", "Steam Deck", "Steam Deck"),
+    "deck_os": ("Система: %s", "Система: %s", "System: %s"),
+    "deck_apu": ("Процессор и графика (APU): %s", "Процесор і графіка (APU): %s", "CPU and graphics (APU): %s"),
+    "bat_health": ("Здоровье батареи: %s%% от новой", "Здоров'я батареї: %s%% від нової", "Battery health: %s%% of new"),
+    "fan_rpm": ("Вентилятор: %s об/мин", "Вентилятор: %s об/хв", "Fan: %s RPM"),
+    "deck_tips_t": ("Советы для Steam Deck", "Поради для Steam Deck", "Steam Deck tips"),
+    "tipd1": ("Режим игры → кнопка «…» → «Производительность»: ограничение FPS и частоты экрана (40 Гц на LCD, 45 Гц на OLED — заметно дольше от батареи), лимит мощности (TDP) и FSR.",
+              "Режим гри → кнопка «…» → «Продуктивність»: обмеження FPS і частоти екрана (40 Гц на LCD, 45 Гц на OLED — помітно довше від батареї), ліміт потужності (TDP) і FSR.",
+              "Gaming Mode → «…» button → Performance: frame rate and refresh rate limits (40 Hz on LCD, 45 Hz on OLED — noticeably longer battery life), power limit (TDP) and FSR."),
+    "tipd2": ("Режимы этой программы действуют в режиме рабочего стола. В режиме игры мощностью управляет Steam — там её задают в «Производительности».",
+              "Режими цієї програми діють у режимі робочого столу. У режимі гри потужністю керує Steam — там її задають у «Продуктивності».",
+              "This app's modes work in Desktop Mode. In Gaming Mode Steam controls power — set it under Performance."),
+    "tipd3": ("Для изменений нужен пароль администратора: у пользователя deck его по умолчанию нет — задай его в Konsole командой passwd.",
+              "Для змін потрібен пароль адміністратора: у користувача deck його за замовчуванням немає — задай його в Konsole командою passwd.",
+              "Changes need an admin password: the deck user has none by default — set one in Konsole with passwd."),
+    "tipd4": ("Лимит заряда есть и в настройках Steam Deck (раздел «Питание», в новых SteamOS) — если приставка всё время на зарядке, ставь 80 %.",
+              "Ліміт заряду є й у налаштуваннях Steam Deck (розділ «Живлення», у нових SteamOS) — якщо приставка весь час на зарядці, став 80 %.",
+              "The Steam Deck settings also have a charge limit (Power section, in newer SteamOS) — if the Deck is always plugged in, use 80%."),
+    "tipd5": ("Перед покупкой игры смотри значок совместимости Steam Deck в магазине («Проверено» / «Играбельно») и отзывы на ProtonDB.",
+              "Перед купівлею гри дивись значок сумісності Steam Deck у магазині («Перевірено» / «Придатна для гри») і відгуки на ProtonDB.",
+              "Before buying a game, check its Steam Deck compatibility badge in the store (Verified / Playable) and ProtonDB reports."),
+    # главное
+    "pc": ("Твой компьютер", "Твій комп'ютер", "Your PC"),
+    "i_model": ("Компьютер", "Комп'ютер", "Computer"),
+    "i_cpu": ("Процессор", "Процесор", "CPU"),
+    "i_gpu": ("Видеокарта", "Відеокарта", "GPU"),
+    "i_ram": ("Память", "Пам'ять", "Memory"),
+    "i_disk": ("Накопители", "Накопичувачі", "Storage"),
+    "i_os": ("Система", "Система", "System"),
+    "i_kernel": ("Ядро", "Ядро", "Kernel"),
+    "i_desktop": ("Рабочий стол", "Робочий стіл", "Desktop"),
+    "i_up": ("Время работы", "Час роботи", "Uptime"),
+    "t_cpu": ("Процессор", "Процесор", "CPU"),
+    "t_gpu": ("Видеокарта", "Відеокарта", "GPU"),
+    "t_ram": ("Память", "Пам'ять", "Memory"),
+    "t_disk": ("Диск /", "Диск /", "Drive /"),
+    "t_net": ("Интернет", "Інтернет", "Internet"),
+    "t_procs": ("Процессы", "Процеси", "Processes"),
+    "t_svcs": ("Службы", "Служби", "Services"),
+    "t_bat": ("Батарея", "Батарея", "Battery"),
+    "running": ("работают", "працюють", "running"),
+    "since_boot": ("с включения", "з увімкнення", "since boot"),
+    "quick": ("Быстрые действия", "Швидкі дії", "Quick actions"),
+    "quick_d": ("Linux спросит пароль — это нужно, чтобы менять настройки системы. Всё вернётся кнопкой «Вернуть как было» или само после перезагрузки.",
+                "Linux попросить пароль — це потрібно, щоб змінювати налаштування системи. Усе повернеться кнопкою «Повернути як було» або само після перезавантаження.",
+                "Linux will ask for your password — it's needed to change system settings. «Restore» undoes everything, and a reboot does too."),
+    "b_game": ("Игровой режим", "Ігровий режим", "Gaming mode"),
+    "b_quiet": ("Тихий режим", "Тихий режим", "Quiet mode"),
+    "b_restore": ("Вернуть как было", "Повернути як було", "Restore"),
+    "now": ("Сейчас: %s", "Зараз: %s", "Now: %s"),
+    "changed": ("программа меняла настройки", "програма змінювала налаштування", "the app changed settings"),
+    "nothing_changed": ("настройки как были", "налаштування як були", "settings as they were"),
+    # мониторинг
+    "load": ("Загрузка", "Навантаження", "Load"),
+    "freq": ("Частота", "Частота", "Clock"),
+    "freq_top": ("Частота (самое быстрое ядро)", "Частота (найшвидше ядро)", "Clock (fastest core)"),
+    "temp": ("Температура", "Температура", "Temperature"),
+    "threads": ("Потоков", "Потоків", "Threads"),
+    "power": ("Мощность", "Потужність", "Power"),
+    "vram": ("Видеопамять", "Відеопам'ять", "VRAM"),
+    "fan": ("Вентилятор", "Вентилятор", "Fan"),
+    "used": ("Занято", "Зайнято", "Used"),
+    "free": ("Свободно", "Вільно", "Free"),
+    "swap": ("Подкачка", "Підкачка", "Swap"),
+    "read": ("Чтение", "Читання", "Read"),
+    "write": ("Запись", "Запис", "Write"),
+    "down": ("Приём", "Прийом", "Download"),
+    "up": ("Отдача", "Віддача", "Upload"),
+    "mem_disk_net": ("Память, диск и сеть", "Пам'ять, диск і мережа", "Memory, disk and network"),
+    "top": ("Кто нагружает компьютер", "Хто навантажує комп'ютер", "What's loading the PC"),
+    "top_d": ("Процессы с самой большой загрузкой процессора за последние 2 секунды.",
+              "Процеси з найбільшим навантаженням процесора за останні 2 секунди.",
+              "Processes with the highest CPU load over the last 2 seconds."),
+    "col_name": ("Программа", "Програма", "Program"),
+    "col_cpu": ("Процессор", "Процесор", "CPU"),
+    "col_ram": ("Память", "Пам'ять", "Memory"),
+    "graph_min": ("за минуту", "за хвилину", "last minute"),
+    "no_gpu_data": ("нет данных", "немає даних", "no data"),
+    "gpu_sleep": ("спит — бережёт батарею", "спить — береже батарею", "asleep — saving battery"),
+    # режимы
+    "game_t": ("Игровой режим — максимум производительности", "Ігровий режим — максимум продуктивності", "Gaming mode — maximum performance"),
+    "game_d": ("Профиль питания «производительность», процессор без экономии частоты, CPU Boost включён, видеокарта — на максимальную мощность. "
+               "Для игр через Proton: vm.max_map_count как в SteamOS и без split lock mitigation.",
+               "Профіль живлення «продуктивність», процесор без економії частоти, CPU Boost увімкнено, відеокарта — на максимальну потужність. "
+               "Для ігор через Proton: vm.max_map_count як у SteamOS і без split lock mitigation.",
+               "«Performance» power profile, no CPU clock saving, CPU Boost on, the GPU at maximum power. "
+               "For Proton games: vm.max_map_count like SteamOS and no split lock mitigation."),
+    "quiet_t": ("Тихий режим — тише и холоднее", "Тихий режим — тихіше й холодніше", "Quiet mode — quieter and cooler"),
+    "quiet_d": ("Профиль питания «экономия», CPU Boost выключен, видеокарта — 80 % заводской мощности. Для работы, фильмов и игр попроще — вентиляторы почти не слышно.",
+                "Профіль живлення «економія», CPU Boost вимкнено, відеокарта — 80 % заводської потужності. Для роботи, фільмів і простіших ігор — вентилятори майже не чути.",
+                "«Power saver» profile, CPU Boost off, the GPU at 80% of its default power. For work, films and lighter games — fans are barely audible."),
+    "restore_t": ("Вернуть как было", "Повернути як було", "Restore"),
+    "restore_d": ("Всё, что меняла программа, — как было до неё. Большая часть возвращается и сама — после перезагрузки.",
+                  "Усе, що змінювала програма, — як було до неї. Більша частина повертається й сама — після перезавантаження.",
+                  "Everything the app changed goes back to how it was. Most of it also goes back by itself after a reboot."),
+    "state_t": ("Что сейчас включено", "Що зараз увімкнено", "What's on now"),
+    "s_profile": ("Профиль питания", "Профіль живлення", "Power profile"),
+    "s_gov": ("Режим частоты процессора", "Режим частоти процесора", "CPU governor"),
+    "s_boost": ("CPU Boost", "CPU Boost", "CPU Boost"),
+    "s_gpu": ("Мощность видеокарты", "Потужність відеокарти", "GPU power limit"),
+    "s_maxmap": ("vm.max_map_count", "vm.max_map_count", "vm.max_map_count"),
+    "s_split": ("Split lock mitigation", "Split lock mitigation", "Split lock mitigation"),
+    "on": ("вкл", "увімк", "on"),
+    "off": ("выкл", "вимк", "off"),
+    "none": ("—", "—", "—"),
+    "gm_t": ("GameMode и MangoHud", "GameMode і MangoHud", "GameMode and MangoHud"),
+    "gm_on": ("GameMode установлен. В Steam: свойства игры → параметры запуска: gamemoderun %command%",
+              "GameMode встановлено. У Steam: властивості гри → параметри запуску: gamemoderun %command%",
+              "GameMode is installed. In Steam: game properties → launch options: gamemoderun %command%"),
+    "gm_off": ("GameMode не установлен — он поднимает частоты на время игры. Установить: %s",
+               "GameMode не встановлено — він піднімає частоти на час гри. Встановити: %s",
+               "GameMode isn't installed — it raises clocks while you play. Install: %s"),
+    "mh_on": ("MangoHud установлен: mangohud %command% — FPS и температуры прямо в игре.",
+              "MangoHud встановлено: mangohud %command% — FPS і температури просто в грі.",
+              "MangoHud is installed: mangohud %command% — FPS and temperatures right in the game."),
+    "mh_off": ("MangoHud показывает FPS и температуры в игре. Установить: %s",
+               "MangoHud показує FPS і температури в грі. Встановити: %s",
+               "MangoHud shows FPS and temperatures in games. Install: %s"),
+    # видеокарта
+    "gpu_t": ("Мощность видеокарты", "Потужність відеокарти", "GPU power limit"),
+    "gpu_d": ("Меньше мощность — тише и холоднее, но меньше FPS. Больше — наоборот. Действует до перезагрузки.",
+              "Менша потужність — тихіше й холодніше, але менше FPS. Більша — навпаки. Діє до перезавантаження.",
+              "Lower power — quieter and cooler but fewer FPS. Higher — the opposite. Lasts until reboot."),
+    "gpu_now": ("Сейчас %s Вт · заводская %s Вт · можно %s–%s Вт", "Зараз %s Вт · заводська %s Вт · можна %s–%s Вт", "Now %s W · default %s W · allowed %s–%s W"),
+    "apply": ("Применить", "Застосувати", "Apply"),
+    "default": ("Заводская", "Заводська", "Default"),
+    "gpu_cant": ("Мощность этой видеокарты менять нельзя — драйвер не даёт (на ноутбуках так бывает).",
+                 "Потужність цієї відеокарти змінювати не можна — драйвер не дозволяє (на ноутбуках так буває).",
+                 "This GPU's power limit can't be changed — the driver doesn't allow it (common on laptops)."),
+    "gpu_none": ("Видеокарта NVIDIA или AMD не найдена (или не установлен её драйвер).",
+                 "Відеокарту NVIDIA або AMD не знайдено (або не встановлено її драйвер).",
+                 "No NVIDIA or AMD GPU found (or its driver isn't installed)."),
+    "gpu_sleep_d": ("Дискретная NVIDIA спит, чтобы беречь батарею. Она проснётся, когда игра её позовёт; настройки мощности — когда проснётся.",
+                    "Дискретна NVIDIA спить, щоб берегти батарею. Вона прокинеться, коли гра її покличе; налаштування потужності — коли прокинеться.",
+                    "The dedicated NVIDIA GPU is asleep to save battery. It wakes when a game needs it; power settings are available then."),
+    "drv_t": ("Драйвер", "Драйвер", "Driver"),
+    "drv_nv": ("NVIDIA: ставь драйвер из репозитория дистрибутива (Ubuntu — «Дополнительные драйверы»), а не с сайта.",
+               "NVIDIA: став драйвер із репозиторію дистрибутива (Ubuntu — «Додаткові драйвери»), а не з сайту.",
+               "NVIDIA: install the driver from your distro's repository (Ubuntu — «Additional Drivers»), not from the website."),
+    "drv_amd": ("AMD: драйвер amdgpu уже в ядре Linux, для игр нужен свежий Mesa — обновляй систему.",
+                "AMD: драйвер amdgpu вже в ядрі Linux, для ігор потрібен свіжий Mesa — оновлюй систему.",
+                "AMD: the amdgpu driver is already in the Linux kernel; games need a recent Mesa — keep the system updated."),
+    # ноутбук
+    "bat_t": ("Батарея", "Батарея", "Battery"),
+    "bat_line": ("%s%% · %s", "%s%% · %s", "%s%% · %s"),
+    "st_Charging": ("заряжается", "заряджається", "charging"),
+    "st_Discharging": ("от батареи", "від батареї", "on battery"),
+    "st_Full": ("заряжена", "заряджена", "full"),
+    "st_Not charging": ("не заряжается", "не заряджається", "not charging"),
+    "draw": ("Потребление: %s Вт", "Споживання: %s Вт", "Power draw: %s W"),
+    "lim_t": ("Лимит заряда", "Ліміт заряду", "Charge limit"),
+    "lim_d": ("Батарея живёт дольше, если не держать её всё время на 100 %. Для ноутбука, который почти всегда от сети, — 80 % или 60 %.",
+              "Батарея живе довше, якщо не тримати її весь час на 100 %. Для ноутбука, що майже завжди від мережі, — 80 % або 60 %.",
+              "The battery lasts longer if it isn't kept at 100% all the time. For a laptop that's almost always plugged in — 80% or 60%."),
+    "lim_now": ("Сейчас: заряд до %s%%", "Зараз: заряд до %s%%", "Now: charge up to %s%%"),
+    "cm_t": ("Сбережение батареи Lenovo", "Збереження батареї Lenovo", "Lenovo battery conservation"),
+    "cm_d": ("Ноутбук перестаёт заряжаться примерно на 60–80 % (точно решает сам ноутбук).",
+             "Ноутбук перестає заряджатися приблизно на 60–80 % (точно вирішує сам ноутбук).",
+             "The laptop stops charging at about 60–80% (the laptop decides exactly)."),
+    "lim_none": ("Ядро Linux не умеет ограничивать заряд на этом ноутбуке — это настраивается в BIOS или фирменной программе.",
+                 "Ядро Linux не вміє обмежувати заряд на цьому ноутбуці — це налаштовується в BIOS або фірмовій програмі.",
+                 "The Linux kernel can't limit charging on this laptop — set it in BIOS or the vendor app."),
+    "lap_tip": ("Играй от сети: от батареи видеокарта и процессор работают заметно медленнее.",
+                "Грай від мережі: від батареї відеокарта й процесор працюють помітно повільніше.",
+                "Play plugged in: on battery the GPU and CPU run noticeably slower."),
+    # советы
+    "tips_t": ("Советы для игр на Linux", "Поради для ігор на Linux", "Tips for gaming on Linux"),
+    "tip1": ("Steam → Настройки → Совместимость → включи Proton: так запускаются игры для Windows.",
+             "Steam → Налаштування → Сумісність → увімкни Proton: так запускаються ігри для Windows.",
+             "Steam → Settings → Compatibility → enable Proton: that's how Windows games run."),
+    "tip2": ("GameMode поднимает частоты на время игры. В Steam: параметры запуска → gamemoderun %command%",
+             "GameMode піднімає частоти на час гри. У Steam: параметри запуску → gamemoderun %command%",
+             "GameMode raises clocks while you play. In Steam: launch options → gamemoderun %command%"),
+    "tip3": ("MangoHud показывает FPS и температуры в игре: mangohud %command%",
+             "MangoHud показує FPS і температури в грі: mangohud %command%",
+             "MangoHud shows FPS and temperatures in games: mangohud %command%"),
+    "tip4": ("ProtonDB (protondb.com) — как идёт игра на Linux и какие параметры запуска ей помогают.",
+             "ProtonDB (protondb.com) — як іде гра на Linux і які параметри запуску їй допомагають.",
+             "ProtonDB (protondb.com) — how a game runs on Linux and which launch options help."),
+    "tip5": ("Игры с античитом (часть онлайн-шутеров) на Linux могут не запускаться — проверь на areweanticheatyet.com.",
+             "Ігри з античитом (частина онлайн-шутерів) на Linux можуть не запускатися — перевір на areweanticheatyet.com.",
+             "Games with anti-cheat (some online shooters) may not start on Linux — check areweanticheatyet.com."),
+    "tip6": ("Настройки этой программы действуют до перезагрузки — после неё всё возвращается само (кроме профиля питания и лимита заряда).",
+             "Налаштування цієї програми діють до перезавантаження — після нього все повертається саме (крім профілю живлення й ліміту заряду).",
+             "This app's settings last until reboot — then everything goes back by itself (except the power profile and charge limit)."),
+    # настройки
+    "lang_t": ("Язык", "Мова", "Language"),
+    "lang_d": ("После выбора окно откроется заново.", "Після вибору вікно відкриється заново.", "The window reopens after you choose."),
+    "inst_t": ("Установка", "Встановлення", "Installation"),
+    "inst_d": ("Значок «Игровой оптимизатор» в меню приложений и команда game-optimizer в терминале. Ставится в твою папку — пароль не нужен (на Steam Deck — только так).",
+               "Значок «Ігровий оптимізатор» у меню застосунків і команда game-optimizer у терміналі. Ставиться у твою папку — пароль не потрібен (на Steam Deck — лише так).",
+               "A «Game Optimizer» icon in the app menu and a game-optimizer command in the terminal. Installs into your home folder — no password needed (the only way on Steam Deck)."),
+    "inst_b": ("Установить", "Встановити", "Install"),
+    "uninst_b": ("Удалить программу", "Видалити програму", "Uninstall"),
+    "inst_yes": ("Программа установлена.", "Програму встановлено.", "The app is installed."),
+    "uninst_q": ("Удалить «Игровой оптимизатор»? Перед удалением он вернёт настройки, которые менял.",
+                 "Видалити «Ігровий оптимізатор»? Перед видаленням він поверне налаштування, які змінював.",
+                 "Uninstall Game Optimizer? It restores the settings it changed first."),
+    "upd_t": ("Обновления", "Оновлення", "Updates"),
+    "upd_d": ("Версия %s. Новые версии выходят на GitHub.", "Версія %s. Нові версії виходять на GitHub.", "Version %s. New versions are published on GitHub."),
+    "upd_b": ("Проверить обновления", "Перевірити оновлення", "Check for updates"),
+    "upd_checking": ("Проверяю…", "Перевіряю…", "Checking…"),
+    "upd_new": ("Вышла версия %s — скачай её со страницы выпуска и запусти «Установить» ещё раз.",
+                "Вийшла версія %s — завантаж її зі сторінки випуску й запусти «Встановити» ще раз.",
+                "Version %s is out — download it from the release page and run «Install» again."),
+    "upd_latest": ("Это последняя версия.", "Це остання версія.", "This is the latest version."),
+    "upd_fail": ("Не получилось проверить: %s", "Не вдалося перевірити: %s", "Couldn't check: %s"),
+    "open_page": ("Открыть страницу выпуска", "Відкрити сторінку випуску", "Open the release page"),
+    "report_t": ("Сообщить о проблеме", "Повідомити про проблему", "Report a problem"),
+    "report_d": ("Что-то не работает? Напиши разработчику на GitHub — приложи, что показано в «Результате».",
+                 "Щось не працює? Напиши розробнику на GitHub — додай, що показано в «Результаті».",
+                 "Something doesn't work? Write to the developer on GitHub — include what «Result» shows."),
+    "report_b": ("Открыть GitHub", "Відкрити GitHub", "Open GitHub"),
+    # результат и действия
+    "result": ("Результат", "Результат", "Result"),
+    "working": ("Выполняю… Linux может спросить пароль.", "Виконую… Linux може попросити пароль.", "Working… Linux may ask for your password."),
+    "cancelled": ("Пароль не введён — ничего не изменено.", "Пароль не введено — нічого не змінено.", "No password entered — nothing changed."),
+    "denied": ("Нет прав: пароль не подошёл или у пользователя нет прав администратора.",
+               "Немає прав: пароль не підійшов або в користувача немає прав адміністратора.",
+               "Not allowed: wrong password, or this user has no admin rights."),
+    "no_pkexec": ("Нет pkexec (polkit) — окно не может спросить пароль. Установи пакет polkit или запусти в терминале: sudo bash %s",
+                  "Немає pkexec (polkit) — вікно не може спитати пароль. Встанови пакет polkit або запусти в терміналі: sudo bash %s",
+                  "No pkexec (polkit) — the window can't ask for a password. Install polkit or run in a terminal: sudo bash %s"),
+    "failed": ("Не получилось: %s", "Не вдалося: %s", "Failed: %s"),
+    "unknown": ("не удалось узнать", "не вдалося дізнатися", "unknown"),
+    "days": ("%s дн %s", "%s дн %s", "%s d %s"),
+    "ndisks": ("дисков: %s", "дисків: %s", "drives: %s"),
+    "threads_n": ("%s потоков", "%s потоків", "%s threads"),
+}
+
+
+def t(key, *a):
+    s = TX.get(key, (key, key, key))[IDX]
+    return s % a if a else s
+
+
+# ------------------------------------------------------------------ чтение системы (без GTK — проверяется в --selftest)
+def P(path):
+    return R + path
+
+
+def rd(path, default=""):
+    try:
+        with open(P(path), encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def num(s, default=0.0):
+    try:
+        return float(str(s).split()[0])
+    except (ValueError, IndexError):
+        return default
+
+
+def fmt(x, digits=1):
+    if x is None:
+        return "—"
+    s = ("%." + str(digits) + "f") % x
+    return s if LANG == "en" else s.replace(".", ",")
+
+
+UNITS = {"en": ("B", "KB", "MB", "GB", "TB"), "ru": ("Б", "КБ", "МБ", "ГБ", "ТБ"), "uk": ("Б", "КБ", "МБ", "ГБ", "ТБ")}
+
+
+def human(b):
+    u = UNITS[LANG]
+    b = float(b)
+    i = 0
+    while b >= 1024 and i < 4:
+        b /= 1024
+        i += 1
+    return fmt(b, 2 if i >= 4 else 1 if i >= 3 else 0) + " " + u[i]
+
+
+def speed(bps):
+    u = UNITS[LANG]
+    if bps >= 1048576:
+        return fmt(bps / 1048576, 2) + " " + u[2] + "/" + ("s" if LANG == "en" else "с")
+    return fmt(bps / 1024, 0) + " " + u[1] + "/" + ("s" if LANG == "en" else "с")
+
+
+def uptime_text():
+    s = int(num(rd("/proc/uptime")))
+    d, h, m = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    hm = "%d:%02d" % (h, m)
+    return t("days", d, hm) if d > 0 else hm
+
+
+GENERIC = {"", "system product name", "to be filled by o.e.m.", "default string", "not applicable", "system manufacturer", "o.e.m."}
+
+
+def short_maker(v):
+    for pat, name in (("ASUSTeK", "ASUS"), ("Micro-Star", "MSI"), ("Gigabyte", "Gigabyte"), ("GIGABYTE", "Gigabyte"), ("Hewlett", "HP"), ("LENOVO", "Lenovo")):
+        if pat in v:
+            return name
+    return "" if v.lower() in GENERIC else v
+
+
+def deck_model():
+    """Steam Deck: Valve Jupiter — LCD, Galileo — OLED."""
+    if rd("/sys/class/dmi/id/sys_vendor") != "Valve":
+        return None
+    return {"Jupiter": "Steam Deck LCD", "Galileo": "Steam Deck OLED"}.get(rd("/sys/class/dmi/id/product_name"), "Steam Deck")
+
+
+def os_release(key):
+    try:
+        with open(P("/etc/os-release"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith(key + "="):
+                    return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+def battery_health():
+    b = battery_dir()
+    if not b:
+        return None
+    full = num(rd(b + "/charge_full"), 0) or num(rd(b + "/energy_full"), 0)
+    design = num(rd(b + "/charge_full_design"), 0) or num(rd(b + "/energy_full_design"), 0)
+    return min(100.0, full * 100.0 / design) if full and design else None
+
+
+def fan_rpm():
+    try:
+        for h in sorted(os.listdir(P("/sys/class/hwmon"))):
+            v = num(rd("/sys/class/hwmon/%s/fan1_input" % h), 0)
+            if v > 0:
+                return v
+    except OSError:
+        pass
+    return None
+
+
+def pc_model():
+    dm = deck_model()
+    if dm:
+        return dm
+    d = "/sys/class/dmi/id/"
+    v, p = rd(d + "sys_vendor"), rd(d + "product_name")
+    if p.lower() in GENERIC:
+        v, p = rd(d + "board_vendor"), rd(d + "board_name")
+    if p.lower() in GENERIC:
+        return t("unknown")
+    v = short_maker(v)
+    if v.lower() == "lenovo":
+        p = rd(d + "product_version") or p     # у Lenovo понятное имя — в product_version
+    return p if not v or p.lower().startswith(v.lower()) else v + " " + p
+
+
+def cpu_name():
+    name, n = "", 0
+    try:
+        with open(P("/proc/cpuinfo"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("model name") and not name:
+                    name = line.split(":", 1)[1].strip()
+                if line.startswith("processor"):
+                    n += 1
+    except OSError:
+        pass
+    name = re.sub(r"\((R|TM|tm)\)", "", name)
+    name = re.sub(r"\s+CPU\s*@.*$|\s+\d+-Core Processor$|\s+with Radeon.*$", "", name)
+    name = re.sub(r"\s{2,}", " ", name).strip() or t("unknown")
+    return name + (" · " + t("threads_n", n) if n else "")
+
+
+def meminfo():
+    m = {}
+    try:
+        with open(P("/proc/meminfo"), encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.partition(":")
+                m[k] = num(v) * 1024
+    except OSError:
+        pass
+    return m
+
+
+def storage():
+    total, n = 0, 0
+    base = P("/sys/block")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    for name in names:
+        if re.match(r"^(loop|ram|zram|sr|dm-|md|fd)", name):
+            continue
+        if rd("/sys/block/%s/removable" % name) == "1":
+            continue
+        sz = num(rd("/sys/block/%s/size" % name))
+        if sz > 0:
+            total += sz * 512
+            n += 1
+    if n == 0:
+        return t("unknown")
+    return human(total) + (" · " + t("ndisks", n) if n > 1 else "")
+
+
+def os_name():
+    try:
+        with open(P("/etc/os-release"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("PRETTY_NAME="):
+                    return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return "Linux"
+
+
+def desktop_name():
+    de = os.environ.get("XDG_CURRENT_DESKTOP", "").replace(":", " · ")
+    st = os.environ.get("XDG_SESSION_TYPE", "")
+    return " · ".join(x for x in (de, st.capitalize() if st else "") if x) or "—"
+
+
+def battery_dir():
+    base = P("/sys/class/power_supply")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return None
+    for name in names:
+        d = "/sys/class/power_supply/" + name
+        if not os.path.exists(P(d + "/capacity")):
+            continue
+        if os.path.exists(P(d + "/type")) and rd(d + "/type") != "Battery":
+            continue
+        if rd(d + "/scope") == "Device" or re.match(r"^(hidpp_|hid-|ps-controller|wacom_|nintendo_)|-battery-", name):
+            continue
+        return d
+    return None
+
+
+def amd_card():
+    try:
+        cards = sorted(os.listdir(P("/sys/class/drm")))
+    except OSError:
+        return None
+    for c in cards:
+        if not re.match(r"^card\d+$", c):
+            continue
+        d = "/sys/class/drm/%s/device" % c
+        if rd(d + "/vendor") != "0x1002":
+            continue
+        if os.path.exists(P(d + "/gpu_busy_percent")):
+            return d
+    return None
+
+
+def hwmon_of(dev):
+    try:
+        for h in sorted(os.listdir(P(dev + "/hwmon"))):
+            return dev + "/hwmon/" + h
+    except OSError:
+        return None
+    return None
+
+
+def nvidia_asleep():
+    base = P("/sys/bus/pci/devices")
+    try:
+        devs = os.listdir(base)
+    except OSError:
+        return False
+    found = False
+    for d in devs:
+        p = "/sys/bus/pci/devices/" + d
+        if rd(p + "/vendor") != "0x10de" or not rd(p + "/class").startswith("0x03"):
+            continue
+        found = True
+        if rd(p + "/power/runtime_status") != "suspended":
+            return False
+    return found
+
+
+def cpu_temp():
+    base = P("/sys/class/hwmon")
+    try:
+        hs = sorted(os.listdir(base))
+    except OSError:
+        return None
+    for h in hs:
+        name = rd("/sys/class/hwmon/%s/name" % h)
+        if name in ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz"):
+            v = num(rd("/sys/class/hwmon/%s/temp1_input" % h), -1)
+            if v > 0:
+                return v / 1000
+    return None
+
+
+def net_totals():
+    rx = tx = 0
+    try:
+        with open(P("/proc/net/dev"), encoding="utf-8") as f:
+            for line in f.readlines()[2:]:
+                name, _, rest = line.strip().partition(":")
+                name = name.strip()
+                if not name or re.match(r"^(lo|docker|veth|br-|virbr|vnet|tun|tap)", name):
+                    continue
+                v = rest.split()
+                if len(v) >= 9:
+                    rx += int(v[0])
+                    tx += int(v[8])
+    except (OSError, ValueError):
+        pass
+    return rx, tx
+
+
+def disk_bytes():
+    rdb = wrb = 0
+    try:
+        whole = set(os.listdir(P("/sys/block")))
+        with open(P("/proc/diskstats"), encoding="utf-8") as f:
+            for line in f:
+                v = line.split()
+                if len(v) > 9 and v[2] in whole and not re.match(r"^(loop|ram|zram|sr)", v[2]):
+                    rdb += int(v[5]) * 512
+                    wrb += int(v[9]) * 512
+    except (OSError, ValueError):
+        pass
+    return rdb, wrb
+
+
+def proc_count():
+    try:
+        return sum(1 for n in os.listdir(P("/proc")) if n.isdigit())
+    except OSError:
+        return 0
+
+
+def services_running():
+    if R or not shutil.which("systemctl"):
+        return None
+    try:
+        out = subprocess.run(["systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--no-pager"],
+                             capture_output=True, text=True, timeout=10).stdout
+        return len([l for l in out.splitlines() if l.strip()])
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def pkg_cmd(pkg):
+    if shutil.which("apt-get"):
+        return "sudo apt install " + pkg
+    if shutil.which("dnf"):
+        return "sudo dnf install " + pkg
+    if shutil.which("pacman"):
+        return "sudo pacman -S " + pkg
+    if shutil.which("zypper"):
+        return "sudo zypper install " + pkg
+    return pkg
+
+
+class Sampler:
+    """Живые цифры раз в секунду; NVIDIA — через nvidia-smi раз в 2 секунды (если не спит)."""
+
+    def __init__(self):
+        self.prev_cpu = None
+        self.prev_net = None
+        self.prev_disk = None
+        self.prev_t = None
+        self.prev_procs = {}
+        self.hist = {k: deque([0.0] * 60, maxlen=60) for k in ("cpu", "gpu", "ram")}
+        self.nv = {}
+        self.nv_at = 0
+        self.top = []
+        self.top_at = 0
+        self.svcs = None
+        self.svcs_at = 0
+        self.snap = {}
+
+    def cpu_pct(self):
+        line = rd("/proc/stat").splitlines()[0] if rd("/proc/stat") else ""
+        v = [int(x) for x in line.split()[1:9]] if line.startswith("cpu ") else []
+        if len(v) < 8:
+            return None
+        busy = v[0] + v[1] + v[2] + v[5] + v[6] + v[7]
+        idle = v[3] + v[4]
+        prev, self.prev_cpu = self.prev_cpu, (busy, idle)
+        if not prev:
+            return None
+        db, di = busy - prev[0], idle - prev[1]
+        return max(0.0, min(100.0, db * 100.0 / (db + di))) if db + di > 0 else 0.0
+
+    def cpu_freq(self):
+        vals = []
+        try:
+            for c in os.listdir(P("/sys/devices/system/cpu")):
+                if re.match(r"^cpu\d+$", c):
+                    f = num(rd("/sys/devices/system/cpu/%s/cpufreq/scaling_cur_freq" % c), 0)
+                    if f > 0:
+                        vals.append(f)
+        except OSError:
+            pass
+        return max(vals) / 1e6 if vals else None
+
+    def nvidia(self):
+        if not shutil.which("nvidia-smi") or nvidia_asleep():
+            return {"sleep": nvidia_asleep()}
+        try:
+            out = subprocess.run(["nvidia-smi", "-i", "0", "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw,power.limit,memory.used,memory.total,clocks.gr,fan.speed",
+                                  "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+            if not out:
+                return {}
+            f = [x.strip() for x in out[0].split(",")]
+            n = lambda i: num(f[i], None) if i < len(f) and re.match(r"^[\d.]+$", f[i]) else None
+            return {"name": f[0], "temp": n(1), "util": n(2), "power": n(3), "limit": n(4), "vram": n(5), "vram_total": n(6), "clock": n(7), "fan": n(8)}
+        except (OSError, subprocess.SubprocessError):
+            return {}
+
+    def top_procs(self, dt):
+        cur = {}
+        clk = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+        page = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+        rows = []
+        try:
+            pids = [p for p in os.listdir(P("/proc")) if p.isdigit()]
+        except OSError:
+            pids = []
+        for pid in pids:
+            st = rd("/proc/%s/stat" % pid)
+            if not st:
+                continue
+            i = st.rfind(")")
+            comm = st[st.find("(") + 1:i]
+            f = st[i + 2:].split()
+            try:
+                ticks = int(f[11]) + int(f[12])
+                rss = int(rd("/proc/%s/statm" % pid, "0 0").split()[1]) * page
+            except (IndexError, ValueError):
+                continue
+            cur[pid] = ticks
+            if pid in self.prev_procs and dt > 0:
+                rows.append((comm, (ticks - self.prev_procs[pid]) * 100.0 / clk / dt, rss))
+        self.prev_procs = cur
+        groups = {}
+        for comm, c, rss in rows:
+            g = groups.setdefault(comm, [0.0, 0])
+            g[0] += c
+            g[1] += rss
+        return sorted(((k, v[0], v[1]) for k, v in groups.items()), key=lambda x: -x[1])[:8]
+
+    def sample(self):
+        now = time.time()
+        dt = now - self.prev_t if self.prev_t else 0
+        s = {}
+        s["cpu"] = self.cpu_pct()
+        s["freq"] = self.cpu_freq()
+        s["ctemp"] = cpu_temp()
+        m = meminfo()
+        tot, av = m.get("MemTotal", 0), m.get("MemAvailable", m.get("MemFree", 0))
+        s["ram_total"], s["ram_used"] = tot, max(0, tot - av)
+        s["ram_pct"] = (tot - av) * 100.0 / tot if tot else None
+        s["swap_used"] = m.get("SwapTotal", 0) - m.get("SwapFree", 0)
+        try:
+            st = os.statvfs(R or "/")
+            s["disk_total"], s["disk_used"] = st.f_blocks * st.f_frsize, (st.f_blocks - st.f_bfree) * st.f_frsize
+        except OSError:
+            s["disk_total"] = s["disk_used"] = 0
+        rx, tx = net_totals()
+        s["net_rx"], s["net_tx"] = rx, tx
+        dr, dw = disk_bytes()
+        if self.prev_net and dt > 0:
+            s["down"] = max(0, rx - self.prev_net[0]) / dt
+            s["upl"] = max(0, tx - self.prev_net[1]) / dt
+        if self.prev_disk and dt > 0:
+            s["dread"] = max(0, dr - self.prev_disk[0]) / dt
+            s["dwrite"] = max(0, dw - self.prev_disk[1]) / dt
+        self.prev_net, self.prev_disk, self.prev_t = (rx, tx), (dr, dw), now
+        s["procs"] = proc_count()
+        s["uptime"] = uptime_text()
+        b = battery_dir()
+        if b:
+            s["bat"] = int(num(rd(b + "/capacity"), 0))
+            s["bat_status"] = rd(b + "/status")
+            pw = num(rd(b + "/power_now"), 0)
+            if pw <= 0:
+                pw = num(rd(b + "/current_now"), 0) * num(rd(b + "/voltage_now"), 0) / 1e6
+            s["bat_w"] = pw / 1e6 if pw > 0 else None
+        # видеокарта
+        card = amd_card()
+        if card:
+            hw = hwmon_of(card)
+            s["gpu_kind"] = "amd"
+            s["gpu_name"] = rd(card + "/product_name") or "AMD Radeon"
+            s["gpu_util"] = num(rd(card + "/gpu_busy_percent"), None)
+            s["gpu_temp"] = num(rd(hw + "/temp1_input"), 0) / 1000 if hw and rd(hw + "/temp1_input") else None
+            pw = num(rd(hw + "/power1_average") if hw else "", 0) or num(rd(hw + "/power1_input") if hw else "", 0)
+            s["gpu_power"] = pw / 1e6 if pw else None
+            u, tt = num(rd(card + "/mem_info_vram_used"), 0), num(rd(card + "/mem_info_vram_total"), 0)
+            s["gpu_vram"], s["gpu_vram_total"] = (u, tt) if tt else (None, None)
+        elif shutil.which("nvidia-smi"):
+            if now - self.nv_at >= 2:
+                self.nv_at = now
+                self.nv = self.nvidia()
+            nv = self.nv
+            s["gpu_kind"] = "nvidia" if nv.get("name") else ("sleep" if nv.get("sleep") else "none")
+            s["gpu_name"] = nv.get("name")
+            s["gpu_util"], s["gpu_temp"], s["gpu_power"] = nv.get("util"), nv.get("temp"), nv.get("power")
+            s["gpu_limit"], s["gpu_clock"], s["gpu_fan"] = nv.get("limit"), nv.get("clock"), nv.get("fan")
+            s["gpu_vram"] = nv["vram"] * 1048576 if nv.get("vram") is not None else None
+            s["gpu_vram_total"] = nv["vram_total"] * 1048576 if nv.get("vram_total") is not None else None
+        else:
+            s["gpu_kind"] = "none"
+        if now - self.top_at >= 2:
+            self.top = self.top_procs(now - self.top_at if self.top_at else 0)
+            self.top_at = now
+        s["top"] = self.top
+        if now - self.svcs_at >= 15:
+            self.svcs_at = now
+            threading.Thread(target=self._svcs, daemon=True).start()
+        s["svcs"] = self.svcs
+        self.hist["cpu"].append(s["cpu"] or 0)
+        self.hist["gpu"].append(s.get("gpu_util") or 0)
+        self.hist["ram"].append(s["ram_pct"] or 0)
+        self.snap = s
+        return s
+
+    def _svcs(self):
+        self.svcs = services_running()
+
+
+# ------------------------------------------------------------------ движок (game-optimizer-linux.sh)
+def bash_path():
+    return shutil.which("bash") or "/bin/bash"
+
+
+def engine_kv():
+    try:
+        out = subprocess.run([bash_path(), ENGINE, "--status-kv", "--lang", LANG], capture_output=True, text=True, timeout=20, env=os.environ.copy()).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    kv = {}
+    for line in out.splitlines():
+        k, sep, v = line.partition("=")
+        if sep:
+            kv[k] = v
+    return kv
+
+
+def privileged_prefix():
+    """Как запускать движок с правами root: pkexec (окно пароля Linux). GO_PKEXEC= — без него (самопроверка)."""
+    if "GO_PKEXEC" in os.environ:
+        v = os.environ["GO_PKEXEC"].strip()
+        return v.split() if v else []
+    p = shutil.which("pkexec")
+    return [p] if p else None
+
+
+def run_engine(args, root=True):
+    """Выполняет действие движка (по умолчанию — с правами root через pkexec). Возвращает (код, текст)."""
+    pre = privileged_prefix() if root else []
+    if pre is None:
+        return 1, "⚠ " + t("no_pkexec", ENGINE)
+    cmd = pre + [bash_path(), ENGINE] + list(args) + ["--lang", LANG]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, "⚠ " + t("failed", str(e))
+    out = (r.stdout or "") + (("\n" + r.stderr) if r.stderr.strip() else "")
+    if pre and r.returncode == 126:
+        return 126, "⚠ " + t("cancelled")
+    if pre and r.returncode == 127 and not out.strip():
+        return 127, "⚠ " + t("denied")
+    return r.returncode, out.strip()
+
+
+def version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "0")[:4])
+
+
+def latest_release():
+    req = urllib.request.Request("https://api.github.com/repos/%s/releases/latest" % REPO, headers={"User-Agent": "game-optimizer-linux", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        d = json.loads(r.read().decode("utf-8"))
+    return d.get("tag_name", "").lstrip("v"), d.get("html_url", "https://github.com/%s/releases/latest" % REPO)
+
+
+# ------------------------------------------------------------------ самопроверка без окна
+def selftest():
+    ok = [0, 0]
+
+    def check(cond, name):
+        ok[0 if cond else 1] += 1
+        print(("PASS  " if cond else "FAIL  ") + name)
+
+    for k, v in TX.items():
+        n = [s.count("%s") for s in v]
+        if len(v) != 3 or not all(v) or len(set(n)) != 1:
+            check(False, "text %s: 3 languages, same %%s" % k)
+    check(True, "texts: %d keys in 3 languages" % len(TX))
+    check(version_tuple("1.8") > version_tuple("1.7.93") and version_tuple("v1.10") > version_tuple("1.9.5"), "version compare")
+    check(pc_model() != t("unknown"), "pc model: " + pc_model())
+    check(cpu_name() != t("unknown"), "cpu: " + cpu_name())
+    m = meminfo()
+    check(m.get("MemTotal", 0) > 0, "meminfo: " + human(m.get("MemTotal", 0)))
+    check(storage() != t("unknown"), "storage: " + storage())
+    check(bool(os_name()), "os: " + os_name())
+    sm = Sampler()
+    sm.sample()
+    time.sleep(0.3)
+    s = sm.sample()
+    check(s["cpu"] is not None and 0 <= s["cpu"] <= 100, "cpu load: %s" % s["cpu"])
+    check(s["ram_pct"] is not None, "ram: %s%%" % fmt(s["ram_pct"], 0))
+    rx, tx = net_totals()
+    check(rx >= 0, "net totals: %s / %s" % (human(rx), human(tx)))
+    check(s["procs"] > 0, "processes: %d" % s["procs"])
+    kv = engine_kv()
+    check(kv.get("version") is not None, "engine status: " + ", ".join("%s=%s" % (k, kv[k]) for k in ("gpu", "gpu_name", "bat", "charge_kind", "changed") if k in kv))
+    if R:   # подменённая система: можно проверить и действия
+        code, out = run_engine(["--game"])
+        check(code == 0 and rd("/sys/firmware/acpi/platform_profile") == "performance", "game mode applied (%d)" % code)
+        code, out = run_engine(["--restore"])
+        check(code == 0 and rd("/sys/firmware/acpi/platform_profile") == "balanced", "restored (%d)" % code)
+        code, out = run_engine(["--charge-limit", "80"])
+        b = battery_dir()
+        check(code == 0 and b and rd(b + "/charge_control_end_threshold") == "80", "charge limit 80 (%d)" % code)
+        run_engine(["--restore"])
+    print("PASSED: %d  FAILED: %d" % (ok[0], ok[1]))
+    return 0 if ok[1] == 0 else 1
+
+
+# ------------------------------------------------------------------ окно (GTK 4)
+def run_gui(shots_dir=None):
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk, Gdk, GLib, Gio, Pango
+    try:
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw
+    except (ValueError, ImportError):
+        Adw = None
+
+    CSS = b"""
+    .go-side { background: alpha(currentColor, 0.03); }
+    .go-side row { padding: 9px 12px; border-radius: 8px; margin: 1px 6px; }
+    .go-page-title { font-size: 22pt; font-weight: 700; margin: 6px 0 10px 2px; }
+    .go-card { background: alpha(currentColor, 0.06); border-radius: 12px; padding: 14px 16px; }
+    .go-tile { background: alpha(currentColor, 0.06); border-radius: 12px; padding: 12px 14px; }
+    .go-big { font-size: 20pt; font-weight: 700; }
+    .go-mid { font-size: 14pt; font-weight: 700; }
+    .go-head { font-weight: 700; font-size: 11.5pt; }
+    .go-dim { opacity: 0.62; }
+    .go-small { font-size: 9pt; }
+    .go-ok { color: #57c45a; } .go-warn { color: #d9b400; } .go-bad { color: #ff6b77; }
+    .go-result { background: alpha(currentColor, 0.05); border-radius: 12px; padding: 8px 10px; }
+    textview.go-log, textview.go-log text { background: transparent; }
+    """
+
+    def label(text, *classes, wrap=True, xalign=0.0, selectable=False):
+        l = Gtk.Label(label=text, xalign=xalign)
+        l.set_wrap(wrap)
+        if wrap:
+            l.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        l.set_selectable(selectable)
+        for c in classes:
+            l.add_css_class(c)
+        return l
+
+    def box(orient=Gtk.Orientation.VERTICAL, spacing=8, *classes):
+        b = Gtk.Box(orientation=orient, spacing=spacing)
+        for c in classes:
+            b.add_css_class(c)
+        return b
+
+    def card(title=None, desc=None):
+        c = box(Gtk.Orientation.VERTICAL, 8, "go-card")
+        if title:
+            c.append(label(title, "go-head"))
+        if desc:
+            c.append(label(desc, "go-dim"))
+        return c
+
+    def button(text, cb, *classes):
+        b = Gtk.Button(label=text)
+        for c in classes:
+            b.add_css_class(c)
+        b.connect("clicked", lambda *_: cb())
+        return b
+
+    def icon(*names):
+        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        for n in names:
+            if theme.has_icon(n):
+                return Gtk.Image.new_from_icon_name(n)
+        return Gtk.Image.new_from_icon_name(names[-1])
+
+    def open_uri(uri):
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        except Exception:
+            try:
+                subprocess.Popen(["xdg-open", uri])
+            except OSError:
+                pass
+
+    class Tile:
+        def __init__(self, title):
+            self.w = box(Gtk.Orientation.VERTICAL, 2, "go-tile")
+            self.w.set_size_request(170, 92)
+            self.corner = label("", "go-dim", "go-small", wrap=False, xalign=1.0)
+            self.title = label(title, "go-dim", wrap=False)
+            self.value = label("—", "go-big", wrap=False)
+            self.value.set_ellipsize(Pango.EllipsizeMode.END)
+            self.w.append(self.corner)
+            sp = Gtk.Box()
+            sp.set_vexpand(True)
+            self.w.append(sp)
+            self.w.append(self.title)
+            self.w.append(self.value)
+
+        def set(self, value, corner=""):
+            self.value.set_label(value)
+            self.corner.set_label(corner)
+
+    from gi.repository import Graphene
+
+    def rgba(s):
+        c = Gdk.RGBA()
+        c.parse(s)
+        return c
+
+    class Graph(Gtk.Widget):
+        """График за минуту — столбиками, рисуется самим GTK (без pycairo: его может не быть в системе)."""
+
+        def __init__(self, data):
+            super().__init__()
+            self.data = data
+            self.w = self
+            self.set_size_request(220, 64)
+            self.bg = rgba("rgba(127,127,127,0.12)")
+            self.fg = rgba("rgba(77,194,255,0.85)")
+
+        def do_snapshot(self, snap):
+            w, h = self.get_width(), self.get_height()
+            snap.append_color(self.bg, Graphene.Rect().init(0, 0, w, h))
+            vals = list(self.data)
+            if not vals:
+                return
+            bw = w / float(len(vals))
+            for i, v in enumerate(vals):
+                bh = min(100.0, max(0.0, v)) / 100.0 * (h - 2)
+                if bh >= 0.5:
+                    snap.append_color(self.fg, Graphene.Rect().init(i * bw, h - bh, max(1.0, bw - 1), bh))
+
+    class Window:
+        def __init__(self, app):
+            self.app = app
+            self.sm = Sampler()
+            self.kv = {}
+            self.busy = False
+            self.action_buttons = []
+            self.win = (Adw.ApplicationWindow if Adw else Gtk.ApplicationWindow)(application=app)
+            self.win.set_title(t("app"))
+            self.win.set_default_size(1120, 780)
+            # значок-чип: из системы (после установки) или файл рядом с окном
+            Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(HERE)
+            self.win.set_icon_name("game-optimizer")
+            prov = Gtk.CssProvider()
+            if hasattr(prov, "load_from_string"):          # GTK 4.12+
+                prov.load_from_string(CSS.decode())
+            else:
+                try:
+                    prov.load_from_data(CSS, -1)
+                except TypeError:
+                    prov.load_from_data(CSS)
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+            root = box(Gtk.Orientation.VERTICAL, 0)
+            header = Adw.HeaderBar() if Adw else Gtk.HeaderBar()
+            if Adw:
+                root.append(header)
+                self.win.set_content(root)
+            else:
+                self.win.set_titlebar(header)
+                self.win.set_child(root)
+
+            main = box(Gtk.Orientation.HORIZONTAL, 0)
+            main.set_vexpand(True)
+            root.append(main)
+
+            # меню слева
+            side = box(Gtk.Orientation.VERTICAL, 4, "go-side")
+            side.set_size_request(230, -1)
+            hd = box(Gtk.Orientation.HORIZONTAL, 10)
+            hd.set_margin_top(14)
+            hd.set_margin_start(16)
+            hd.set_margin_bottom(10)
+            logo = icon("game-optimizer", "applications-games-symbolic")
+            logo.set_pixel_size(36)
+            hd.append(logo)
+            tb = box(Gtk.Orientation.VERTICAL, 0)
+            tb.append(label(t("app"), "go-head", wrap=False))
+            tb.append(label(t("subtitle"), "go-dim", "go-small", wrap=False))
+            hd.append(tb)
+            side.append(hd)
+            self.nav = Gtk.ListBox()
+            self.nav.add_css_class("navigation-sidebar")
+            self.nav.set_vexpand(True)
+            side.append(self.nav)
+            ver = label("v" + VERSION, "go-dim", "go-small")
+            ver.set_margin_start(18)
+            ver.set_margin_bottom(12)
+            side.append(ver)
+            main.append(side)
+
+            right = box(Gtk.Orientation.VERTICAL, 0)
+            right.set_hexpand(True)
+            right.set_margin_start(18)
+            right.set_margin_end(18)
+            right.set_margin_bottom(14)
+            self.page_title = label("", "go-page-title", wrap=False)
+            right.append(self.page_title)
+            self.stack = Gtk.Stack()
+            self.stack.set_vexpand(True)
+            self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            right.append(self.stack)
+            # «Результат»
+            self.result = Gtk.Revealer()
+            rb = box(Gtk.Orientation.VERTICAL, 4, "go-result")
+            rb.set_margin_top(10)
+            rh = box(Gtk.Orientation.HORIZONTAL, 6)
+            rh.append(label(t("result"), "go-head", wrap=False))
+            sp = Gtk.Box()
+            sp.set_hexpand(True)
+            rh.append(sp)
+            rh.append(button("✕", lambda: self.result.set_reveal_child(False), "flat"))
+            rb.append(rh)
+            sw = Gtk.ScrolledWindow()
+            sw.set_min_content_height(130)
+            self.log = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            self.log.add_css_class("go-log")
+            buf = self.log.get_buffer()
+            buf.create_tag("ok", foreground="#57c45a")
+            buf.create_tag("warn", foreground="#d9b400")
+            buf.create_tag("head", weight=700)
+            sw.set_child(self.log)
+            rb.append(sw)
+            self.result.set_child(rb)
+            right.append(self.result)
+            main.append(right)
+
+            self.pages = []
+            self.titles = {}
+            self.add_page("home", t("p_home"), ("user-home-symbolic", "go-home-symbolic"), self.page_home())
+            self.add_page("mon", t("p_mon"), ("utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-grid-symbolic"), self.page_mon())
+            self.add_page("modes", t("p_modes"), ("power-profile-performance-symbolic", "speedometer-symbolic", "system-run-symbolic"), self.page_modes())
+            self.add_page("gpu", t("p_gpu"), ("video-display-symbolic", "computer-symbolic"), self.page_gpu())
+            self.deck = deck_model()
+            if self.deck:
+                self.add_page("deck", t("p_deck"), ("input-gaming-symbolic", "applications-games-symbolic"), self.page_deck())
+            self.laptop_row = self.add_page("laptop", t("t_bat") if self.deck else t("p_laptop"), ("computer-laptop-symbolic", "battery-full-symbolic"), self.page_laptop())
+            self.laptop_row.set_visible(battery_dir() is not None)
+            self.add_page("tips", t("p_tips"), ("dialog-information-symbolic", "help-about-symbolic"), self.page_tips())
+            self.add_page("settings", t("p_settings"), ("emblem-system-symbolic", "preferences-system-symbolic"), self.page_settings())
+            self.nav.connect("row-selected", self.on_nav)
+            self.nav.select_row(self.nav.get_row_at_index(0))
+
+            self.load_summary()
+            self.tick()
+            GLib.timeout_add(1000, self.tick)
+            self.refresh_kv()
+            GLib.timeout_add_seconds(6, self.refresh_kv)
+
+        # ---------- навигация
+        def add_page(self, name, title, icons, content):
+            row = Gtk.ListBoxRow()
+            rb = box(Gtk.Orientation.HORIZONTAL, 12)
+            rb.append(icon(*icons))
+            rb.append(label(title, wrap=False))
+            row.set_child(rb)
+            row.set_name(name)
+            self.titles[name] = title
+            self.nav.append(row)
+            sw = Gtk.ScrolledWindow()
+            sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            content.set_margin_end(6)
+            sw.set_child(content)
+            self.stack.add_named(sw, name)
+            self.pages.append(name)
+            return row
+
+        def on_nav(self, lb, row):
+            if row is None:
+                return
+            self.stack.set_visible_child_name(row.get_name())
+            self.page_title.set_label(self.titles.get(row.get_name(), ""))
+
+        def show_page(self, name):
+            for i in range(len(self.pages)):
+                row = self.nav.get_row_at_index(i)
+                if row is not None and row.get_name() == name:
+                    self.nav.select_row(row)
+
+        # ---------- «Главное»
+        def page_home(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            c = card(t("pc"))
+            grid = Gtk.Grid(column_spacing=18, row_spacing=6)
+            self.info = {}
+            keys = ("i_model", "i_cpu", "i_gpu", "i_ram", "i_disk", "i_os", "i_kernel", "i_desktop", "i_up")
+            for i, k in enumerate(keys):
+                grid.attach(label(t(k), "go-dim", wrap=False), (i % 2) * 2, i // 2, 1, 1)
+                v = label("…", wrap=False, selectable=True)
+                v.set_ellipsize(Pango.EllipsizeMode.END)
+                v.set_hexpand(True)
+                grid.attach(v, (i % 2) * 2 + 1, i // 2, 1, 1)
+                self.info[k] = v
+            c.append(grid)
+            pg.append(c)
+
+            fb = Gtk.FlowBox()
+            fb.set_selection_mode(Gtk.SelectionMode.NONE)
+            fb.set_max_children_per_line(4)
+            fb.set_min_children_per_line(2)
+            fb.set_homogeneous(True)
+            fb.set_row_spacing(8)
+            fb.set_column_spacing(8)
+            self.tiles = {}
+            bat = battery_dir() is not None
+            for k in ("t_cpu", "t_gpu", "t_ram", "t_disk", "t_net", "t_procs", "t_bat" if bat else "t_svcs", "i_up"):
+                tl = Tile(t(k))
+                self.tiles[k] = tl
+                fb.insert(tl.w, -1)
+            pg.append(fb)
+
+            q = card(t("quick"), t("quick_d"))
+            row = box(Gtk.Orientation.HORIZONTAL, 8)
+            row.append(self.act_button(t("b_game"), ["--game"], "suggested-action"))
+            row.append(self.act_button(t("b_quiet"), ["--quiet"]))
+            row.append(self.act_button(t("b_restore"), ["--restore"]))
+            q.append(row)
+            self.now_label = label("", "go-dim")
+            q.append(self.now_label)
+            pg.append(q)
+            return pg
+
+        def load_summary(self):
+            def work():
+                d = {"i_model": pc_model(), "i_cpu": cpu_name(), "i_disk": storage(), "i_os": os_name(),
+                     "i_kernel": rd("/proc/sys/kernel/osrelease") or "—", "i_desktop": desktop_name()}
+                m = meminfo().get("MemTotal", 0)
+                d["i_ram"] = human(m) if m else t("unknown")
+                GLib.idle_add(lambda: [self.info[k].set_label(v) for k, v in d.items()] and False)
+            threading.Thread(target=work, daemon=True).start()
+
+        # ---------- «Мониторинг»
+        def page_mon(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            self.mon = {}
+
+            def metric_card(key, title, hist):
+                c = card()
+                top = box(Gtk.Orientation.HORIZONTAL, 14)
+                left = box(Gtk.Orientation.VERTICAL, 6)
+                left.set_hexpand(True)
+                head = label(title, "go-head", wrap=False)
+                big = label("—", "go-big", wrap=False)
+                det = Gtk.Grid(column_spacing=16, row_spacing=3)
+                left.append(head)
+                left.append(big)
+                left.append(det)
+                top.append(left)
+                g = Graph(self.sm.hist[hist])
+                gb = box(Gtk.Orientation.VERTICAL, 2)
+                gb.append(g.w)
+                cap = label(t("graph_min"), "go-dim", "go-small", wrap=False, xalign=1.0)
+                cap.set_margin_top(2)
+                gb.append(cap)
+                top.append(gb)
+                c.append(top)
+                self.mon[key] = (head, big, det, g)
+                pg.append(c)
+
+            metric_card("cpu", t("i_cpu"), "cpu")
+            metric_card("gpu", t("i_gpu"), "gpu")
+            metric_card("mem", t("mem_disk_net"), "ram")
+            c = card(t("top"), t("top_d"))
+            self.top_grid = Gtk.Grid(column_spacing=24, row_spacing=4)
+            c.append(self.top_grid)
+            pg.append(c)
+            return pg
+
+        def set_details(self, grid, pairs):
+            child = grid.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                grid.remove(child)
+                child = nxt
+            for i, (k, v) in enumerate(pairs):
+                grid.attach(label(k, "go-dim", "go-small", wrap=False), (i % 3) * 2, i // 3, 1, 1)
+                grid.attach(label(v, "go-small", wrap=False), (i % 3) * 2 + 1, i // 3, 1, 1)
+
+        # ---------- «Режимы»
+        def page_modes(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            for tk, dk, args, cls in (("game_t", "game_d", ["--game"], "suggested-action"), ("quiet_t", "quiet_d", ["--quiet"], None)):
+                c = card(t(tk), t(dk))
+                c.append(self.act_button(t("b_game") if args == ["--game"] else t("b_quiet"), args, cls, halign=True))
+                pg.append(c)
+            c = card(t("state_t"))
+            self.state_grid = Gtk.Grid(column_spacing=18, row_spacing=4)
+            c.append(self.state_grid)
+            pg.append(c)
+            c = card(t("restore_t"), t("restore_d"))
+            c.append(self.act_button(t("b_restore"), ["--restore"], None, halign=True))
+            pg.append(c)
+            c = card(t("gm_t"))
+            self.gm_label = label("", selectable=True)
+            self.mh_label = label("", selectable=True)
+            c.append(self.gm_label)
+            c.append(self.mh_label)
+            pg.append(c)
+            return pg
+
+        # ---------- «Видеокарта»
+        def page_gpu(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            c = card(t("gpu_t"), t("gpu_d"))
+            self.gpu_name = label("", "go-mid", wrap=False)
+            self.gpu_now = label("", "go-dim")
+            self.gpu_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+            self.gpu_scale.set_digits(0)
+            self.gpu_scale.set_draw_value(True)
+            self.gpu_scale.set_hexpand(True)
+            row = box(Gtk.Orientation.HORIZONTAL, 8)
+            self.gpu_apply = button(t("apply"), lambda: self.run_action(["--gpu-power", str(int(self.gpu_scale.get_value()))]), "suggested-action")
+            self.gpu_def = button(t("default"), lambda: self.run_action(["--gpu-power", self.kv.get("gpu_def", "")]))
+            self.action_buttons += [self.gpu_apply, self.gpu_def]
+            row.append(self.gpu_apply)
+            row.append(self.gpu_def)
+            self.gpu_note = label("", "go-dim")
+            for w in (self.gpu_name, self.gpu_now, self.gpu_scale, row, self.gpu_note):
+                c.append(w)
+            self.gpu_ctrl = [self.gpu_scale, row]
+            pg.append(c)
+            d = card(t("drv_t"))
+            self.drv_label = label("")
+            d.append(self.drv_label)
+            pg.append(d)
+            return pg
+
+        # ---------- «Steam Deck»
+        def page_deck(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            c = card()
+            c.append(label(self.deck, "go-big", wrap=False))
+            c.append(label(t("deck_os", os_release("PRETTY_NAME") or "SteamOS"), "go-dim"))
+            self.deck_apu = label("", "go-dim")
+            self.deck_fan = label("", "go-dim")
+            h = battery_health()
+            c.append(self.deck_apu)
+            c.append(self.deck_fan)
+            if h:
+                c.append(label(t("bat_health", fmt(h, 0)), "go-dim"))
+            pg.append(c)
+            c = card(t("deck_tips_t"))
+            for i in range(1, 6):
+                c.append(label("•  " + t("tipd%d" % i), selectable=True))
+            pg.append(c)
+            return pg
+
+        # ---------- «Ноутбук»
+        def page_laptop(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            c = card(t("bat_t"))
+            self.bat_big = label("—", "go-big", wrap=False)
+            self.bat_draw = label("", "go-dim")
+            c.append(self.bat_big)
+            c.append(self.bat_draw)
+            hl = battery_health()
+            if hl:
+                c.append(label(t("bat_health", fmt(hl, 0)), "go-dim"))
+            c.append(label(t("lap_tip"), "go-dim"))
+            pg.append(c)
+            c = card(t("lim_t"), t("lim_d"))
+            self.lim_now = label("", "go-dim")
+            c.append(self.lim_now)
+            self.lim_row = box(Gtk.Orientation.HORIZONTAL, 8)
+            for n in (60, 80, 100):
+                b = button("%d %%" % n if LANG != "en" else "%d%%" % n, lambda n=n: self.run_action(["--charge-limit", str(n)]))
+                self.action_buttons.append(b)
+                self.lim_row.append(b)
+            c.append(self.lim_row)
+            self.cm_box = box(Gtk.Orientation.HORIZONTAL, 12)
+            self.cm_box.append(label(t("cm_t") + "\n" + t("cm_d")))
+            self.cm_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+            self.cm_switch.connect("notify::active", self.on_cm)
+            self.cm_box.append(self.cm_switch)
+            c.append(self.cm_box)
+            self.lim_none = label(t("lim_none"), "go-dim")
+            c.append(self.lim_none)
+            pg.append(c)
+            return pg
+
+        def on_cm(self, sw, _):
+            if getattr(self, "_cm_filling", False):
+                return
+            want = "60" if sw.get_active() else "100"
+            if (self.kv.get("conservation") == "1") != sw.get_active():
+                self.run_action(["--charge-limit", want])
+
+        # ---------- «Советы»
+        def page_tips(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            c = card(t("tips_t"))
+            for i in range(1, 7):
+                c.append(label("•  " + t("tip%d" % i), selectable=True))
+            pg.append(c)
+            return pg
+
+        # ---------- «Настройки»
+        def page_settings(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            c = card(t("lang_t"), t("lang_d"))
+            dd = Gtk.DropDown.new_from_strings(list(LANG_NAMES))
+            dd.set_selected(IDX)
+            dd.set_halign(Gtk.Align.START)
+            dd.connect("notify::selected", self.on_lang)
+            c.append(dd)
+            pg.append(c)
+            c = card(t("inst_t"), t("inst_d"))
+            self.inst_state = label("", "go-dim")
+            self.inst_state.set_visible(False)
+            row = box(Gtk.Orientation.HORIZONTAL, 8)
+            self.inst_btn = self.act_button(t("inst_b"), ["--install"], "suggested-action", root=False)   # в свою папку — без пароля
+            self.uninst_btn = button(t("uninst_b"), self.ask_uninstall, "destructive-action")
+            self.action_buttons.append(self.uninst_btn)
+            row.append(self.inst_btn)
+            row.append(self.uninst_btn)
+            c.append(self.inst_state)
+            c.append(row)
+            pg.append(c)
+            c = card(t("upd_t"), t("upd_d", VERSION))
+            row = box(Gtk.Orientation.HORIZONTAL, 8)
+            self.upd_btn = button(t("upd_b"), self.check_update)
+            self.upd_page = button(t("open_page"), lambda: open_uri(getattr(self, "_rel_url", "https://github.com/%s/releases/latest" % REPO)))
+            self.upd_page.set_visible(False)
+            row.append(self.upd_btn)
+            row.append(self.upd_page)
+            self.upd_label = label("", "go-dim")
+            self.upd_label.set_visible(False)
+            c.append(row)
+            c.append(self.upd_label)
+            pg.append(c)
+            c = card(t("report_t"), t("report_d"))
+            c.append(button(t("report_b"), lambda: open_uri("https://github.com/%s/issues" % REPO)))
+            pg.append(c)
+            return pg
+
+        def on_lang(self, dd, _):
+            i = dd.get_selected()
+            if i >= len(LANGS) or LANGS[i] == LANG:
+                return
+            _conf_set("lang", LANGS[i])
+            env = os.environ.copy()
+            env["GO_LANG"] = LANGS[i]
+            env.pop("GO_FORCE_LANG", None)
+            try:
+                subprocess.Popen([sys.executable, os.path.abspath(__file__)], env=env, start_new_session=True)
+            except OSError:
+                return
+            self.app.quit()
+
+        def ask_uninstall(self):
+            if hasattr(Gtk, "AlertDialog"):
+                dlg = Gtk.AlertDialog(message=t("uninst_b"), detail=t("uninst_q"))
+                dlg.set_buttons(["✕", t("uninst_b")])
+                dlg.set_cancel_button(0)
+                dlg.set_default_button(0)
+
+                def done(d, res):
+                    try:
+                        if d.choose_finish(res) == 1:
+                            self.run_action(["--uninstall"], root=self.kv.get("install_scope") == "system" or self.kv.get("changed") == "1")
+                    except GLib.Error:
+                        pass
+                dlg.choose(self.win, None, done)
+            else:
+                dlg = Gtk.MessageDialog(transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                        buttons=Gtk.ButtonsType.YES_NO, text=t("uninst_q"))
+                dlg.connect("response", lambda d, r: (d.destroy(), r == Gtk.ResponseType.YES and self.run_action(["--uninstall"], root=self.kv.get("install_scope") == "system" or self.kv.get("changed") == "1")))
+                dlg.present()
+
+        def check_update(self):
+            self.upd_label.set_label(t("upd_checking"))
+            self.upd_label.set_visible(True)
+            self.upd_btn.set_sensitive(False)
+
+            def work():
+                try:
+                    v, url = latest_release()
+                    newer = version_tuple(v) > version_tuple(VERSION)
+                    msg = t("upd_new", v) if newer else t("upd_latest")
+                except Exception as e:
+                    newer, url, msg = False, None, t("upd_fail", str(e))
+
+                def ui():
+                    self.upd_btn.set_sensitive(True)
+                    self.upd_label.set_label(msg)
+                    if newer:
+                        self._rel_url = url
+                        self.upd_page.set_visible(True)
+                    return False
+                GLib.idle_add(ui)
+            threading.Thread(target=work, daemon=True).start()
+
+        # ---------- действия
+        def act_button(self, text, args, cls=None, halign=False, root=True):
+            b = button(text, lambda: self.run_action(args, root), *([cls] if cls else []))
+            if halign:
+                b.set_halign(Gtk.Align.START)
+            self.action_buttons.append(b)
+            return b
+
+        def log_text(self, text, clear=True):
+            buf = self.log.get_buffer()
+            if clear:
+                buf.set_text("")
+            for line in text.splitlines():
+                tag = "ok" if line.startswith("✔") else "warn" if line.startswith("⚠") else None
+                end = buf.get_end_iter()
+                if tag:
+                    buf.insert_with_tags_by_name(end, line + "\n", tag)
+                elif line.strip() and not line.startswith(" ") and not line.endswith(".") and len(line) < 60:
+                    buf.insert_with_tags_by_name(end, line + "\n", "head")
+                else:
+                    buf.insert(end, line + "\n")
+            self.result.set_reveal_child(True)
+
+        def run_action(self, args, root=True):
+            if self.busy or not args or not all(args):
+                return
+            self.busy = True
+            for b in self.action_buttons:
+                b.set_sensitive(False)
+            self.log_text("…  " + t("working"))
+
+            def work():
+                code, out = run_engine(args, root)
+
+                def ui():
+                    self.busy = False
+                    for b in self.action_buttons:
+                        b.set_sensitive(True)
+                    self.log_text(out or ("✔ OK" if code == 0 else t("failed", code)))
+                    self.refresh_kv()
+                    return False
+                GLib.idle_add(ui)
+            threading.Thread(target=work, daemon=True).start()
+
+        # ---------- обновление цифр
+        def refresh_kv(self):
+            def work():
+                kv = engine_kv()
+                GLib.idle_add(lambda: self.apply_kv(kv) or False)
+            threading.Thread(target=work, daemon=True).start()
+            return True
+
+        def apply_kv(self, kv):
+            self.kv = kv
+            onoff = lambda v: t("on") if v == "1" else t("off") if v == "0" else t("none")
+            prof = kv.get("ppd") or kv.get("profile") or t("none")
+            parts = [prof]
+            if kv.get("boost"):
+                parts.append("Boost " + onoff(kv.get("boost")))
+            if kv.get("gpu") in ("nvidia", "amd") and kv.get("gpu_cur"):
+                parts.append("%s %s" % (t("p_gpu"), kv.get("gpu_cur")) + (" W" if LANG == "en" else " Вт"))
+            parts.append(t("changed") if kv.get("changed") == "1" else t("nothing_changed"))
+            self.now_label.set_label(t("now", " · ".join(parts)))
+            # «Режимы» — что включено
+            pairs = [(t("s_profile"), prof), (t("s_gov"), kv.get("governor") or t("none")), (t("s_boost"), onoff(kv.get("boost")))]
+            if kv.get("gpu") in ("nvidia", "amd"):
+                pairs.append((t("s_gpu"), "%s / %s" % (kv.get("gpu_cur", "?"), kv.get("gpu_max", "?")) + (" W" if LANG == "en" else " Вт")))
+            if kv.get("maxmap"):
+                pairs.append((t("s_maxmap"), kv["maxmap"]))
+            if kv.get("splitlock"):
+                pairs.append((t("s_split"), onoff(kv["splitlock"])))
+            child = self.state_grid.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                self.state_grid.remove(child)
+                child = nxt
+            for i, (k, v) in enumerate(pairs):
+                self.state_grid.attach(label(k, "go-dim", wrap=False), 0, i, 1, 1)
+                self.state_grid.attach(label(v, wrap=False), 1, i, 1, 1)
+            self.gm_label.set_label(t("gm_on") if kv.get("gamemode") == "1" else t("gm_off", pkg_cmd("gamemode")))
+            self.mh_label.set_label(t("mh_on") if kv.get("mangohud") == "1" else t("mh_off", pkg_cmd("mangohud")))
+            # «Видеокарта»
+            g = kv.get("gpu", "none")
+            if g in ("nvidia", "amd"):
+                self.gpu_name.set_label(kv.get("gpu_name", ""))
+                self.gpu_now.set_label(t("gpu_now", kv.get("gpu_cur", "?"), kv.get("gpu_def", "?"), kv.get("gpu_min", "?"), kv.get("gpu_max", "?")))
+                can = kv.get("gpu_can") == "1"
+                for w in self.gpu_ctrl:
+                    w.set_visible(can)
+                if can:
+                    lo, hi = num(kv.get("gpu_min"), 0), num(kv.get("gpu_max"), 0)
+                    if hi > lo and not self.busy:
+                        self.gpu_scale.set_range(lo, hi)
+                        self.gpu_scale.clear_marks()
+                        self.gpu_scale.add_mark(num(kv.get("gpu_def"), lo), Gtk.PositionType.BOTTOM, t("default"))
+                        if not getattr(self, "_gpu_set", False):
+                            self.gpu_scale.set_value(num(kv.get("gpu_cur"), lo))
+                            self._gpu_set = True
+                self.gpu_note.set_label("" if can else t("gpu_cant"))
+                self.drv_label.set_label(t("drv_nv") if g == "nvidia" else t("drv_amd"))
+            else:
+                self.gpu_name.set_label("NVIDIA" if g == "sleep" else "")
+                self.gpu_now.set_label("")
+                for w in self.gpu_ctrl:
+                    w.set_visible(False)
+                self.gpu_note.set_label(t("gpu_sleep_d") if g == "sleep" else t("gpu_none"))
+                self.drv_label.set_label(t("drv_nv") if g == "sleep" else t("drv_nv") + "\n" + t("drv_amd"))
+            # «Ноутбук»
+            kind = kv.get("charge_kind", "none")
+            self.lim_row.set_visible(kind in ("threshold", "deck"))
+            self.cm_box.set_visible(kind == "ideapad")
+            self.lim_none.set_visible(kind == "none")
+            self.lim_now.set_label(t("lim_now", kv.get("charge")) if kind in ("threshold", "deck") and kv.get("charge") else "")
+            self._cm_filling = True
+            self.cm_switch.set_active(kv.get("conservation") == "1")
+            self._cm_filling = False
+            # «Настройки»
+            inst = kv.get("installed") == "1"
+            self.inst_state.set_label(t("inst_yes") if inst else "")
+            self.inst_state.set_visible(inst)
+            self.inst_btn.set_visible(not inst)
+            self.uninst_btn.set_visible(inst)
+            return False
+
+        def tick(self):
+            try:
+                s = self.sm.sample()
+            except Exception as e:      # не роняем окно из-за одного датчика
+                print("sample:", e, file=sys.stderr)
+                return True
+            W = " W" if LANG == "en" else " Вт"
+            pct = lambda v: "—" if v is None else fmt(v, 0) + "%"
+            # плитки «Главного»
+            self.info["i_up"].set_label(s["uptime"])
+            self.info["i_gpu"].set_label(s.get("gpu_name") or (t("gpu_sleep") if s.get("gpu_kind") == "sleep" else self.kv.get("gpu_name") or "—"))
+            self.tiles["t_cpu"].set(pct(s["cpu"]), (fmt(s["freq"], 2) + (" GHz" if LANG == "en" else " ГГц")) if s["freq"] else "")
+            gk = s.get("gpu_kind")
+            self.tiles["t_gpu"].set(pct(s.get("gpu_util")) if gk in ("nvidia", "amd") else (t("gpu_sleep") if gk == "sleep" else "—"),
+                                    (fmt(s["gpu_temp"], 0) + " °C") if s.get("gpu_temp") else "")
+            self.tiles["t_ram"].set(pct(s["ram_pct"]), "%s / %s" % (human(s["ram_used"]), human(s["ram_total"])))
+            dp = s["disk_used"] * 100.0 / s["disk_total"] if s["disk_total"] else None
+            self.tiles["t_disk"].set(pct(dp), "%s / %s" % (human(s["disk_used"]), human(s["disk_total"])))
+            self.tiles["t_net"].set(human(s["net_rx"] + s["net_tx"]), "↑ %s  ↓ %s" % (speed(s.get("upl", 0)), speed(s.get("down", 0))))
+            self.tiles["t_procs"].set(str(s["procs"]))
+            if "t_bat" in self.tiles:
+                self.tiles["t_bat"].set(("%d%%" % s["bat"]) if "bat" in s else "—", t("st_" + s.get("bat_status", "")) if ("st_" + s.get("bat_status", "")) in TX else s.get("bat_status", ""))
+            else:
+                self.tiles["t_svcs"].set(str(s["svcs"]) if s.get("svcs") is not None else "—", t("running"))
+            self.tiles["i_up"].set(s["uptime"], t("since_boot"))
+            # «Мониторинг»
+            head, big, det, g = self.mon["cpu"]
+            head.set_label(cpu_name_short())
+            big.set_label(pct(s["cpu"]) + ("   ·   " + fmt(s["freq"], 2) + (" GHz" if LANG == "en" else " ГГц") if s["freq"] else "") +
+                          ("   ·   " + fmt(s["ctemp"], 0) + " °C" if s["ctemp"] else ""))
+            self.set_details(det, [(t("threads"), str(os.cpu_count() or "?")), (t("freq_top"), (fmt(s["freq"], 2) + (" GHz" if LANG == "en" else " ГГц")) if s["freq"] else "—"),
+                                   (t("temp"), fmt(s["ctemp"], 0) + " °C" if s["ctemp"] else "—")])
+            g.w.queue_draw()
+            head, big, det, g = self.mon["gpu"]
+            if gk in ("nvidia", "amd"):
+                head.set_label(s.get("gpu_name") or t("i_gpu"))
+                big.set_label(pct(s.get("gpu_util")) + ("   ·   " + fmt(s["gpu_temp"], 0) + " °C" if s.get("gpu_temp") else "") +
+                              ("   ·   " + fmt(s["gpu_power"], 0) + W if s.get("gpu_power") else ""))
+                pairs = []
+                if s.get("gpu_vram") is not None:
+                    pairs.append((t("vram"), "%s / %s" % (human(s["gpu_vram"]), human(s.get("gpu_vram_total") or 0))))
+                if s.get("gpu_clock"):
+                    pairs.append((t("freq"), fmt(s["gpu_clock"], 0) + (" MHz" if LANG == "en" else " МГц")))
+                if s.get("gpu_fan") is not None:
+                    pairs.append((t("fan"), fmt(s["gpu_fan"], 0) + "%"))
+                if s.get("gpu_limit"):
+                    pairs.append((t("power"), fmt(s.get("gpu_power") or 0, 0) + " / " + fmt(s["gpu_limit"], 0) + W))
+                self.set_details(det, pairs)
+            else:
+                head.set_label(t("i_gpu"))
+                big.set_label(t("gpu_sleep") if gk == "sleep" else t("no_gpu_data"))
+                self.set_details(det, [])
+            g.w.queue_draw()
+            head, big, det, g = self.mon["mem"]
+            big.set_label("%s / %s   ·   %s" % (human(s["ram_used"]), human(s["ram_total"]), pct(s["ram_pct"])))
+            self.set_details(det, [(t("free"), human(max(0, s["ram_total"] - s["ram_used"]))), (t("swap"), human(max(0, s["swap_used"]))),
+                                   ("/", "%s / %s" % (human(s["disk_used"]), human(s["disk_total"]))),
+                                   (t("read"), speed(s.get("dread", 0))), (t("write"), speed(s.get("dwrite", 0))),
+                                   (t("down"), speed(s.get("down", 0))), (t("up"), speed(s.get("upl", 0)))])
+            g.w.queue_draw()
+            # кто нагружает
+            child = self.top_grid.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                self.top_grid.remove(child)
+                child = nxt
+            for j, k in enumerate(("col_name", "col_cpu", "col_ram")):
+                self.top_grid.attach(label(t(k), "go-dim", "go-small", wrap=False), j, 0, 1, 1)
+            for i, (name, c, rss) in enumerate(s["top"]):
+                self.top_grid.attach(label(name, wrap=False), 0, i + 1, 1, 1)
+                self.top_grid.attach(label(fmt(c, 1) + "%", wrap=False), 1, i + 1, 1, 1)
+                self.top_grid.attach(label(human(rss), wrap=False), 2, i + 1, 1, 1)
+            # «Steam Deck»
+            if self.deck:
+                parts = [x for x in (pct(s.get("gpu_util")) if s.get("gpu_util") is not None else "",
+                                     (fmt(s["gpu_temp"], 0) + " °C") if s.get("gpu_temp") else "",
+                                     (fmt(s["gpu_power"], 1) + W) if s.get("gpu_power") else "") if x]
+                self.deck_apu.set_label(t("deck_apu", " · ".join(parts) or "—"))
+                rpm = fan_rpm()
+                self.deck_fan.set_label(t("fan_rpm", fmt(rpm, 0)) if rpm else "")
+            # «Ноутбук»
+            if "bat" in s:
+                self.bat_big.set_label(t("bat_line", s["bat"], t("st_" + s["bat_status"]) if ("st_" + s["bat_status"]) in TX else s["bat_status"]))
+                self.bat_draw.set_label(t("draw", fmt(s["bat_w"], 1)) if s.get("bat_w") else "")
+            return True
+
+    _cpu_short = [None]
+
+    def cpu_name_short():
+        if _cpu_short[0] is None:
+            _cpu_short[0] = cpu_name().split(" · ")[0]
+        return _cpu_short[0]
+
+    def snap_widget(widget, path):
+        from gi.repository import Graphene
+        w, h = widget.get_width(), widget.get_height()
+        paint = Gtk.WidgetPaintable.new(widget)
+        snap = Gtk.Snapshot.new()
+        paint.snapshot(snap, w, h)
+        node = snap.to_node()
+        if node is None:
+            return False
+        tex = widget.get_native().get_renderer().render_texture(node, Graphene.Rect().init(0, 0, w, h))
+        tex.save_to_png(path)
+        return True
+
+    Base = Adw.Application if Adw else Gtk.Application
+    app = Base(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE if shots_dir else Gio.ApplicationFlags.FLAGS_NONE)
+    if Adw:
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+    state = {}
+
+    def activate(a):
+        if "w" in state:
+            state["w"].win.present()
+            return
+        if not Adw:
+            Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+        w = Window(a)
+        state["w"] = w
+        w.win.present()
+        if shots_dir:
+            os.makedirs(shots_dir, exist_ok=True)
+
+            def shot(path):
+                # снимок всего (невидимого) экрана — так видно ровно то, что увидит человек
+                if shutil.which("import") and os.environ.get("DISPLAY"):
+                    subprocess.run(["import", "-window", "root", path], capture_output=True, timeout=30)
+                else:
+                    snap_widget(w.win.get_child() if not Adw else w.win.get_content(), path)
+            pages = list(w.pages)
+            step = {"i": -1}
+
+            def next_shot():
+                if step["i"] >= 0:
+                    shot(os.path.join(shots_dir, "linux-%s.png" % pages[step["i"]]))
+                step["i"] += 1
+                if step["i"] >= len(pages):
+                    w.log_text("✔ " + t("inst_yes") + "\n⚠ " + t("cancelled"))
+                    GLib.timeout_add(1200, lambda: (shot(os.path.join(shots_dir, "linux-result.png")), a.quit(), False)[-1])
+                    return False
+                w.show_page(pages[step["i"]])
+                return True
+            GLib.timeout_add(3000, next_shot)
+
+    app.connect("activate", activate)
+    return app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
+    shots = os.environ.get("GO_SHOTS") or None      # самопроверка запуска через скрипт: снимки и выход
+    if "--screenshots" in sys.argv:
+        i = sys.argv.index("--screenshots")
+        shots = sys.argv[i + 1] if i + 1 < len(sys.argv) else "shots"
+    try:
+        sys.exit(run_gui(shots))
+    except (ImportError, ValueError) as e:
+        print("GTK 4 is required: %s" % e, file=sys.stderr)
+        sys.exit(3)

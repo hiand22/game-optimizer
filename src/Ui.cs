@@ -24,6 +24,8 @@ namespace VrOptimizer
             Lang.Load();
             int li = Array.IndexOf(args, "--lang");   // для проверки: показать другой язык, не меняя настройку
             if (li >= 0 && li + 1 < args.Length && Lang.Codes.Contains(args[li + 1])) Lang.Code = args[li + 1];
+            int sti = Array.IndexOf(args, "--style");   // для проверки: показать другой стиль, не меняя настройку
+            if (sti >= 0 && sti + 1 < args.Length && Theme.Styles.Contains(args[sti + 1])) Theme.ForceStyle = args[sti + 1];
             string selfTestOut = null, shotsDir = null, updateTest = null, updateTestDone = null, onlineTest = null;
             int waitPid = 0;
             for (int i = 0; i < args.Length; i++)
@@ -448,6 +450,15 @@ namespace VrOptimizer
             try { int v = 1; DwmSetWindowAttribute(hwnd, 20, ref v, 4); } catch { }
         }
 
+        [StructLayout(LayoutKind.Sequential)] struct WtaOptions { public uint Flags, Mask; }
+        [DllImport("uxtheme.dll")] static extern int SetWindowThemeAttribute(IntPtr hwnd, int attr, ref WtaOptions opts, uint size);
+
+        // Заголовок окна без значка (он уже есть в самом окне слева); надпись остаётся, на панели задач значок тоже на месте
+        public static void PlainCaption(IntPtr hwnd)
+        {
+            try { var o = new WtaOptions { Flags = 2, Mask = 2 }; SetWindowThemeAttribute(hwnd, 1, ref o, (uint)Marshal.SizeOf(typeof(WtaOptions))); } catch { }   // WTA_NONCLIENT: NODRAWICON
+        }
+
         // Тёмные полосы прокрутки и списки, как в Windows 11
         public static void DarkControl(Control c, string theme = "DarkMode_Explorer")
         {
@@ -847,8 +858,9 @@ namespace VrOptimizer
                 waiter.Start();
             }
             catch { }
-            Load += delegate { Native.DarkTitle(Handle); };
+            Load += delegate { Native.DarkTitle(Handle); Native.PlainCaption(Handle); };
             Shown += delegate { if (!startupDone) StartupWork(false); };
+            if (Theme.WindowOpacity < 1 && !Program.TestRun) Opacity = Theme.WindowOpacity;   // «Прозрачность окна» из «Настроек»
         }
 
         // Запуск: при обычном старте — когда окно показалось; при старте вместе с Windows — сразу, без окна
@@ -1097,9 +1109,23 @@ namespace VrOptimizer
             }
             else
             {
-                stack.AutoScroll = false;
-                stack.AutoScrollMinSize = Size.Empty;
+                // карточки сверху, «Результат» снизу; если карточки не влезают (маленький экран ноутбука,
+                // длинная страница) — они прокручиваются, а «Результат» остаётся виден
                 int sh = stack.Measure(w);
+                int minResult = Math.Max(Ui.Px(210), (h - titleH) * 3 / 10);
+                int room = Math.Max(Ui.Px(120), h - titleH - minResult);   // очень низкое окно — всё равно прокрутка
+                if (sh > room)
+                {
+                    int sw = w - SystemInformation.VerticalScrollBarWidth - Ui.Px(4);
+                    stack.AutoScroll = true;
+                    stack.AutoScrollMinSize = new Size(0, stack.Measure(sw));
+                    sh = room;
+                }
+                else
+                {
+                    stack.AutoScroll = false;
+                    stack.AutoScrollMinSize = Size.Empty;
+                }
                 stack.SetBounds(0, titleH, w, sh);
                 int y = titleH + sh;
                 int rh = Ui.Px(40);
@@ -1203,6 +1229,7 @@ namespace VrOptimizer
             procTable.Sub = (game != null ? "Играешь: " + game + " — выделена цветом. " : "") +
                 "Как в диспетчере задач: кто сейчас нагружает компьютер. Нажми на столбец, чтобы отсортировать.";
             foreach (var c in new Control[] { gpuCard, cpuCard, memCard, procTable }) c.Invalidate();
+            RefreshMonitorExtras();
         }
 
         void AddNav(Control parent, string icon, string text, string key)
@@ -1251,12 +1278,12 @@ namespace VrOptimizer
             if (Laptop.IsLaptop) AddTile("laptop", Glyph.Laptop, "Ноутбук", "Режим, батарея, частота экрана");
             AddTile("vr", Glyph.View, "VR", "Шлем, сеть и VR-программы");
             AddTile("settings", Glyph.Settings, "Настройки", "Версия " + BuildInfo.Version);   // обновления и откат — там
-            pages["home"] = new Control[] {
+            pages["home"] = BuildOverview().Concat(new Control[] {
                 hub,
                 new SettingRow(Glyph.Refresh, "Проверка компьютера",
                     "Видеокарта, процессор, память, питание, сеть и фоновые программы — что мешает играм. Ничего не меняет.",
                     Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); Checks.Run(); }); }))
-            };
+            }).ToArray();
 
             // Мониторинг
             gpuCard = new MetricCard(Glyph.Display, "Видеокарта");
@@ -1264,8 +1291,9 @@ namespace VrOptimizer
             memCard = new MetricCard(Glyph.Memory, "Память, диск и сеть");
             procTable = new ProcessTable();
             pageTitles["monitor"] = "Мониторинг";
+            var monExtra = BuildMonitorExtras();
             pages["monitor"] = new Control[] {
-                gpuCard, cpuCard, memCard, procTable,
+                monExtra[0], gpuCard, cpuCard, memCard, monExtra[1], procTable,
                 new SettingRow(Glyph.Refresh, "Максимальные значения",
                     "Считаются с момента открытия этого раздела (или с начала игры, если работает профиль игры).",
                     Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); RefreshMonitor(); }))
@@ -1436,7 +1464,8 @@ namespace VrOptimizer
             pages["settings"] = settingsRows.Concat(new Control[] {
                 new SettingRow(Glyph.History, "Вернуть как было",
                     "Всё, что меняла программа, можно вернуть целиком или по отдельным пунктам.",
-                    Btn("Выбрать, что вернуть…", true, StartRestore)),
+                    Btn("Выбрать, что вернуть…", true, StartRestore))
+            }).Concat(BuildStyleRows()).Concat(new Control[] {
                 new SettingRow("", "Язык", "Язык интерфейса программы. После выбора программа перезапустится.", langBox),
                 new SettingRow(Glyph.Bug, "Сообщить о проблеме",
                     "Что-то не работает или выдаёт ошибку? Отправь отчёт разработчику — перед отправкой покажу, что в нём. Личных данных там нет.",
@@ -1473,6 +1502,7 @@ namespace VrOptimizer
         // То, что меняется каждую секунду: температуры, память, запущенная игра
         void RefreshHubLive()
         {
+            RefreshOverviewLive();
             var s = SysMonitor.Latest;
             var g = s.Gpu;
             if (s.RamTotalGB > 0)
@@ -1705,15 +1735,7 @@ namespace VrOptimizer
         {
             if (code == Lang.Code || noSideEffects) return;
             Lang.Save(code);
-            try
-            {
-                int pid;
-                using (var me = Process.GetCurrentProcess()) pid = me.Id;
-                Process.Start(new ProcessStartInfo(Application.ExecutablePath, (Util.IsAdmin() ? "--elevated " : "") + "--wait-pid " + pid)
-                    { UseShellExecute = true, WorkingDirectory = Updater.Dir });
-                ExitApp();
-            }
-            catch (Exception ex) { ErrorLog.Write("смена языка", ex); ShowMsg("Не получилось перезапустить: " + ex.Message); }
+            RestartApp("смена языка");
         }
         bool monPaused;       // окно свёрнуто — сбор показателей для экрана остановлен
 
@@ -2514,7 +2536,7 @@ namespace VrOptimizer
                     Application.DoEvents();
                 }
                 Snap(this, Path.Combine(dir, "page-" + key + ".png"));
-                if (key == "profiles" || key == "monitor")
+                if (key == "profiles" || key == "monitor" || key == "settings")
                 {
                     var log = new StringBuilder();
                     log.AppendLine(key + ": vscroll=" + stack.VerticalScroll.Visible + " min=" + stack.AutoScrollMinSize + " client=" + stack.ClientSize + " pos=" + stack.AutoScrollPosition + " firstTop=" + stack.Controls[0].Top);

@@ -23,23 +23,27 @@ After that the app updates itself: when a new version is out, «New version avai
 
 ## Installing on Linux
 
-A script with a menu in the terminal. The language follows the system language: Russian, Ukrainian or English.
+An app with a window (Python + GTK 4) — the same sections as on Windows; without a desktop it opens a menu in the terminal. The language follows the system: Russian, Ukrainian or English.
 
 ```bash
 curl -LO https://github.com/hiand22/game-optimizer/releases/latest/download/game-optimizer-linux.sh
-sudo bash game-optimizer-linux.sh
+bash game-optimizer-linux.sh
 ```
+
+Run it without `sudo` — Linux asks for your password when a change needs it. In the window, «Settings» → «Install» adds an icon to the app menu (into your home folder, no password). If GTK 4 is missing, the script offers to install it (on Ubuntu: `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`).
+
+**Steam Deck (SteamOS):** the same file. Switch to Desktop Mode, download it in the browser and run it in Konsole. The app recognises LCD and OLED models and adds a Steam Deck section and a charge limit. Changes need an admin password — the `deck` user has none by default; set one with `passwd`. If SteamOS lacks GTK 4, the terminal menu has all the same features.
 
 To check the file is genuine: `sha256sum game-optimizer-linux.sh` must match the «SHA256 Linux-скрипта» line in the [release notes](https://github.com/hiand22/game-optimizer/releases/latest).
 
-What it does: gaming and quiet modes (power profile or laptop mode, CPU governor, CPU Boost, NVIDIA or AMD GPU power limit, `vm.max_map_count` like SteamOS, split lock mitigation), battery charge limit, gaming tips (Proton, GameMode, MangoHud) and «Restore». Almost everything lasts until reboot.
+What it does: gaming and quiet modes (power profile or laptop mode, CPU governor, CPU Boost, NVIDIA or AMD GPU power limit, `vm.max_map_count` like SteamOS, split lock mitigation), battery charge limit, PC information (--info), gaming tips (Proton, GameMode, MangoHud) and «Restore». Almost everything lasts until reboot.
 
 ## What the Windows app does
 
 | Section | What's there |
 |---|---|
-| **Home** | All sections as tiles with their status, plus «PC check»: what slows games down, whether antivirus is on, whether a crypto miner is running. |
-| **Monitoring** | GPU, CPU, memory, disk and network in real time, and a process table like Task Manager. |
+| **Home** | A summary of your PC (model, CPU, GPU, memory, storage, Windows, uptime, PC class) and live tiles (apps or battery, processes, services, internet, CPU, GPU, memory, system drive). All sections as tiles with their status, plus «PC check»: what slows games down, whether antivirus is on, whether a crypto miner is running. |
+| **Monitoring** | GPU, CPU, memory, disk and network in real time, uptime, processes, services, traffic, how full each drive is, and a process table like Task Manager. |
 | **Boost** | «Maximum performance» power plan, Windows Game Mode, turning off Xbox Game Bar recording, clearing the shader cache (NVIDIA, AMD, Intel, DirectX, Steam) and temporary files. |
 | **Before gaming** | Close chosen apps and free up memory, priority for VR. |
 | **Game profiles** | Games from Steam and Epic: a profile for each and graphics tips for your hardware. After each game — a report: play time, temperatures, load and what held it back. |
@@ -49,7 +53,7 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 | **Overclock and cooling** | «Silent», «Balanced», «Turbo» and «Manual» modes: GPU power and fan curve, auto or slider overclocking, CPU boost and frequency cap. Voltage is never touched; a reboot resets the overclock. |
 | **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
 | **VR** | Your headset (Quest, Index, Vive, Pico and more): picture, specs, connection, what SteamVR and Meta Horizon Link know. Ready-made SteamVR presets for your headset and GPU, an OpenXR switch, VR app and network checks. |
-| **Settings** | Updates, icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «Report a problem». |
+| **Settings** | Updates, appearance («Windows 11» or «Linux» style, window transparency, any button color), icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «Report a problem». |
 
 ## Security
 

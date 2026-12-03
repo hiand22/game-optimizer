@@ -1,8 +1,6 @@
-New app icon — a chip with a lightning bolt.
-Icon near the clock: the close button hides the window while game profiles and the after-game report keep working. You can also start the app with Windows (in «Settings»).
-After-game report: play time, temperatures, load, VRAM and what held the game back — overheating, low memory, CPU bottleneck, playing on battery. The last 30 games are kept.
-Clear the NVIDIA, AMD, Intel, DirectX and Steam shader caches and temporary files — in «Boost». Helps with freezes after a driver update.
-VR: a card for your headset with a picture, specs and connection (Quest, Index, Vive, Pico and more), everything SteamVR and Meta Horizon Link know, ready-made SteamVR presets for your headset and GPU, and an OpenXR switch.
-«Restart into BIOS» now works without admin rights: Windows asks for permission once.
-«App check» in «Settings»: shortcuts, the «Installed apps» entry, start with Windows and settings files — the app fixes what's broken.
-Fixed: games whose name Steam didn't save no longer show up as «appid_…», and SteamVR and Wallpaper Engine are no longer listed as games.
+Linux: now a real app with a window, like on Windows: Home, Monitoring, Modes, GPU, Laptop, Tips, Settings. Run bash game-optimizer-linux.sh without sudo — Linux asks for the password itself; «Install» adds an icon to the app menu. Without a desktop — the same terminal menu as before.
+Steam Deck (SteamOS): the app recognises LCD and OLED, shows its own section (SteamOS, battery health, fan, tips), sets the charge limit and installs into your home folder — SteamOS system files are read-only.
+Linux fixes: «Restore» no longer loses what it couldn't put back right away; a sleeping NVIDIA GPU on laptops is no longer woken just for the numbers; the battery is found even when it isn't named BAT; Lenovo IdeaPad / Legion battery conservation works.
+Windows «Home»: a PC summary and live tiles (apps or battery, processes, services, internet, CPU, GPU, memory, drive); «Monitoring» — uptime, traffic and a «Drives» card.
+Windows fixes: long pages («Home», «Settings») scroll and «Result» stays visible; a rare error in the after-game report window; live tiles no longer pop up an error when Windows briefly doesn't return data.
+«Settings» → appearance: «Windows 11» style (as before) or «Linux» style (like the Linux window), window transparency and any button color; the window title bar no longer shows a duplicate icon.

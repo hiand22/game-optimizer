@@ -1,2 +1,4 @@
 # Скрипты для Linux — только с переводами строк LF, иначе bash их не запустит
 *.sh text eol=lf
+*.py text eol=lf
+*.png binary
