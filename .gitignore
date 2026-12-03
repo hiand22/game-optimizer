@@ -7,9 +7,11 @@ dist/
 # Old PowerShell version — kept on the developer's PC only, for history
 src/*PowerShell*/
 
-# Temporary files: interrupted settings writes, damaged settings set aside, self-test output
+# Temporary files: interrupted settings writes, damaged settings set aside, logs, backups, self-test output
 *.tmp
 *.broken
+*.log
+*.bak
 selftest*.txt
 screenshots/
 preview*/
