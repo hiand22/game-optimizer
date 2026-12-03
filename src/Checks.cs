@@ -11,6 +11,14 @@ namespace VrOptimizer
     static class Checks
     {
         static string S(ManagementBaseObject o, string p) { return Util.S(Util.P(o, p)); }
+
+        // Сильная встроенная графика: Radeon 680M–890M и Ryzen AI Max (8050S/8060S), Intel Arc в процессорах Core Ultra
+        public static bool StrongIntegrated(string name)
+        {
+            name = name ?? "";
+            if (Regex.IsMatch(name, @"Radeon\s*(\(TM\)\s*)?([6-9]\d0M|80[0-9]0S)\b", RegexOptions.IgnoreCase)) return true;
+            return Regex.IsMatch(name, @"Intel.*Arc", RegexOptions.IgnoreCase);
+        }
         static long L(ManagementBaseObject o, string p) { return Util.L(Util.P(o, p)); }
 
         public static void Run()
@@ -40,13 +48,26 @@ namespace VrOptimizer
                 if (g.DriverDate.HasValue) parts.Add("от " + g.DriverDate.Value.ToString("dd.MM.yyyy"));
                 Log.Info(string.Join("  ·  ", parts));
             }
-            if (dgpus.Count == 0 && gpus.Any(g => g.Basic))
+            if (gpus.Count == 0)
+            {
+                // так бывает в виртуальной машине или когда сломан драйвер — не «встроенная», а просто неизвестно
+                Log.Warn("Windows не сообщил, какая здесь видеокарта (так бывает в виртуальной машине или при сбое драйвера). Советы по графике — общие.");
+            }
+            else if (dgpus.Count == 0 && igpus.Count == 0 && gpus.Any(g => g.Basic))
             {
                 Log.Bad("Драйвер видеокарты не установлен! Скачай его с сайта NVIDIA, AMD или Intel — без него игры и VR работать нормально не будут.");
             }
             else if (dgpus.Count == 0)
             {
-                Log.Bad("Только встроенная графика. Для современных игр и ПК-VR нужна отдельная видеокарта уровня GTX 1060 / RX 580 или лучше.");
+                // Только встроенная графика — это не ошибка, а такой компьютер. Новая встроенная (Radeon 780M–890M, Ryzen AI Max, Intel Arc) тянет многие игры.
+                var ig = igpus.FirstOrDefault() ?? gpus.First(g => !g.Basic);
+                if (StrongIntegrated(ig.Name))
+                    Log.Info(ig.Name + ": сильная встроенная графика — многие игры пойдут в 1080p на низких–средних настройках" +
+                             (GpuVendor.IsAmd ? " с FSR." : " с XeSS или FSR.") + " Для тяжёлых новинок и ПК-VR нужна отдельная видеокарта.");
+                else
+                    Log.Warn(ig.Name + ": встроенная графика — для лёгких и не новых игр (CS2, Dota 2, Minecraft, Valorant) на низких настройках. " +
+                             "Для современных игр и ПК-VR нужна отдельная видеокарта уровня GTX 1660 / RX 6600 или лучше.");
+                if (gpus.Any(g => g.Basic)) Log.Warn("Одна из видеокарт без драйвера — поставь драйвер с сайта производителя.");
             }
             else
             {

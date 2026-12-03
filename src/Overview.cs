@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -87,11 +87,11 @@ namespace VrOptimizer
                 foreach (var o in Util.Wmi("SELECT Capacity, ConfiguredClockSpeed, SMBIOSMemoryType FROM Win32_PhysicalMemory"))
                 {
                     total += Util.L(Util.P(o, "Capacity"));
-                    type = Math.Max(type, (int)Util.L(Util.P(o, "SMBIOSMemoryType")));
+                    int ty = (int)Util.L(Util.P(o, "SMBIOSMemoryType")); if (VrOptimizer.Ram.TypeName(ty).Length > 0) type = ty;
                     long sp = Util.L(Util.P(o, "ConfiguredClockSpeed"));
                     if (sp > 0) speed = speed == 0 ? sp : Math.Min(speed, sp);
                 }
-                string tn = type == 34 ? "DDR5" : type == 26 ? "DDR4" : type == 24 ? "DDR3" : "";
+                string tn = VrOptimizer.Ram.TypeName(type);
                 if (total > 0) p.Ram = string.Format("{0:0} ГБ", total / 1073741824.0) + (tn.Length > 0 ? " · " + tn : "") + (speed > 0 ? " · " + speed + " МГц" : "");
             }
             catch { }

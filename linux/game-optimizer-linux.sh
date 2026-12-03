@@ -500,26 +500,31 @@ nv_set() {   # nv_set ВАТТ — печатает ошибку драйвер�
 
 # видеокарта AMD (драйвер amdgpu): лимит мощности в hwmon, в микроваттах
 AMD_HW=""; AMD_NAME=""; AMD_CUR=0; AMD_DEF=0; AMD_MIN=0; AMD_MAX=0; AMD_TEMP=0
+# Видеокарта AMD с настраиваемой мощностью. Если их несколько — самая мощная (отдельная, а не встроенная в Ryzen).
+# Встроенную графику Ryzen (до 30 Вт) не трогаем: её лимит — это часть лимита всего процессора. Исключение — Steam Deck.
 amd_read() {
-  local c h n
+  local c h n best="" bestmax=0 mx cname=""
   AMD_HW=""
   for c in "$R"/sys/class/drm/card*; do
     n="${c##*/}"; [[ "$n" =~ ^card[0-9]+$ ]] || continue
     [ "$(rd "$c/device/vendor")" = "0x1002" ] || continue
     for h in "$c"/device/hwmon/hwmon*; do
       [ -e "$h/power1_cap" ] || continue
-      AMD_HW="$h"
-      AMD_NAME="$(rd "$c/device/product_name")"; AMD_NAME="${AMD_NAME:-AMD Radeon}"
-      AMD_CUR=$(( $(int "$(rd "$h/power1_cap")") / 1000000 ))
-      AMD_MAX=$(( $(int "$(rd "$h/power1_cap_max")") / 1000000 ))
-      AMD_MIN=$(( $(int "$(rd "$h/power1_cap_min")") / 1000000 ))
-      AMD_DEF=$(( $(int "$(rd "$h/power1_cap_default")") / 1000000 ))
-      [ "$AMD_DEF" -gt 0 ] || AMD_DEF=$AMD_CUR
-      AMD_TEMP=$(( $(int "$(rd "$h/temp1_input")") / 1000 ))
-      return 0
+      mx=$(( $(int "$(rd "$h/power1_cap_max")") / 1000000 ))
+      if [ -z "$best" ] || [ "$mx" -gt "$bestmax" ]; then best="$h"; bestmax=$mx; cname="$c"; fi
     done
   done
-  return 1
+  [ -n "$best" ] || return 1
+  if [ "$bestmax" -lt 30 ] && ! deck_model >/dev/null; then return 1; fi
+  AMD_HW="$best"
+  AMD_NAME="$(rd "$cname/device/product_name")"; AMD_NAME="${AMD_NAME:-AMD Radeon}"
+  AMD_CUR=$(( $(int "$(rd "$best/power1_cap")") / 1000000 ))
+  AMD_MAX=$bestmax
+  AMD_MIN=$(( $(int "$(rd "$best/power1_cap_min")") / 1000000 ))
+  AMD_DEF=$(( $(int "$(rd "$best/power1_cap_default")") / 1000000 ))
+  [ "$AMD_DEF" -gt 0 ] || AMD_DEF=$AMD_CUR
+  AMD_TEMP=$(( $(int "$(rd "$best/temp1_input")") / 1000 ))
+  return 0
 }
 amd_can() { [ "$AMD_MAX" -gt 0 ] && [ "$AMD_MAX" -ge "$AMD_MIN" ]; }
 amd_set() { wr "$AMD_HW/power1_cap" $(( $1 * 1000000 )); }

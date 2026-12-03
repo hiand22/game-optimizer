@@ -1,6 +1,4 @@
-Linux: now a real app with a window, like on Windows: Home, Monitoring, Modes, GPU, Laptop, Tips, Settings. Run bash game-optimizer-linux.sh without sudo — Linux asks for the password itself; «Install» adds an icon to the app menu. Without a desktop — the same terminal menu as before.
-Steam Deck (SteamOS): the app recognises LCD and OLED, shows its own section (SteamOS, battery health, fan, tips), sets the charge limit and installs into your home folder — SteamOS system files are read-only.
-Linux fixes: «Restore» no longer loses what it couldn't put back right away; a sleeping NVIDIA GPU on laptops is no longer woken just for the numbers; the battery is found even when it isn't named BAT; Lenovo IdeaPad / Legion battery conservation works.
-Windows «Home»: a PC summary and live tiles (apps or battery, processes, services, internet, CPU, GPU, memory, drive); «Monitoring» — uptime, traffic and a «Drives» card.
-Windows fixes: long pages («Home», «Settings») scroll and «Result» stays visible; a rare error in the after-game report window; live tiles no longer pop up an error when Windows briefly doesn't return data.
-«Settings» → appearance: «Windows 11» style (as before) or «Linux» style (like the Linux window), window transparency and any button color; the window title bar no longer shows a duplicate icon.
+Different hardware: checked against 27 GPUs (NVIDIA from MX and GTX to RTX 50, AMD from RX 580 to RX 9070 plus Ryzen graphics, Intel UHD, Iris, Arc) and laptop combinations — the app picks the gaming GPU and its generation correctly.
+Integrated graphics only is no longer an «error»: «PC check» explains which games will run; strong integrated graphics (Radeon 780M–890M, Ryzen AI Max, Intel Arc) are noted separately. No GPU at all (virtual machine) gets a clear message.
+Memory: laptop LPDDR4/LPDDR5 is recognised; no more false «XMP is off» on laptops or when Windows reports the speed inaccurately. Laptop CPUs no longer get BIOS overclocking advice.
+Linux: on a Ryzen + NVIDIA laptop the window shows NVIDIA; with two AMD GPUs the power of the dedicated one is changed and Ryzen graphics are left alone; Intel GPUs are shown by name.

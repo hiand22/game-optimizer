@@ -59,6 +59,28 @@ namespace VrOptimizer
         public const string GpuPrefKey = @"HKCU:\Software\Microsoft\DirectX\UserGpuPreferences";
 
         // ---------- Видеокарты
+        public static bool IsBasicName(string name)
+        {
+            return Regex.IsMatch(name ?? "", "Basic Display|Базовый видеоадаптер|Базовий відеоадаптер|Базовый адаптер дисплея", RegexOptions.IgnoreCase);
+        }
+
+        // Встроенная в процессор графика (а не отдельная видеокарта) — по названию:
+        // Intel UHD / Iris / «Arc Graphics» и Arc 1xxV в процессорах — встроенные, Arc A/B (A770, B580, Pro A60) — отдельные;
+        // AMD «Radeon Graphics», 680M–890M, 8050S/8060S, Vega 3–11 (Ryzen 2000–5000) — встроенные, RX / Pro / FirePro — отдельные.
+        public static bool IsIntegratedName(string name)
+        {
+            name = name ?? "";
+            if (Regex.IsMatch(name, "Intel", RegexOptions.IgnoreCase))
+                return !Regex.IsMatch(name, @"Arc(\(TM\))?\s+(Pro\s+)?[AB]\d{2,3}", RegexOptions.IgnoreCase);
+            if (Regex.IsMatch(name, "Radeon", RegexOptions.IgnoreCase))
+            {
+                if (Regex.IsMatch(name, @"Vega\s*\d{1,2}\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(name, @"Vega\s*(56|64)\b|Frontier|Radeon VII", RegexOptions.IgnoreCase)) return true;   // Ryzen с Vega 3–11
+                if (Regex.IsMatch(name, @"\bRX\b|\bRX\s*\d|\bPro\b|FirePro|\bR[579]\s*\d{3}|\bHD\s*\d{4}", RegexOptions.IgnoreCase)) return false;
+                return Regex.IsMatch(name, @"Graphics|\d{3}M\b|80[0-9]0S\b", RegexOptions.IgnoreCase);
+            }
+            return false;
+        }
+
         public static List<GpuInfo> GetGpus()
         {
             // Настоящий объём видеопамяти — в реестре (WMI показывает не больше 4 ГБ)
@@ -113,11 +135,8 @@ namespace VrOptimizer
                 if (Regex.IsMatch(name, "Virtual|Remote Display|Parsec|Mirage|IddCx|Indirect|SpaceDesk|Splashtop|DisplayLink|Sunshine|Meta Monitor|Oculus", RegexOptions.IgnoreCase)) continue;
 
                 var g = new GpuInfo { Name = name };
-                g.Basic = Regex.IsMatch(name, "Basic Display|Базовый видеоадаптер|Базовий відеоадаптер|Базовый адаптер дисплея", RegexOptions.IgnoreCase);
-                if (Regex.IsMatch(name, "Intel", RegexOptions.IgnoreCase))
-                    g.Integrated = !Regex.IsMatch(name, @"Arc(\(TM\))? [AB]\d{3}");
-                else if (Regex.IsMatch(name, "Radeon", RegexOptions.IgnoreCase))
-                    g.Integrated = !Regex.IsMatch(name, @"RX|\bPro\b|\bR[579]\b|\bHD\b") && Regex.IsMatch(name, @"Graphics|\d{3}M\b");
+                g.Basic = IsBasicName(name);
+                g.Integrated = IsIntegratedName(name);
 
                 ulong mem = regInfo.Where(kv => kv.Key == name).Select(kv => kv.Value).FirstOrDefault();
                 if (mem == 0) mem = (ulong)Util.L(Util.P(c, "AdapterRAM"));

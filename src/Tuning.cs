@@ -306,9 +306,20 @@ namespace VrOptimizer
         }
 
         // Можно ли разгонять этот процессор и как
+        // Ноутбучный процессор: Intel …U/H/HX/P/V, Core Ultra …H/U/V, Ryzen …U/H/HS/HX, Ryzen AI
+        public static bool IsMobile(string n)
+        {
+            n = n ?? "";
+            if (Regex.IsMatch(n, @"Ryzen\s+AI\b", RegexOptions.IgnoreCase)) return true;
+            var m = Regex.Match(n, @"\b(?:i[3579]-|Ryzen\s+\d\s+(?:PRO\s+)?|Ultra\s+\d\s+|Core\s+\d\s+)\d{3,5}([A-Z]{0,3})\b", RegexOptions.IgnoreCase);
+            return m.Success && Regex.IsMatch(m.Groups[1].Value, "^(U|H|HS|HX|HK|P|V|Y|M|G7|G4|G1)$", RegexOptions.IgnoreCase);
+        }
+
         public static string OcNote(string n)
         {
             n = n ?? "";
+            if (IsMobile(n))
+                return "Процессор ноутбука: разгон закрыт производителем (и в BIOS ноутбука его обычно нет). Режим работы меняет турбобуст и лимиты — так ноутбук тише или быстрее.";
             if (n.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 var m = Regex.Match(n, @"(\d{3,5})([A-Z]{0,3})\b");

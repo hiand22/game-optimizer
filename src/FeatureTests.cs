@@ -146,6 +146,89 @@ namespace VrOptimizer
                               " | net " + net + " " + PcSummary.Bytes(nrx) + "/" + PcSummary.Bytes(ntx) + " | drives " + string.Join(", ", drv.Select(d => d.Name + (d.System ? "*" : "") + " " + PcSummary.Bytes(d.Total - d.Free) + "/" + PcSummary.Bytes(d.Total))));
                 check(PcLive.Uptime.TotalSeconds > 0 && PcLive.Processes() > 10 && PcLive.RunningServices() > 10 && drv.Any(d => d.System), "live counters work");
 
+                // --- разное железо: видеокарты (встроенная или отдельная, производитель, поколение), процессоры, память
+                var gpus = new[] {
+                    // название, встроенная?, производитель, поколение NVIDIA (DLSS), поколение AMD, FSR 4.1
+                    new object[] { "NVIDIA GeForce RTX 5070", false, "nvidia", 5, 0, false },
+                    new object[] { "NVIDIA GeForce RTX 4060 Laptop GPU", false, "nvidia", 4, 0, false },
+                    new object[] { "NVIDIA GeForce RTX 3050 Ti Laptop GPU", false, "nvidia", 3, 0, false },
+                    new object[] { "NVIDIA GeForce RTX 2080 SUPER", false, "nvidia", 2, 0, false },
+                    new object[] { "NVIDIA GeForce GTX 1660 SUPER", false, "nvidia", 1, 0, false },
+                    new object[] { "NVIDIA GeForce GTX 1050 Ti", false, "nvidia", 1, 0, false },
+                    new object[] { "NVIDIA GeForce MX450", false, "nvidia", 1, 0, false },   // как GTX: без RTX и DLSS
+                    new object[] { "AMD Radeon RX 9070 XT", false, "amd", 0, 4, true },
+                    new object[] { "AMD Radeon RX 7800 XT", false, "amd", 0, 3, true },
+                    new object[] { "AMD Radeon RX 7600S", false, "amd", 0, 3, true },
+                    new object[] { "AMD Radeon RX 6600", false, "amd", 0, 2, true },
+                    new object[] { "AMD Radeon RX 5700 XT", false, "amd", 0, 1, false },
+                    new object[] { "Radeon RX 580 Series", false, "amd", 0, 0, false },
+                    new object[] { "AMD Radeon(TM) Graphics", true, "amd", 0, 0, false },
+                    new object[] { "AMD Radeon 780M Graphics", true, "amd", 0, 3, false },
+                    new object[] { "AMD Radeon(TM) 890M Graphics", true, "amd", 0, 3, true },
+                    new object[] { "AMD Radeon 8060S Graphics", true, "amd", 0, 3, true },
+                    new object[] { "AMD Radeon(TM) RX Vega 10 Graphics", true, "amd", 0, 0, false },
+                    new object[] { "AMD Radeon(TM) Vega 8 Graphics", true, "amd", 0, 0, false },
+                    new object[] { "Radeon RX Vega 64", false, "amd", 0, 0, false },
+                    new object[] { "Intel(R) UHD Graphics 620", true, "intel", 0, 0, false },
+                    new object[] { "Intel(R) Iris(R) Xe Graphics", true, "intel", 0, 0, false },
+                    new object[] { "Intel(R) Arc(TM) Graphics", true, "intel", 0, 0, false },
+                    new object[] { "Intel(R) Arc(TM) 140V GPU (16GB)", true, "intel", 0, 0, false },
+                    new object[] { "Intel(R) Arc(TM) A770 Graphics", false, "intel", 0, 0, false },
+                    new object[] { "Intel(R) Arc(TM) B580 Graphics", false, "intel", 0, 0, false },
+                    new object[] { "Intel(R) Arc(TM) Pro A60", false, "intel", 0, 0, false }
+                };
+                var bad = new List<string>();
+                foreach (var gg in gpus)
+                {
+                    string n = (string)gg[0];
+                    if (Info.IsIntegratedName(n) != (bool)gg[1]) bad.Add(n + ": integrated=" + Info.IsIntegratedName(n));
+                    if (GpuVendor.Of(n) != (string)gg[2]) bad.Add(n + ": vendor=" + GpuVendor.Of(n));
+                    if ((string)gg[2] == "nvidia" && NvTech.Generation(n) != (int)gg[3]) bad.Add(n + ": nv gen=" + NvTech.Generation(n));
+                    if ((string)gg[2] == "amd" && AmdGpu.Generation(n) != (int)gg[4]) bad.Add(n + ": amd gen=" + AmdGpu.Generation(n));
+                    if ((string)gg[2] == "amd" && AmdGpu.Fsr41(n) != (bool)gg[5]) bad.Add(n + ": fsr4.1=" + AmdGpu.Fsr41(n));
+                }
+                check(bad.Count == 0, gpus.Length + " GPU names: integrated / vendor / generation / FSR 4.1" + (bad.Count > 0 ? " — " + string.Join("; ", bad) : ""));
+                // главная видеокарта в разных сочетаниях
+                Func<string[], double[], string> pick = (names, vram) =>
+                {
+                    var l = names.Select((nm, i) => new GpuInfo { Name = nm, VramGB = vram[i], Integrated = Info.IsIntegratedName(nm), Basic = Info.IsBasicName(nm) }).ToList();
+                    var p = GpuVendor.Pick(l);
+                    return p == null ? "-" : p.Name;
+                };
+                var combos = new[] {
+                    new object[] { new[] { "AMD Radeon(TM) Graphics", "NVIDIA GeForce RTX 4060 Laptop GPU" }, new[] { 0.5, 8.0 }, "NVIDIA GeForce RTX 4060 Laptop GPU" },
+                    new object[] { new[] { "Intel(R) UHD Graphics 770", "AMD Radeon RX 7800 XT" }, new[] { 1.0, 16.0 }, "AMD Radeon RX 7800 XT" },
+                    new object[] { new[] { "AMD Radeon(TM) RX Vega 10 Graphics", "NVIDIA GeForce GTX 1650" }, new[] { 2.0, 4.0 }, "NVIDIA GeForce GTX 1650" },
+                    new object[] { new[] { "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) A370M Graphics" }, new[] { 2.0, 4.0 }, "Intel(R) Arc(TM) A370M Graphics" },
+                    new object[] { new[] { "Microsoft Basic Display Adapter", "Intel(R) UHD Graphics 620" }, new[] { 0.0, 1.0 }, "Intel(R) UHD Graphics 620" },
+                    new object[] { new[] { "AMD Radeon 780M Graphics" }, new[] { 4.0 }, "AMD Radeon 780M Graphics" }
+                };
+                var badc = combos.Where(c => pick((string[])c[0], (double[])c[1]) != (string)c[2]).Select(c => string.Join(" + ", (string[])c[0]) + " → " + pick((string[])c[0], (double[])c[1])).ToList();
+                check(badc.Count == 0, "main GPU in " + combos.Length + " combinations (laptops, iGPU + card, Arc, basic adapter)" + (badc.Count > 0 ? " — " + string.Join("; ", badc) : ""));
+                // только встроенная графика: сильная (780M, 890M, 8060S, Arc в Core Ultra) или обычная (UHD, Iris, Vega)
+                check(Checks.StrongIntegrated("AMD Radeon 780M Graphics") && Checks.StrongIntegrated("AMD Radeon(TM) 890M Graphics") && Checks.StrongIntegrated("AMD Radeon 8060S Graphics") &&
+                      Checks.StrongIntegrated("Intel(R) Arc(TM) Graphics") && !Checks.StrongIntegrated("Intel(R) UHD Graphics 620") && !Checks.StrongIntegrated("Intel(R) Iris(R) Xe Graphics") &&
+                      !Checks.StrongIntegrated("AMD Radeon(TM) Vega 8 Graphics") && !Checks.StrongIntegrated("AMD Radeon(TM) Graphics"), "integrated graphics: strong or basic");
+                // процессоры: ноутбучные — без советов про разгон в BIOS
+                var cpus = new[] {
+                    new object[] { "Intel(R) Core(TM) Ultra 7 265F", false }, new object[] { "Intel(R) Core(TM) i9-14900K", false },
+                    new object[] { "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz", true }, new object[] { "13th Gen Intel(R) Core(TM) i7-13700H", true },
+                    new object[] { "Intel(R) Core(TM) i9-14900HX", true }, new object[] { "Intel(R) Core(TM) Ultra 7 155H", true },
+                    new object[] { "Intel(R) Core(TM) Ultra 7 258V", true }, new object[] { "AMD Ryzen 7 7800X3D 8-Core Processor", false },
+                    new object[] { "AMD Ryzen 5 5600G with Radeon Graphics", false }, new object[] { "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics", true },
+                    new object[] { "AMD Ryzen 5 5500U with Radeon Graphics", true }, new object[] { "AMD Ryzen AI 9 HX 370 w/ Radeon 890M", true },
+                    new object[] { "AMD Ryzen 9 7945HX with Radeon Graphics", true }
+                };
+                var badcpu = cpus.Where(c => CpuInfo.IsMobile((string)c[0]) != (bool)c[1]).Select(c => (string)c[0] + " mobile=" + CpuInfo.IsMobile((string)c[0])).ToList();
+                check(badcpu.Count == 0, cpus.Length + " CPU names: laptop or desktop" + (badcpu.Count > 0 ? " — " + string.Join("; ", badcpu) : ""));
+                check(CpuInfo.OcNote("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics").Contains("ноутбука") && CpuInfo.OcNote("AMD Ryzen 7 7800X3D").Contains("PBO") &&
+                      CpuInfo.OcNote("Intel(R) Core(TM) i5-13600K").Contains("K"), "CPU overclock advice: laptop / Ryzen desktop / Intel K");
+                // память: LPDDR, половинная частота от BIOS, ноутбук — без ложного «XMP выключен»
+                check(Ram.TypeName(35) == "LPDDR5" && Ram.TypeName(30) == "LPDDR4" && Ram.TypeName(34) == "DDR5" && Ram.TypeName(26) == "DDR4" && Ram.TypeName(0) == "", "memory types incl. LPDDR4/5");
+                check(Ram.Effective(1600, 3200) == 3200 && Ram.Effective(4800, 6000) == 4800 && Ram.Effective(0, 3200) == 0, "half clock from BIOS corrected");
+                check(Ram.XmpLooksOff(4800, 6000, false, false) && !Ram.XmpLooksOff(4800, 6000, true, false) && !Ram.XmpLooksOff(6400, 7500, false, true) &&
+                      !Ram.XmpLooksOff(0, 6000, false, false) && !Ram.XmpLooksOff(5600, 5600, false, false), "XMP advice only for desktops with known, lower speed");
+
                 // --- проверка файлов программы (только чтение)
                 foreach (var l in SelfCheck.Run(false)) sb.AppendLine("  selfcheck [" + l.Kind + "] " + l.Text);
             }

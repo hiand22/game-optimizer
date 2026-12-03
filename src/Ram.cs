@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -26,9 +26,28 @@ namespace VrOptimizer
             return 0;
         }
 
-        static string TypeName(int t)
+        // Тип памяти по SMBIOS: обычные планки и распаянная ноутбучная LPDDR
+        public static string TypeName(int t)
         {
-            switch (t) { case 34: return "DDR5"; case 26: return "DDR4"; case 24: return "DDR3"; default: return ""; }
+            switch (t)
+            {
+                case 35: return "LPDDR5"; case 34: return "DDR5"; case 30: return "LPDDR4"; case 29: return "LPDDR3";
+                case 26: return "DDR4"; case 24: return "DDR3"; default: return "";
+            }
+        }
+        public static bool IsLp(int t) { return t == 29 || t == 30 || t == 35; }   // распаяна на плате — ни XMP, ни второй планки
+
+        // Некоторые BIOS отдают в Windows реальную частоту (половину), а не «эффективную» — 1600 вместо DDR4-3200
+        public static long Effective(long configured, long rated)
+        {
+            if (configured > 0 && rated > 0 && Math.Abs(configured * 2 - rated) <= rated * 0.05) return configured * 2;
+            return configured;
+        }
+
+        // Совет включить XMP/EXPO — только для настольного ПК с обычными планками и когда частота точно известна
+        public static bool XmpLooksOff(long cur, long rated, bool laptop, bool lp)
+        {
+            return !laptop && !lp && cur > 0 && rated > cur + 100;
         }
 
         public static void ShowInfo()
@@ -57,16 +76,22 @@ namespace VrOptimizer
                     m.Slot, m.GB, TypeName(m.Type), m.Maker, m.Part, m.Configured,
                     m.Rated > 0 ? " (заявлено до " + m.Rated + " МГц)" : ""));
 
-            long cur = mods.Min(x => x.Configured), rated = mods.Max(x => x.Rated);
-            if (mods.Count == 1) Log.Warn("Стоит одна планка — память работает в одноканальном режиме. Вторая такая же планка заметно ускорит игры.");
+            long rated = mods.Max(x => x.Rated);
+            long cur = Effective(mods.Min(x => x.Configured), rated);
+            bool lp = mods.Any(x => IsLp(x.Type)), laptop = Laptop.IsLaptop;
+            if (lp) Log.Info("Память распаяна на плате (LPDDR) — её не добавить и не заменить, а частоту задаёт производитель ноутбука.");
+            else if (mods.Count == 1) Log.Warn("Стоит одна планка — память работает в одноканальном режиме. Вторая такая же планка заметно ускорит игры.");
             else if (mods.Count % 2 == 0) Log.Ok("Планки стоят парами — двухканальный режим.");
 
-            if (rated > cur + 100)
+            if (cur <= 0) Log.Dim("Windows не сообщил текущую частоту памяти.");
+            else if (XmpLooksOff(cur, rated, laptop, lp))
             {
                 Log.Warn(string.Format("Память работает на {0} МГц, а может на {1} МГц. Похоже, профиль XMP/EXPO в BIOS выключен.", cur, rated));
                 Log.Tip("Это бесплатная скорость: включи профиль в BIOS — программа может перезагрузить компьютер сразу в BIOS (кнопка «Перезагрузить в BIOS»).");
             }
+            else if (laptop || lp) Log.Ok(string.Format("Память работает на {0} МГц — на ноутбуках частоту задаёт производитель, XMP в BIOS обычно нет.", cur));
             else Log.Ok(string.Format("Память работает на своей заявленной частоте ({0} МГц).", cur));
+            if (laptop || lp) return;   // советы про BIOS ниже — для настольных ПК
 
             Log.Head("Как поменять частоту памяти");
             Log.Info("Частоту выставляет BIOS при включении — из Windows её не может поменять ни одна программа.");

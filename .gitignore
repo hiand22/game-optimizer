@@ -31,6 +31,10 @@ ehthumbs.db
 desktop.ini
 $RECYCLE.BIN/
 
+# Python cache (Linux window tests)
+__pycache__/
+*.pyc
+
 # Editors and local tool settings
 .vs/
 .vscode/

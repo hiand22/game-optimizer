@@ -2,6 +2,7 @@
 # Самопроверка game-optimizer-linux.sh на подменённой системе: настоящие /sys и /proc не трогаются.
 # Запуск: bash linux/test-linux.sh   (на Windows — через WSL: wsl bash linux/test-linux.sh)
 set -u
+export PYTHONDONTWRITEBYTECODE=1   # тесты окна не оставляют __pycache__ в папке
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/game-optimizer-linux.sh"
 FAIL=0; PASS=0
@@ -283,6 +284,37 @@ check "N deck install: menu entry points to the home copy" "grep -qx \"Exec=$DH/
 check "N deck install: status-kv scope user" "HOME=\"$DH\" run --status-kv | grep -qx 'install_scope=user'"
 out="$(HOME="$DH" run --uninstall)"
 check "N deck uninstall: home copy removed" "[ ! -e \"$DH/.local/share/game-optimizer\" ] && [ ! -e \"$DH/.local/share/applications/io.github.hiand22.GameOptimizer.desktop\" ]"
+
+# ---- O: разные видеокарты — две AMD (встроенная в Ryzen + отдельная), только встроенная Ryzen, ноутбук Ryzen + NVIDIA
+amd_card() {   # amd_card ROOT CARD NAME CAP_W MAX_W VRAM_MB
+  local d="$1/sys/class/drm/$2/device" h; h="$d/hwmon/hwmon${2#card}"
+  mkdir -p "$h"; echo 0x1002 > "$d/vendor"; echo "$3" > "$d/product_name"; echo 20 > "$d/gpu_busy_percent"
+  echo $(( $6 * 1048576 )) > "$d/mem_info_vram_total"; echo 1000000 > "$d/mem_info_vram_used"
+  echo $(( $4 * 1000000 )) > "$h/power1_cap"; echo $(( $4 * 1000000 )) > "$h/power1_cap_default"
+  echo $(( $5 * 1000000 )) > "$h/power1_cap_max"; echo $(( 5 * 1000000 )) > "$h/power1_cap_min"; echo 50000 > "$h/temp1_input"
+}
+R="$TMP/o1"; make_root "$R" amd noppd; printf '#!/usr/bin/env bash\nexit 9\n' > "$R/bin/nvidia-smi"
+amd_card "$R" card0 "AMD Radeon Graphics" 25 25 512; amd_card "$R" card1 "AMD Radeon RX 7800 XT" 263 300 16384
+check "O two AMD: the card is chosen, not the Ryzen graphics" "run --status-kv | grep -qx 'gpu_name=AMD Radeon RX 7800 XT'"
+run --game >/dev/null
+check "O two AMD: game mode changes only the card" "[ \"\$(cat $R/sys/class/drm/card1/device/hwmon/hwmon1/power1_cap)\" = 300000000 ] && [ \"\$(cat $R/sys/class/drm/card0/device/hwmon/hwmon0/power1_cap)\" = 25000000 ]"
+R="$TMP/o2"; make_root "$R" amd noppd; printf '#!/usr/bin/env bash\nexit 9\n' > "$R/bin/nvidia-smi"
+amd_card "$R" card0 "AMD Radeon 780M" 25 28 2048
+run --quiet >/dev/null
+check "O only Ryzen graphics: its power limit is not touched" "[ \"\$(cat $R/sys/class/drm/card0/device/hwmon/hwmon0/power1_cap)\" = 25000000 ] && run --status-kv | grep -qx 'gpu=none'"
+if command -v python3 >/dev/null 2>&1; then
+  R="$TMP/o3"; make_root "$R" amd noppd
+  amd_card "$R" card0 "AMD Radeon 780M" 25 28 2048
+  P="$R/sys/bus/pci/devices/0000:01:00.0"; mkdir -p "$P/power"; echo 0x10de > "$P/vendor"; echo 0x030000 > "$P/class"; echo active > "$P/power/runtime_status"
+  out="$(GO_ROOT="$R" PATH="$R/bin:/usr/bin:/bin" GO_FORCE_LANG=en python3 - "$HERE/game-optimizer-gui.py" <<'PY'
+import sys, importlib.util
+spec = importlib.util.spec_from_file_location("gui", sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+s = g.Sampler(); s.sample(); x = s.sample()
+print("kind=%s name=%s" % (x.get("gpu_kind"), x.get("gpu_name")))
+PY
+)"
+  check "O laptop Ryzen + NVIDIA: window shows NVIDIA, not the Ryzen graphics ($out)" "echo \"\$out\" | grep -q 'kind=nvidia name=NVIDIA GeForce RTX 5070'"
+fi
 
 # ---- L: выпуск одним файлом — окно и значок внутри скрипта (так же упаковывает src/publish.ps1)
 mkdir -p "$TMP/pack"

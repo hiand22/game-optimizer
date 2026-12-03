@@ -210,6 +210,9 @@ TX = {
     "gpu_none": ("Видеокарта NVIDIA или AMD не найдена (или не установлен её драйвер).",
                  "Відеокарту NVIDIA або AMD не знайдено (або не встановлено її драйвер).",
                  "No NVIDIA or AMD GPU found (or its driver isn't installed)."),
+    "gpu_other": ("Мощность этой видеокарты Linux менять не даёт (так у Intel и встроенной графики). Мониторинг и советы работают.",
+                  "Потужність цієї відеокарти Linux змінювати не дає (так в Intel і вбудованої графіки). Моніторинг і поради працюють.",
+                  "Linux doesn't allow changing this GPU's power (Intel and integrated graphics). Monitoring and tips still work."),
     "gpu_sleep_d": ("Дискретная NVIDIA спит, чтобы беречь батарею. Она проснётся, когда игра её позовёт; настройки мощности — когда проснётся.",
                     "Дискретна NVIDIA спить, щоб берегти батарею. Вона прокинеться, коли гра її покличе; налаштування потужності — коли прокинеться.",
                     "The dedicated NVIDIA GPU is asleep to save battery. It wakes when a game needs it; power settings are available then."),
@@ -518,19 +521,47 @@ def battery_dir():
 
 
 def amd_card():
+    """Видеокарта AMD для мониторинга: если их несколько — с самой большой видеопамятью (отдельная, а не встроенная)."""
     try:
         cards = sorted(os.listdir(P("/sys/class/drm")))
     except OSError:
         return None
+    best, best_vram = None, -1
     for c in cards:
         if not re.match(r"^card\d+$", c):
             continue
         d = "/sys/class/drm/%s/device" % c
-        if rd(d + "/vendor") != "0x1002":
+        if rd(d + "/vendor") != "0x1002" or not os.path.exists(P(d + "/gpu_busy_percent")):
             continue
-        if os.path.exists(P(d + "/gpu_busy_percent")):
-            return d
-    return None
+        v = num(rd(d + "/mem_info_vram_total"), 0)
+        if v > best_vram:
+            best, best_vram = d, v
+    return best
+
+
+def nvidia_present():
+    """Есть ли видеокарта NVIDIA (даже если спит) — на ноутбуке с Ryzen она игровая, а Radeon в процессоре — встроенная."""
+    try:
+        for d in os.listdir(P("/sys/bus/pci/devices")):
+            p = "/sys/bus/pci/devices/" + d
+            if rd(p + "/vendor") == "0x10de" and rd(p + "/class").startswith("0x03"):
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def other_gpu_name():
+    """Название видеокарты, которой программа не управляет (Intel и др.) — чтобы не писать «не найдена»."""
+    if R or not shutil.which("lspci"):
+        return None
+    try:
+        out = subprocess.run(["lspci"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    names = [l.split(": ", 1)[1] for l in out.splitlines() if re.search(r"VGA compatible|3D controller|Display controller", l) and ": " in l]
+    names = [re.sub(r"\s*\(rev [0-9a-f]+\)$", "", n) for n in names]
+    return (sorted(names, key=lambda n: 0 if re.search(r"NVIDIA|Radeon RX|Arc A|Arc B", n) else 1) or [None])[0]
 
 
 def hwmon_of(dev):
@@ -763,8 +794,8 @@ class Sampler:
             if pw <= 0:
                 pw = num(rd(b + "/current_now"), 0) * num(rd(b + "/voltage_now"), 0) / 1e6
             s["bat_w"] = pw / 1e6 if pw > 0 else None
-        # видеокарта
-        card = amd_card()
+        # видеокарта: NVIDIA (даже на ноутбуке с Ryzen) → AMD (отдельная важнее встроенной) → другая (Intel) — только название
+        card = None if nvidia_present() else amd_card()
         if card:
             hw = hwmon_of(card)
             s["gpu_kind"] = "amd"
@@ -788,6 +819,9 @@ class Sampler:
             s["gpu_vram_total"] = nv["vram_total"] * 1048576 if nv.get("vram_total") is not None else None
         else:
             s["gpu_kind"] = "none"
+            if not hasattr(self, "_other_gpu"):
+                self._other_gpu = other_gpu_name()
+            s["gpu_name"] = self._other_gpu
         if now - self.top_at >= 2:
             self.top = self.top_procs(now - self.top_at if self.top_at else 0)
             self.top_at = now
@@ -1596,7 +1630,14 @@ def run_gui(shots_dir=None):
                 self.gpu_now.set_label("")
                 for w in self.gpu_ctrl:
                     w.set_visible(False)
-                self.gpu_note.set_label(t("gpu_sleep_d") if g == "sleep" else t("gpu_none"))
+                other = self.sm.snap.get("gpu_name") if self.sm.snap.get("gpu_kind") == "none" else None
+                if g == "sleep":
+                    self.gpu_note.set_label(t("gpu_sleep_d"))
+                elif other:
+                    self.gpu_name.set_label(other)
+                    self.gpu_note.set_label(t("gpu_other"))
+                else:
+                    self.gpu_note.set_label(t("gpu_none"))
                 self.drv_label.set_label(t("drv_nv") if g == "sleep" else t("drv_nv") + "\n" + t("drv_amd"))
             # «Ноутбук»
             kind = kv.get("charge_kind", "none")
