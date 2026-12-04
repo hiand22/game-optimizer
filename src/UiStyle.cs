@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace VrOptimizer
 {
-    // Кружки с цветами кнопок: «как в стиле» (Windows или Linux), готовые цвета и «свой» (палитра Windows)
+    // Кружки с цветами кнопок: «как в стиле» (Windows или Linux), готовые цвета и «свой» (своё окно выбора цвета)
     class ColorSwatches : Control
     {
         public static readonly Color[] Preset = {
@@ -48,13 +48,11 @@ namespace VrOptimizer
             int i = At(e.Location);
             if (i < 0) return;
             Color c;
-            if (i == Preset.Length)   // свой цвет — палитра Windows
+            if (i == Preset.Length)   // свой цвет — своё окно выбора (ColorPicker.cs)
             {
-                using (var dlg = new ColorDialog { FullOpen = true, Color = Chosen.IsEmpty ? Theme.Accent : Chosen, AnyColor = true })
-                {
-                    if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
-                    c = Color.FromArgb(dlg.Color.R, dlg.Color.G, dlg.Color.B);
-                }
+                Color picked;
+                if (!ColorPickerDialog.Pick(FindForm(), Chosen.IsEmpty ? Theme.Accent : Chosen, out picked)) return;
+                c = Color.FromArgb(picked.R, picked.G, picked.B);
             }
             else c = Preset[i];
             Chosen = c;

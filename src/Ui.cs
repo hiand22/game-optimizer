@@ -618,7 +618,68 @@ namespace VrOptimizer
         RoundButton reportBtn;
         bool resultHasErrors;
 
+        // «Результат» появляется, только когда в нём что-то есть, и только на той странице, где появился.
+        // Его можно свернуть в полоску или очистить (тогда он прячется совсем).
+        RoundButton resultFoldBtn, resultClearBtn;
+        bool resultCollapsed;
+        string resultPage;
+
+        // «Главное»: итог проверки компьютера; подробности — по кнопке в «Результат»
+        SettingRow checkRow;
+        RoundButton checkMoreBtn;
+        List<KeyValuePair<string, string>> lastCheck;
+        const string CheckIdleText = "Видеокарта, процессор, память, питание, сеть и фоновые программы — что мешает играм. Ничего не меняет.";
+
+        // Проверка: toResult — сразу в «Результат» (нажали «Проверить»), иначе тихо (при запуске) — только итог в карточке
+        void RunHomeCheck(bool toResult)
+        {
+            if (checkRow != null) { checkRow.Description = "Проверяю компьютер…"; checkRow.Invalidate(); Application.DoEvents(); }
+            var lines = new List<KeyValuePair<string, string>>();
+            var old = Log.Sink;
+            Log.Sink = delegate(string text, string kind)
+            {
+                lines.Add(new KeyValuePair<string, string>(text, kind));
+                if (toResult) WriteLine(text, kind); else Application.DoEvents();
+            };
+            try { Checks.Run(); }
+            finally { Log.Sink = old; }
+            lastCheck = lines;
+            UpdateCheckRow();
+        }
+
+        void UpdateCheckRow()
+        {
+            if (checkRow == null) return;
+            checkMoreBtn.Enabled = lastCheck != null;
+            if (lastCheck == null) { checkRow.Description = CheckIdleText; }
+            else
+            {
+                var issues = lastCheck.Where(l => l.Value == "bad" || l.Value == "warn").ToList();
+                string when = DateTime.Now.ToString("HH:mm");
+                checkRow.Description = issues.Count == 0
+                    ? "✔ Всё в порядке — ничего не мешает играм. Проверено в " + when + "."
+                    : "Найдено замечаний: " + issues.Count + " — нажми «Подробнее». Проверено в " + when + ".\n" + (issues[0].Value == "bad" ? "✖  " : "⚠  ") + issues[0].Key;
+            }
+            checkRow.Invalidate();
+            if (currentPage == "home") content.PerformLayout();
+        }
+
+        void ShowLastCheck()
+        {
+            if (lastCheck == null) return;
+            ClearOut();
+            foreach (var l in lastCheck) WriteLine(l.Key, l.Value);
+        }
+
+        // Окно «Что нового»: новости и все обновления; если есть новая версия — кнопка «Обновить»
+        void ShowNews()
+        {
+            string newer = pendingOnline != null ? pendingOnline.Version : pendingLocal;
+            using (var w = new NewsWindow(newer, newer != null ? (Action)OnUpdateButton : null)) w.ShowDialog(this);
+        }
+
         // «Настройки»: состояние обновлений прямо в карточке
+        Panel updPair;
         SettingRow updRow;
         RoundButton updBtn;
         string updChecked;   // когда последний раз проверяли и что вышло
@@ -776,12 +837,22 @@ namespace VrOptimizer
             reportBtn = new RoundButton { Accent = false, Text = "Сообщить о проблеме", Height = Ui.Px(32), Visible = false };
             reportBtn.FitWidth(150);
             reportBtn.Click += delegate { OpenReport(); };
+            resultFoldBtn = new RoundButton { Accent = false, Text = "Свернуть", Height = Ui.Px(32), Visible = false };
+            resultFoldBtn.FitWidth(100);
+            resultFoldBtn.Click += delegate { resultCollapsed = !resultCollapsed; UpdateFoldText(); content.PerformLayout(); };
+            resultClearBtn = new RoundButton { Accent = false, Text = "Очистить", Height = Ui.Px(32), Visible = false };
+            resultClearBtn.FitWidth(100);
+            resultClearBtn.Click += delegate { ClearOut(); };
             content.Controls.Add(pageTitle);
             content.Controls.Add(stack);
             content.Controls.Add(resultTitle);
             content.Controls.Add(reportBtn);
+            content.Controls.Add(resultFoldBtn);
+            content.Controls.Add(resultClearBtn);
             content.Controls.Add(resultCard);
             reportBtn.BringToFront();
+            resultFoldBtn.BringToFront();
+            resultClearBtn.BringToFront();
             content.Layout += delegate { LayoutContent(); };
 
             monTimer = new Timer();
@@ -868,13 +939,8 @@ namespace VrOptimizer
         {
             if (startupDone) return;
             startupDone = true;
-            if (justUpdated)
-            {
-                WriteLine("Программа обновлена до версии " + BuildInfo.Version, "head");
-                foreach (var line in BuildInfo.WhatsNew.Replace("\r", "").Split('\n'))
-                    if (line.Trim().Length > 0) WriteLine(line.Trim(), "ok");
-            }
-            else if (!inTray) WriteLine("Привет! Сейчас проверю, что мешает играм на этом компьютере…", "dim");
+            // после обновления — окно «Что нового» (когда окно программы уже на экране)
+            if (justUpdated && !inTray && !noSideEffects) BeginInvoke(new Action(ShowNews));
             // безопасность: старая установка в папке пользователя — предложить переезд в Program Files (один раз)
             if (!noSideEffects && !inTray && Util.IsAdmin() && Install.NeedsMove()) BeginInvoke(new Action(OfferMove));
             // режим работы (Тихий/Турбо/…) — как в прошлый раз; если программа закрылась аварийно — вентиляторы снова в авто
@@ -905,7 +971,7 @@ namespace VrOptimizer
             CheckOnlineInBackground();
             // заранее найти игры в фоне — тогда раздел «Профили игр» откроется сразу
             FindGamesInBackground(Profiles.AutoEnabled);
-            if (!inTray) Busy(Checks.Run);
+            if (!inTray) Busy(delegate { RunHomeCheck(false); });
         }
 
         OnlineRelease pendingOnline;
@@ -926,41 +992,11 @@ namespace VrOptimizer
 
         string UpdBase { get { return "Установлена версия " + BuildInfo.Version + " от " + Updater.BuildDate + "."; } }
 
-        // «Что нового» из описания выпуска на GitHub — раздел на языке программы (release-notes.ps1):
-        // «What's new» / «Was ist neu» / «Що змінилося» / «Что нового». Нет такого — английский, затем русский.
-        static List<string> WhatsNewLines(string notes)
-        {
-            string mine = Lang.Code == "en" ? "What's new" : Lang.Code == "de" ? "Was ist neu" : Lang.Code == "uk" ? "Що змінилося" : "нового";
-            foreach (var marker in new[] { mine, "What's new", "нового" })
-            {
-                var res = WhatsNewSection(notes, marker);
-                if (res.Count > 0) return res;
-            }
-            return new List<string>();
-        }
+        // «Что нового» из описания выпуска на GitHub — раздел на языке программы (см. ReleaseNotes)
+        static List<string> WhatsNewLines(string notes) { return ReleaseNotes.Lines(notes, Lang.Code); }
 
         // Для самопроверки: строки «Что нового» для языка code (через « | »)
-        public static string WhatsNewLinesForTest(string notes, string code)
-        {
-            string old = Lang.Code;
-            try { Lang.UseForTest(code); return string.Join(" | ", WhatsNewLines(notes)); }
-            finally { Lang.UseForTest(old); }
-        }
-        static List<string> WhatsNewSection(string notes, string marker)
-        {
-            var res = new List<string>();
-            bool inNew = false;
-            foreach (var raw in (notes ?? "").Replace("\r", "").Split('\n'))
-            {
-                string t = raw.Trim();
-                if (t.StartsWith("#")) { inNew = t.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0; continue; }
-                if (t.StartsWith("SHA256")) break;
-                if (t.StartsWith("<")) continue;   // <details>, <summary> — разметка свёрнутых блоков
-                if (inNew && t.Length > 0) res.Add(t.TrimStart('-', '*', ' '));
-            }
-            return res;
-        }
-
+        public static string WhatsNewLinesForTest(string notes, string code) { return string.Join(" | ", ReleaseNotes.Lines(notes, code)); }
         // Карточка «Обновления» в разделе «Настройки»: версия, результат проверки, что нового и кнопка
         void SetUpdateRow(string note)
         {
@@ -999,6 +1035,7 @@ namespace VrOptimizer
             updBtn.Accent = accent;
             updBtn.FitWidth(130);
             updBtn.Invalidate();
+            RepackPair(updPair);
             updRow.PerformLayout();
         }
 
@@ -1110,22 +1147,33 @@ namespace VrOptimizer
             t.Start();
         }
 
+        bool ResultShown { get { return currentPage != "monitor" && currentPage != "profiles" && rtb.TextLength > 0 && resultPage == currentPage; } }
+
+        void UpdateFoldText()
+        {
+            resultFoldBtn.Text = resultCollapsed ? "Развернуть" : "Свернуть";
+            resultFoldBtn.FitWidth(100);
+            resultFoldBtn.Invalidate();
+        }
+
         void LayoutContent()
         {
             int w = content.ClientSize.Width, h = content.ClientSize.Height;
-            int titleH = Ui.Px(58);
+            int titleH = Ui.Px(58), rh = Ui.Px(40);
             pageTitle.SetBounds(0, 0, w, titleH);
-            bool noResult = currentPage == "monitor" || currentPage == "profiles";
-            resultTitle.Visible = !noResult;
-            resultCard.Visible = !noResult;
-            reportBtn.Visible = !noResult && resultHasErrors;
-            if (noResult)
+            bool show = ResultShown;
+            resultTitle.Visible = resultFoldBtn.Visible = resultClearBtn.Visible = show;
+            resultCard.Visible = show && !resultCollapsed;
+            reportBtn.Visible = show && resultHasErrors;
+            if (!show || resultCollapsed)
             {
-                // мониторинг и профили — карточки на всю высоту, с прокруткой если не влезают
+                // «Результата» нет (или он свёрнут в полоску) — карточки на всю высоту, с прокруткой, если не влезают
+                int room = Math.Max(Ui.Px(100), h - titleH - (show ? rh + Ui.Px(4) : 0));
                 int sw = w - SystemInformation.VerticalScrollBarWidth - Ui.Px(4);
                 stack.AutoScroll = true;
                 stack.AutoScrollMinSize = new Size(0, stack.Measure(sw));
-                stack.SetBounds(0, titleH, w, Math.Max(Ui.Px(100), h - titleH));
+                stack.SetBounds(0, titleH, w, room);
+                if (show) LayoutResultHeader(w, h - rh);
             }
             else
             {
@@ -1148,15 +1196,25 @@ namespace VrOptimizer
                 }
                 stack.SetBounds(0, titleH, w, sh);
                 int y = titleH + sh;
-                int rh = Ui.Px(40);
-                resultTitle.SetBounds(Ui.Px(2), y, w - Ui.Px(2) - (reportBtn.Visible ? reportBtn.Width + Ui.Px(12) : 0), rh);
-                reportBtn.Location = new Point(w - reportBtn.Width, y + rh - reportBtn.Height + Ui.Px(2));
+                LayoutResultHeader(w, y);
                 y += rh + Ui.Px(8);
                 resultCard.SetBounds(0, y, w, Math.Max(Ui.Px(120), h - y));
             }
             stack.PerformLayout();
         }
 
+        // Строка над «Результатом»: название слева, справа «Сообщить о проблеме» (если были ошибки), «Свернуть», «Очистить»
+        void LayoutResultHeader(int w, int y)
+        {
+            int rh = Ui.Px(40), x = w;
+            foreach (var b in new[] { resultClearBtn, resultFoldBtn, reportBtn })
+            {
+                if (!b.Visible) continue;
+                b.Location = new Point(x - b.Width, y + rh - b.Height + Ui.Px(2));
+                x = b.Left - Ui.Px(8);
+            }
+            resultTitle.SetBounds(Ui.Px(2), y, Math.Max(Ui.Px(60), x - Ui.Px(6)), rh);
+        }
         // ---------- мониторинг
         string currentPage;
         MetricCard gpuCard, cpuCard, memCard;
@@ -1298,12 +1356,11 @@ namespace VrOptimizer
             if (Laptop.IsLaptop) AddTile("laptop", Glyph.Laptop, "Ноутбук", "Режим, батарея, частота экрана");
             AddTile("vr", Glyph.View, "VR", "Шлем, сеть и VR-программы");
             AddTile("settings", Glyph.Settings, "Настройки", "Версия " + BuildInfo.Version);   // обновления и откат — там
-            pages["home"] = BuildOverview().Concat(new Control[] {
-                hub,
-                new SettingRow(Glyph.Refresh, "Проверка компьютера",
-                    "Видеокарта, процессор, память, питание, сеть и фоновые программы — что мешает играм. Ничего не меняет.",
-                    Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); Checks.Run(); }); }))
-            }).ToArray();
+            checkMoreBtn = Btn("Подробнее", false, ShowLastCheck);
+            checkMoreBtn.Enabled = false;
+            checkRow = new SettingRow(Glyph.Refresh, "Проверка компьютера", CheckIdleText,
+                Pair(checkMoreBtn, Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); RunHomeCheck(true); }); })));
+            pages["home"] = BuildOverview().Concat(new Control[] { hub, checkRow }).ToArray();
 
             // Мониторинг
             gpuCard = new MetricCard(Glyph.Display, "Видеокарта");
@@ -1456,7 +1513,8 @@ namespace VrOptimizer
             langBox.SelectedIndexChanged += delegate { ChangeLanguage(Lang.Codes[Math.Max(0, langBox.SelectedIndex)]); };
             // Настройки: обновления, откат всех изменений, язык, сообщить о проблеме
             updBtn = Btn("Проверить обновления", false, OnUpdateButton);
-            updRow = new SettingRow(Glyph.Download, "Обновления", UpdBase, updBtn);
+            updPair = Pair(Btn("Что нового", false, ShowNews), updBtn);
+            updRow = new SettingRow(Glyph.Download, "Обновления", UpdBase, updPair);
             pageTitles["settings"] = "Настройки";
             var settingsRows = new List<Control> { updRow };
             // Программа лежит там, куда может писать любая программа, — кнопка переезда в Program Files (пока не перенесена)
@@ -1494,7 +1552,8 @@ namespace VrOptimizer
                 // Лицензия GPL-3.0 (файл LICENSE в репозитории) и ссылка на исходный код
                 new SettingRow(Glyph.List, "О программе",
                     "Бесплатная программа с открытым исходным кодом, лицензия GPL-3.0. Её можно свободно использовать, изучать и менять. Изменённую версию можно выкладывать только тоже с открытым кодом и под той же лицензией. © 2026 hiand22.",
-                    Btn("Открыть на GitHub", false, delegate { Util.OpenUrl("https://github.com/" + Updater.Repo); }))
+                    Pair(Btn("Конфиденциальность", false, delegate { Privacy.Show(this); }),
+                         Btn("Открыть на GitHub", false, delegate { Util.OpenUrl("https://github.com/" + Updater.Repo); })))
             }).ToArray();
             SetUpdateRow(null);
         }
@@ -1794,6 +1853,15 @@ namespace VrOptimizer
         GpuOcInfo tuneOc;
         int tuneCpuBoost = -1, tuneCpuFreq = -1;
         bool tuneSlowBusy;
+
+        // После смены текста (и ширины) кнопки внутри Pair — разложить заново
+        static void RepackPair(Panel p)
+        {
+            if (p == null) return;
+            int x = 0, h = 0;
+            foreach (Control c in p.Controls) { c.Location = new Point(x, 0); x += c.Width + Ui.Px(8); h = Math.Max(h, c.Height); }
+            p.Size = new Size(Math.Max(0, x - Ui.Px(8)), h);
+        }
 
         // Несколько кнопок в одной карточке
         Panel Pair(params Control[] cs)
@@ -2199,6 +2267,10 @@ namespace VrOptimizer
         void WriteLine(string text, string kind)
         {
             text = Lang.T(text);
+            bool wasShown = ResultShown && !resultCollapsed;
+            if (rtb.TextLength > 0 && resultPage != currentPage) { rtb.Clear(); resultHasErrors = false; }   // старый текст — с другой страницы
+            resultPage = currentPage;
+            if (resultCollapsed) { resultCollapsed = false; UpdateFoldText(); }
             if (kind == "head" && rtb.TextLength > 0) rtb.AppendText("\n");
             string prefix = kind == "ok" ? "✔  " : kind == "warn" ? "⚠  " : kind == "bad" ? "✖  " : kind == "tip" ? "→  " : "";
             Color color;
@@ -2219,6 +2291,7 @@ namespace VrOptimizer
             rtb.AppendText(prefix + text + "\n");
             rtb.SelectionStart = rtb.TextLength;
             rtb.ScrollToCaret();
+            if (!wasShown) content.PerformLayout();   // «Результат» только что появился
             if (kind == "bad" && !resultHasErrors)
             {
                 resultHasErrors = true;   // покажем «Сообщить о проблеме» над «Результатом»
@@ -2247,7 +2320,11 @@ namespace VrOptimizer
         void ClearOut()
         {
             rtb.Clear();
-            if (resultHasErrors) { resultHasErrors = false; content.PerformLayout(); }
+            resultHasErrors = false;
+            resultCollapsed = false;
+            UpdateFoldText();
+            resultPage = currentPage;
+            content.PerformLayout();
         }
 
         void ShowMsg(string text)
@@ -2547,6 +2624,7 @@ namespace VrOptimizer
                 }
                 if (key == "home")
                 {
+                    RunHomeCheck(false);   // итог проверки в карточке, как после запуска
                     Util.Wait(2.5);
                     for (int i = 0; i < 100 && hubSlowBusy; i++) Util.Wait(0.1);
                     RefreshHubLive();
@@ -2575,10 +2653,18 @@ namespace VrOptimizer
                     stack.AutoScrollPosition = Point.Empty;
                 }
             }
-            WriteLine("Пример ошибки для снимка", "bad");
+            // «Главное» с «Результатом»: подробности проверки, свёрнутый «Результат», пример ошибки
             ShowPage("home");
+            ShowLastCheck();
+            Application.DoEvents();
+            Snap(this, Path.Combine(dir, "page-home-result.png"));
+            resultCollapsed = true; UpdateFoldText(); content.PerformLayout();
+            Application.DoEvents();
+            Snap(this, Path.Combine(dir, "page-home-collapsed.png"));
+            WriteLine("Пример ошибки для снимка", "bad");
             Application.DoEvents();
             Snap(this, Path.Combine(dir, "page-home-error.png"));
+            ClearOut();
             using (var td = new TuneDialog(Overclock.Read(), OcPresets.For(Nvml.Name), Nvml.Name))
             {
                 td.StartPosition = FormStartPosition.Manual;
@@ -2649,6 +2735,37 @@ namespace VrOptimizer
                     Snap(gw, Path.Combine(dir, "game-report.png"));
                     gw.Close();
                 }
+            }
+            // Окна 1.8.12: «Что нового» (сразу и после загрузки с GitHub), свой цвет, конфиденциальность
+            using (var nw = new NewsWindow(null, null))
+            {
+                nw.StartPosition = FormStartPosition.Manual;
+                nw.Location = new Point(-30000, -30000);
+                nw.Show();
+                Application.DoEvents();
+                Snap(nw, Path.Combine(dir, "news-window.png"));
+                for (int i = 0; i < 150 && !nw.Loaded; i++) Util.Wait(0.1);
+                Application.DoEvents();
+                Snap(nw, Path.Combine(dir, "news-window-loaded.png"));
+                nw.Close();
+            }
+            using (var cp = new ColorPickerDialog(ColorTranslator.FromHtml("#2EC27E")))
+            {
+                cp.StartPosition = FormStartPosition.Manual;
+                cp.Location = new Point(-30000, -30000);
+                cp.Show();
+                Application.DoEvents();
+                Snap(cp, Path.Combine(dir, "color-picker.png"));
+                cp.Close();
+            }
+            using (var pd = new TextDialog("Конфиденциальность", Privacy.Text, "Открыть на GitHub", Privacy.PageUrl))
+            {
+                pd.StartPosition = FormStartPosition.Manual;
+                pd.Location = new Point(-30000, -30000);
+                pd.Show();
+                Application.DoEvents();
+                Snap(pd, Path.Combine(dir, "privacy-dialog.png"));
+                pd.Close();
             }
             using (var sp = new UpdateSplash(0))
             {

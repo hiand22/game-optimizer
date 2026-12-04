@@ -7,13 +7,14 @@ using System.Windows.Forms;
 
 namespace VrOptimizer
 {
-    // «Главное» и «Мониторинг»: сводка о компьютере и живые плитки
+    // «Главное»: «Твой компьютер» и режим работы. «Мониторинг»: живые плитки и диски.
+    // Живые плитки на «Главном» не повторяем — они в «Мониторинге».
     partial class MainForm
     {
-        InfoGrid pcGrid;
-        InfoCard icPlatform, icCpu, icGpu, icRam, icStorage, icWindows, icUptime, icTier;
-        StatGrid homeStats, monStats;
-        StatTile stApps, stProcs, stSvcs, stNet, stCpu, stGpu, stRam, stDisk;
+        PcCard pcCard;
+        SettingRow homeModeRow;
+        Segmented homeModeSeg;
+        StatGrid monStats;
         StatTile msUptime, msProcs, msSvcs, msNet;
         DrivesCard drivesCard;
         PcSummary pcInfo;
@@ -22,38 +23,32 @@ namespace VrOptimizer
         DateTime countsAt = DateTime.MinValue, drivesAt = DateTime.MinValue;
         List<PcLive.DriveRow> drives = new List<PcLive.DriveRow>();
 
-        // Сводка для «Главного»: что за компьютер и что с ним сейчас
+        // «Главное»: что за компьютер (одной карточкой) и переключатель режима работы
         Control[] BuildOverview()
         {
-            pcGrid = new InfoGrid();
-            icPlatform = pcGrid.Add(new InfoCard(Glyph2.Pc, "Компьютер"));
-            icCpu = pcGrid.Add(new InfoCard(Glyph.Chip, "Процессор"));
-            icGpu = pcGrid.Add(new InfoCard(Glyph.Display, "Видеокарта"));
-            icRam = pcGrid.Add(new InfoCard(Glyph.Memory, "Память"));
-            icStorage = pcGrid.Add(new InfoCard(Glyph2.Drive, "Накопители"));
-            icWindows = pcGrid.Add(new InfoCard(Glyph2.Windows, "Windows"));
-            icUptime = pcGrid.Add(new InfoCard(Glyph2.Clock, "Время работы"));
-            var boostBtn = Btn("Ускорить", false, delegate { ShowPage("boost"); });
-            boostBtn.Height = Ui.Px(30);
-            boostBtn.FitWidth(70);
-            icTier = pcGrid.Add(new InfoCard(Glyph.Speed, "Класс ПК", boostBtn));
-
-            homeStats = new StatGrid();
-            // на ноутбуке первая плитка — батарея (важнее, чем число программ)
+            pcCard = new PcCard("Твой компьютер");
+            foreach (var k in new[] { "Компьютер", "Процессор", "Видеокарта", "Память", "Накопители", "Windows", "Время работы", "Класс ПК" }) pcCard.Add(k);
             batTile = Laptop.IsLaptop && Laptop.HasBattery;
-            stApps = homeStats.Add(batTile ? new StatTile(Glyph.Battery, "Батарея", delegate { ShowPage("laptop"); })
-                                           : new StatTile(Glyph.Apps, "Программы", delegate { Util.OpenUrl("ms-settings:appsfeatures"); }));
-            stProcs = homeStats.Add(new StatTile(Glyph.List, "Процессы", delegate { ShowPage("monitor"); }));
-            stSvcs = homeStats.Add(new StatTile(Glyph2.Service, "Службы", delegate { ShowPage("memory"); }));
-            stNet = homeStats.Add(new StatTile(Glyph.Network, "Интернет", delegate { ShowPage("monitor"); }));
-            stCpu = homeStats.Add(new StatTile(Glyph.Chip, "Процессор", delegate { ShowPage("monitor"); }));
-            stGpu = homeStats.Add(new StatTile(Glyph.Display, "Видеокарта", delegate { ShowPage("monitor"); }));
-            stRam = homeStats.Add(new StatTile(Glyph.Memory, "Память", delegate { ShowPage("memory"); }));
-            stDisk = homeStats.Add(new StatTile(Glyph2.Drive, "Системный диск", delegate { ShowPage("boost"); }));
-            foreach (var t in homeStats.Tiles) buttons.Add(t);
-            return new Control[] { pcGrid, homeStats };
+            if (batTile) pcCard.Add("Батарея");
+            // три главных режима из «Разгона и охлаждения»; «Вручную» — там же
+            homeModeSeg = new Segmented(Tuning.ModeNames.Take(3).ToArray());
+            homeModeSeg.ItemClicked += delegate { OnModeClicked(homeModeSeg.Clicked); RefreshHomeMode(); };
+            buttons.Add(homeModeSeg);
+            homeModeRow = new SettingRow(Glyph.Speed, "Режим работы", "", homeModeSeg);
+            RefreshHomeMode();
+            return new Control[] { pcCard, homeModeRow };
         }
 
+        void RefreshHomeMode()
+        {
+            if (homeModeSeg == null) return;
+            int i = Array.IndexOf(Tuning.Modes, Tuning.Mode);
+            homeModeSeg.Selected = i >= 0 && i < 3 ? i : -1;
+            string d = Tuning.Mode == "manual"
+                ? "Сейчас — свои настройки («Вручную» в «Разгоне и охлаждении»). Тихий — тише и холоднее, Турбо — больше FPS."
+                : "Тихий — тише и холоднее, Баланс — как задумал производитель, Турбо — больше FPS в тяжёлых играх и VR.";
+            if (homeModeRow.Description != d) { homeModeRow.Description = d; homeModeRow.Invalidate(); }
+        }
         // Для «Мониторинга»: время работы, процессы, службы, интернет — и диски
         Control[] BuildMonitorExtras()
         {
@@ -84,10 +79,9 @@ namespace VrOptimizer
 
         void ShowPcSummary()
         {
-            if (pcInfo == null || pcGrid == null) return;
-            icPlatform.Set(pcInfo.Platform); icCpu.Set(pcInfo.Cpu); icGpu.Set(pcInfo.Gpu);
-            icRam.Set(pcInfo.Ram); icStorage.Set(pcInfo.Storage); icWindows.Set(pcInfo.Windows);
-            if (!batTile) stApps.Set(pcInfo.Apps >= 0 ? pcInfo.Apps.ToString() : "—", "установлено", Theme.Text);
+            if (pcInfo == null || pcCard == null) return;
+            pcCard.Set("Компьютер", pcInfo.Platform); pcCard.Set("Процессор", pcInfo.Cpu); pcCard.Set("Видеокарта", pcInfo.Gpu);
+            pcCard.Set("Память", pcInfo.Ram); pcCard.Set("Накопители", pcInfo.Storage); pcCard.Set("Windows", pcInfo.Windows);
         }
 
         // Процессы и службы считаем не чаще раза в 3 секунды
@@ -118,39 +112,17 @@ namespace VrOptimizer
 
         void RefreshOverviewLiveCore()
         {
-            if (pcGrid == null) return;
+            if (pcCard == null) return;
             LoadPcSummary();
-            var s = SysMonitor.Latest;
-            var g = s.Gpu;
-            RefreshCounts();
-            icUptime.Set(PcLive.UptimeText);
-            icTier.Set(foundTier != null ? foundTier.Name : "определяю…");
+            pcCard.Set("Время работы", PcLive.UptimeText);
+            pcCard.Set("Класс ПК", foundTier != null ? foundTier.Name : "определяю…");
             if (batTile)
             {
                 int pct = Laptop.BatteryPct;
-                bool low = !Laptop.OnAc && pct >= 0 && pct < 20;
-                stApps.Set(pct >= 0 ? pct + "%" : "—", Laptop.OnAc ? "от сети" : "от батареи", low ? Ui.Hex("#FCE100") : Theme.Text);
+                pcCard.Set("Батарея", pct >= 0 ? pct + "% · " + (Laptop.OnAc ? "от сети" : "от батареи") : "—");
             }
-            stProcs.Set(procCount >= 0 ? procCount.ToString() : "—", "", Theme.Text);
-            stSvcs.Set(svcCount >= 0 ? svcCount.ToString() : "—", "работают", Theme.Text);
-            string nc; string nv = NetValue(out nc);
-            stNet.Set(nv, nc, Theme.Text);
-            stCpu.Set(N0(s.CpuUsage, "%"), double.IsNaN(s.CpuMHz) ? "" : (s.CpuMHz / 1000).ToString("0.00") + " ГГц", Theme.Text);
-            stGpu.Set(g.Ok ? N0(g.Util, "%") : "—", g.Ok && !double.IsNaN(g.Temp) ? N0(g.Temp, " °C") : "",
-                g.Ok && !double.IsNaN(g.Temp) && g.Temp >= 85 ? Ui.Hex("#FCE100") : Theme.Text);
-            stRam.Set(s.RamTotalGB > 0 ? N0(s.RamPct, "%") : "—", s.RamTotalGB > 0 ? N1(s.RamUsedGB, "") + " / " + N1(s.RamTotalGB, " ГБ") : "",
-                s.RamPct >= 90 ? Ui.Hex("#FCE100") : Theme.Text);
-            if ((DateTime.Now - drivesAt).TotalSeconds > 10) { drivesAt = DateTime.Now; try { drives = PcLive.Drives(); } catch { } }
-            var sys = drives.FirstOrDefault(d => d.System);
-            if (sys != null)
-            {
-                double pct = (sys.Total - sys.Free) * 100.0 / sys.Total;
-                stDisk.Title = Lang.F("Диск {0}", sys.Name);
-                stDisk.Set(pct.ToString("0") + "%", Lang.T(PcSummary.Bytes(sys.Total - sys.Free)) + " / " + Lang.T(PcSummary.Bytes(sys.Total)),
-                    pct >= 95 ? Ui.Hex("#FF99A4") : pct >= 85 ? Ui.Hex("#FCE100") : Theme.Text);
-            }
+            RefreshHomeMode();
         }
-
         // «Мониторинг»: каждую секунду
         void RefreshMonitorExtras()
         {

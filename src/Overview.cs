@@ -243,81 +243,67 @@ namespace VrOptimizer
         }
     }
 
-    // Карточка «название — значение» (как в сведениях о системе), справа можно кнопку
-    class InfoCard : Control
+    // «Твой компьютер» на «Главном»: одна карточка, «название — значение» в две колонки (как в окне Linux)
+    class PcCard : Control, IMeasured
     {
-        public string Icon, Label, Value = "—";
-        public Control RightControl;
-
-        public InfoCard(string icon, string label, Control right = null)
+        readonly string title;
+        readonly List<string> keys = new List<string>();
+        readonly Dictionary<string, string> values = new Dictionary<string, string>();
+        public PcCard(string title)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Icon = icon; Label = label; RightControl = right;
+            this.title = title;
             BackColor = Theme.Card;
-            if (right != null) { right.BackColor = Theme.Card; Controls.Add(right); }
         }
 
-        public void Set(string value) { if (value == Value) return; Value = value ?? "—"; Invalidate(); }
-
-        protected override void OnLayout(LayoutEventArgs e)
+        public void Add(string key) { keys.Add(key); values[key] = "—"; }
+        public bool Has(string key) { return values.ContainsKey(key); }
+        public void Set(string key, string value)
         {
-            base.OnLayout(e);
-            if (RightControl != null) RightControl.Location = new Point(Width - RightControl.Width - Ui.Px(10), (Height - RightControl.Height) / 2);
+            value = string.IsNullOrEmpty(value) ? "—" : value;
+            string old;
+            if (!values.TryGetValue(key, out old) || old == value) return;
+            values[key] = value;
+            Invalidate();
         }
 
-        public int LabelWidth = 0;   // общий отступ значения в сетке — чтобы значения стояли ровным столбиком
+        int Pad { get { return Ui.Px(18); } }
+        int RowH { get { return Ui.Px(27); } }
+        int TitleH { get { return Ui.Px(30); } }
+        int Cols(int width) { return width >= Ui.Px(640) ? 2 : 1; }
+
+        public int HeightFor(int width)
+        {
+            int c = Cols(width), rows = (keys.Count + c - 1) / c;
+            return Pad + TitleH + rows * RowH + Pad - Ui.Px(6);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
-            TextRenderer.DrawText(g, Icon, Theme.IconsSmall, new Rectangle(Ui.Px(12), 0, Ui.Px(28), Height), Theme.Text, Theme.Card,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            int x = Ui.Px(48);
-            int lw = LabelWidth > 0 ? LabelWidth : TextRenderer.MeasureText(Lang.T(Label), Theme.Semibold).Width + Ui.Px(16);
-            TextRenderer.DrawText(g, Lang.T(Label), Theme.Semibold, new Rectangle(x, 0, lw, Height), Theme.Text, Theme.Card,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-            int vr = Width - Ui.Px(14) - (RightControl != null ? RightControl.Width + Ui.Px(10) : 0);
-            TextRenderer.DrawText(g, Lang.T(Value), Theme.Body, new Rectangle(x + lw, 0, Math.Max(0, vr - x - lw), Height), Theme.TextSecondary, Theme.Card,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-        }
-    }
-
-    // Сетка карточек: 2 в ряд (на узком окне — 1)
-    class InfoGrid : Control, IMeasured
-    {
-        public readonly List<InfoCard> Cards = new List<InfoCard>();
-        public int RowH = Ui.Px(50), Gap = Ui.Px(6);
-
-        public InfoGrid()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            BackColor = Theme.Bg;
-        }
-
-        public InfoCard Add(InfoCard c) { Cards.Add(c); Controls.Add(c); return c; }
-        int Cols(int width) { return width >= Ui.Px(640) ? 2 : 1; }
-
-        public int HeightFor(int width)
-        {
-            int c = Cols(width), rows = (Cards.Count + c - 1) / c;
-            return rows == 0 ? 0 : rows * RowH + (rows - 1) * Gap;
-        }
-
-        protected override void OnLayout(LayoutEventArgs e)
-        {
-            int c = Cols(Width), w = (Width - (c - 1) * Gap) / c;
-            // ширина названий по столбцу — значения начинаются ровно
+            TextRenderer.DrawText(g, Lang.T(title), Theme.Semibold, new Rectangle(Pad, Pad - Ui.Px(4), Width - Pad * 2, TitleH), Theme.Text, Theme.Card,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine);
+            int c = Cols(Width), rows = (keys.Count + c - 1) / c;
+            int colW = (Width - Pad * 2 - (c - 1) * Ui.Px(24)) / c;
             for (int col = 0; col < c; col++)
             {
+                // названия по столбцу — одной ширины, чтобы значения стояли ровно (столбец сверху вниз)
                 int lw = 0;
-                for (int i = col; i < Cards.Count; i += c) lw = Math.Max(lw, TextRenderer.MeasureText(Lang.T(Cards[i].Label), Theme.Semibold).Width + Ui.Px(18));
-                for (int i = col; i < Cards.Count; i += c) Cards[i].LabelWidth = lw;
+                for (int i = col * rows; i < Math.Min(keys.Count, (col + 1) * rows); i++) lw = Math.Max(lw, TextRenderer.MeasureText(Lang.T(keys[i]), Theme.Body).Width + Ui.Px(14));
+                int x = Pad + col * (colW + Ui.Px(24));
+                for (int r = 0; r < rows; r++)
+                {
+                    int i = col * rows + r;
+                    if (i >= keys.Count) break;
+                    int y = Pad + TitleH + r * RowH;
+                    TextRenderer.DrawText(g, Lang.T(keys[i]), Theme.Body, new Rectangle(x, y, lw, RowH), Theme.TextDim, Theme.Card,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                    TextRenderer.DrawText(g, Lang.T(values[keys[i]]), Theme.Body, new Rectangle(x + lw, y, Math.Max(0, colW - lw), RowH), Theme.Text, Theme.Card,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                }
             }
-            for (int i = 0; i < Cards.Count; i++) Cards[i].SetBounds((i % c) * (w + Gap), (i / c) * (RowH + Gap), w, RowH);
         }
-
-        protected override void OnPaint(PaintEventArgs e) { e.Graphics.Clear(Theme.Bg); }
     }
 
     // Плитка с живой цифрой: значок, подпись, крупное значение, справа сверху — подробность

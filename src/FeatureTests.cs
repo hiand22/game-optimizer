@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -42,6 +43,27 @@ namespace VrOptimizer
                 check(MainForm.WhatsNewLinesForTest("## What's new in 2\n\n- one\n\n<details>\n<summary><b>Deutsch</b></summary>\n\n### Was ist neu in Version 2\n\n- eins\n\n### Installation\n\n- x\n</details>\n\n### Что нового в версии 2\n\n- раз\n\nSHA256: x", "de") == "eins" &&
                       MainForm.WhatsNewLinesForTest("## What's new in 2\n\n- one\n\n### Что нового в версии 2\n\n- раз\n\nSHA256: x", "uk") == "one",
                       "what's new in the app language (de → German, uk without Ukrainian → English)");
+
+                // --- 1.8.12: новости, «Что нового» этой версии, цвет HSV, конфиденциальность
+                string oldLang2 = Lang.Code;
+                try
+                {
+                    Lang.UseForTest("de");
+                    var posts = News.ParsePosts("{\"news\":[{\"date\":\"2026-12-04\",\"title\":{\"ru\":\"Привет\",\"en\":\"Hello\"},\"text\":{\"ru\":\"a\\nb\",\"de\":\"eins\\nzwei\"}},{\"date\":\"x\"}]}");
+                    check(posts.Count == 1 && posts[0].Title == "Hello" && posts[0].Lines.Count == 2 && posts[0].Lines[0] == "eins" && posts[0].Meta == "04.12.2026",
+                          "news: German falls back to English title, German text, date (" + (posts.Count > 0 ? posts[0].Title + " | " + string.Join("/", posts[0].Lines) + " | " + posts[0].Meta : "none") + ")");
+                    var emb = ReleaseNotes.Embedded("de");
+                    check(emb.Count > 0 && emb.Count == ReleaseNotes.Embedded("ru").Count && emb.Count == ReleaseNotes.Embedded("en").Count && emb.Count == ReleaseNotes.Embedded("uk").Count,
+                          "what's new embedded in 4 languages, same count: " + emb.Count);
+                    string pt = Privacy.Text;
+                    check(pt.Contains("GitHub") && !Privacy.Lines.Any(l => Lang.T(l) == l), "privacy text translated (de): " + pt.Substring(0, Math.Min(60, pt.Length)));
+                }
+                finally { Lang.UseForTest(oldLang2); }
+                Color back = ColorPickerDialog.FromHsv(0, 0, 0);
+                double hh, ss, vv;
+                ColorPickerDialog.ToHsv(System.Drawing.ColorTranslator.FromHtml("#2EC27E"), out hh, out ss, out vv);
+                var rt = ColorPickerDialog.FromHsv(hh, ss, vv);
+                check(back.ToArgb() == Color.Black.ToArgb() && System.Drawing.ColorTranslator.ToHtml(rt) == "#2EC27E", "color HSV round trip: " + System.Drawing.ColorTranslator.ToHtml(rt));
 
                 // --- значок
                 var i16 = AppIcon.Load(16); var i0 = AppIcon.Load(0);

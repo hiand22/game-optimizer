@@ -19,6 +19,11 @@ $out  = Join-Path $outDir 'GameOptimizer.exe'
 # --- Версия, «что нового», источник обновлений
 $version  = ([IO.File]::ReadAllLines((Join-Path $src 'version.txt'), [Text.Encoding]::UTF8)[0]).Trim()
 $whatsNew = [IO.File]::ReadAllText((Join-Path $src 'whatsnew.txt'), [Text.Encoding]::UTF8).Trim()
+# переводы «Что нового» — для окна «Что нового» сразу после обновления (без интернета)
+function Read-WhatsNew([string]$name) { $p = Join-Path $src $name; if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8).Trim() } else { '' } }
+$whatsNewUk = Read-WhatsNew 'whatsnew.uk.txt'
+$whatsNewEn = Read-WhatsNew 'whatsnew.en.txt'
+$whatsNewDe = Read-WhatsNew 'whatsnew.de.txt'
 $repoFile = Join-Path $src 'update-repo.txt'
 $repo     = if (Test-Path -LiteralPath $repoFile) { ([IO.File]::ReadAllText($repoFile, [Text.Encoding]::UTF8)).Trim() } else { '' }
 # Открытый ключ подписи обновлений (создаёт publish.ps1). С ним программа ставит только подписанные обновления.
@@ -46,6 +51,9 @@ namespace VrOptimizer
         public const string UpdateRepo = "$repo";
         public const string UpdateKey = "$updKey";
         public const string WhatsNew = @"$($whatsNew.Replace('"', '""'))";
+        public const string WhatsNewUk = @"$($whatsNewUk.Replace('"', '""'))";
+        public const string WhatsNewEn = @"$($whatsNewEn.Replace('"', '""'))";
+        public const string WhatsNewDe = @"$($whatsNewDe.Replace('"', '""'))";
     }
 }
 "@

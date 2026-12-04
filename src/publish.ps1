@@ -128,6 +128,32 @@ foreach ($n in @('GameOptimizer.exe', 'GameOptimizer-Setup.exe')) {
     $v = Test-DefenderClean $f
     if ($v -ne 'clean' -and $v -ne 'no-defender') { $bad += "$n — $v" }
 }
+# Как у людей: программа сама скачивает обновление и ставит его поверх себя. Антивирус в реальном времени
+# смотрит именно на это (1.8.11 прошла обычную проверку, но Defender убрал её в карантин при обновлении).
+$updDir = Join-Path $chk 'update-test'
+New-Item -ItemType Directory -Path $updDir | Out-Null
+$updExe = Join-Path $updDir 'GameOptimizer.exe'
+try { Copy-Item -LiteralPath (Join-Path $chk 'GameOptimizer.exe') -Destination $updExe -ErrorAction Stop } catch { }
+if (Test-Path -LiteralPath $updExe) {
+    $prevVer = if ($prevTag) { $prevTag.TrimStart('v') } else { '0.1' }
+    $updOut = Join-Path $updDir 'out.txt'
+    try { $null = Start-Process -FilePath $updExe -ArgumentList @('--pretend-version', $prevVer, '--online-update-test', "`"$updOut`"") -PassThru -Wait -ErrorAction Stop } catch { $bad += "обновление через программу: не запустилась ($($_.Exception.Message))" }
+    $updRes = if (Test-Path -LiteralPath $updOut) { [IO.File]::ReadAllText($updOut) } else { '' }
+    if ($updRes -notmatch ('installed: ' + [regex]::Escape($version) + '\+')) { $bad += "обновление через программу не встало: " + (($updRes -replace "`r?`n", ' ').Trim()) }
+    else { "Обновление через программу: встало ($version)." }
+} else { $bad += 'GameOptimizer.exe для проверки обновления не скопировался — Defender, вероятно, убрал его в карантин' }
+# Облачная проверка Defender иногда срабатывает через минуту-две (так было с 1.8.11) — ждём и проверяем всё ещё раз
+"Жду 2,5 минуты и проверяю Defender ещё раз…"
+Start-Sleep -Seconds 150
+foreach ($f in @((Join-Path $chk 'GameOptimizer.exe'), (Join-Path $chk 'GameOptimizer-Setup.exe'), $updExe)) {
+    $v = Test-DefenderClean $f
+    if ($v -ne 'clean' -and $v -ne 'no-defender') { $bad += "$([IO.Path]::GetFileName($f)) через 2,5 минуты — $v" }
+}
+try {
+    $since = (Get-Date).AddMinutes(-15)
+    $hits = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -gt $since -and (($_.Resources -join ';') -like "*game-optimizer-postcheck-$version*") })
+    if ($hits.Count -gt 0) { $bad += "журнал Defender: найдено в папке проверки ($($hits.Count))" }
+} catch { }
 Remove-Item -LiteralPath $chk -Recurse -Force -ErrorAction SilentlyContinue
 if ($bad.Count -gt 0) {
     & $gh release edit $tag --repo $repo --draft=true 2>&1 | Out-Null

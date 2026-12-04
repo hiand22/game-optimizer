@@ -1,4 +1,7 @@
 ﻿Deutsche Sprache: die ganze App für Windows und Linux, das Setup und die Update-Hinweise. Ist Windows auf Deutsch, startet die App sofort auf Deutsch.
-„Problem melden“ öffnet ein fertiges GitHub-Formular: Version, System und Hardware sind schon ausgefüllt — nur noch den Bericht einfügen.
-In den „Einstellungen“ gibt es jetzt „Über die App“: die Lizenz GPL-3.0 und einen Link zum Quellcode.
-„Was ist neu“ beim Update erscheint jetzt in der Sprache der App.
+Einfachere »Start«-Seite: »Dein PC« in einer Karte, ein Modus-Schalter (Leise / Ausgewogen / Turbo), die Bereiche und das Ergebnis des PC-Checks. Die Live-Kacheln sind unter »Überwachung«.
+»Ergebnis« erscheint nur, wenn es etwas anzuzeigen gibt — du kannst es einklappen oder leeren.
+Neues Fenster »Was ist neu«: Neuigkeiten und alle Updates im Detail. Es öffnet sich nach einem Update von selbst und über die »Einstellungen«.
+Eine eigene Knopffarbe wählst du jetzt im eigenen Farbfenster der App statt in der Standardpalette von Windows.
+Datenschutz: das Setup zeigt die Datenschutzerklärung, die du lesen und per Häkchen bestätigen musst. Unter »Einstellungen« → »Über die App« gibt es die Lizenz GPL-3.0, den Datenschutz und einen Link zum Quellcode.
+»Problem melden« öffnet ein fertiges GitHub-Formular: Version, System und Hardware sind schon ausgefüllt.

@@ -1,4 +1,7 @@
 ﻿German language (Deutsch): the whole Windows and Linux app, the installer and the update notes. On German Windows the app opens in German right away.
-«Report a problem» opens a ready GitHub form: version, system and hardware are already filled in — just paste the report.
-«Settings» now has «About»: the GPL-3.0 license and a link to the source code.
-«What's new» in the update card is now in the app's language.
+A simpler «Home»: «Your PC» in one card, a mode switch (Silent / Balanced / Turbo), the sections and the PC check summary. The live tiles are in «Monitoring».
+«Result» appears only when it has something to show — you can collapse or clear it.
+New «What's new» window: news and every update in detail. It opens by itself after an update and from «Settings».
+A custom button color is picked in the app's own color window instead of the standard Windows palette.
+Privacy: the installer shows the privacy policy, and you tick a box to confirm you've read it. «Settings» → «About» has the GPL-3.0 license, the privacy policy and a link to the source code.
+«Report a problem» opens a ready GitHub form: version, system and hardware are already filled in.

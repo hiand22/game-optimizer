@@ -1,0 +1,34 @@
+{
+  "news": [
+    {
+      "date": "2026-12-04",
+      "title": {
+        "ru": "Программа теперь с открытым кодом",
+        "uk": "Програма тепер із відкритим кодом",
+        "en": "The app is now open source",
+        "de": "Die App ist jetzt Open Source"
+      },
+      "text": {
+        "ru": "Исходный код открыт на GitHub под лицензией GPL-3.0 — любой может проверить, что делает программа.\nКак программа обращается с данными — «Настройки» → «О программе» → «Конфиденциальность».",
+        "uk": "Вихідний код відкрито на GitHub під ліцензією GPL-3.0 — будь-хто може перевірити, що робить програма.\nЯк програма поводиться з даними — «Налаштування» → «Про програму» → «Конфіденційність».",
+        "en": "The source code is on GitHub under the GPL-3.0 license, so anyone can check what the app does.\nHow the app handles data: «Settings» → «About» → «Privacy».",
+        "de": "Der Quellcode liegt unter der Lizenz GPL-3.0 auf GitHub — jeder kann prüfen, was die App tut.\nWie die App mit Daten umgeht: „Einstellungen“ → „Über die App“ → „Datenschutz“."
+      }
+    },
+    {
+      "date": "2026-12-04",
+      "title": {
+        "ru": "Если антивирус ругается на обновление",
+        "uk": "Якщо антивірус сварить оновлення",
+        "en": "If your antivirus complains about an update",
+        "de": "Wenn der Virenschutz bei einem Update warnt"
+      },
+      "text": {
+        "ru": "Microsoft Defender иногда по ошибке считает новую версию вирусом — так бывает с новыми программами без платного сертификата.\nНичего страшного: обновление просто не поставится, программа останется прежней версии, а исправленная выйдет следом. Программа ставит только обновления, подписанные разработчиком.",
+        "uk": "Microsoft Defender іноді помилково вважає нову версію вірусом — так буває з новими програмами без платного сертифіката.\nНічого страшного: оновлення просто не встановиться, програма залишиться попередньої версії, а виправлена вийде слідом. Програма ставить лише оновлення, підписані розробником.",
+        "en": "Microsoft Defender sometimes mistakes a new version for a virus — this happens to new apps without a paid certificate.\nNothing to worry about: the update simply won't install, the app stays on its current version, and a fixed one follows. The app only installs updates signed by the developer.",
+        "de": "Microsoft Defender hält eine neue Version manchmal fälschlich für einen Virus — das passiert neuen Apps ohne kostenpflichtiges Zertifikat.\nKein Grund zur Sorge: das Update wird einfach nicht installiert, die App bleibt bei ihrer Version, und eine korrigierte folgt. Die App installiert nur Updates, die vom Entwickler signiert sind."
+      }
+    }
+  ]
+}

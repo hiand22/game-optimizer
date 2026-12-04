@@ -335,6 +335,7 @@ TX = {
                 "A free, open-source app under the GPL-3.0 license. You're free to use, study and change it. A modified version may only be published as open source under the same license. © 2026 hiand22.",
                 "Eine kostenlose Open-Source-App unter der Lizenz GPL-3.0. Du darfst sie frei nutzen, untersuchen und verändern. Eine veränderte Version darf nur ebenfalls quelloffen und unter derselben Lizenz veröffentlicht werden. © 2026 hiand22."),
     "about_b": ("Открыть на GitHub", "Відкрити на GitHub", "Open on GitHub", "Auf GitHub öffnen"),
+    "privacy_b": ("Конфиденциальность", "Конфіденційність", "Privacy", "Datenschutz"),
     # результат и действия
     "result": ("Результат", "Результат", "Result", "Ergebnis"),
     "working": ("Выполняю… Linux может спросить пароль.", "Виконую… Linux може попросити пароль.", "Working… Linux may ask for your password.", "Läuft… Linux fragt eventuell nach deinem Passwort."),
@@ -1518,12 +1519,16 @@ def run_gui(shots_dir=None):
             c.append(row)
             c.append(self.upd_label)
             pg.append(c)
-            for title, desc, cap, url in ((t("report_t"), t("report_d"), t("report_b"), lambda: issue_url(self.kv.get("gpu_name") or other_gpu_name())),
-                                          (t("about_t"), t("about_d"), t("about_b"), lambda: "https://github.com/%s" % REPO)):
+            # «Конфиденциальность» — PRIVACY.md на GitHub, раздел на языке окна
+            anchor = {"en": "", "de": "#deutsch", "uk": "#українська", "ru": "#русский"}[LANG]
+            for title, desc, buttons in ((t("report_t"), t("report_d"), ((t("report_b"), lambda: issue_url(self.kv.get("gpu_name") or other_gpu_name())),)),
+                                         (t("about_t"), t("about_d"), ((t("privacy_b"), lambda: "https://github.com/%s/blob/main/PRIVACY.md%s" % (REPO, anchor)),
+                                                                       (t("about_b"), lambda: "https://github.com/%s" % REPO)))):
                 c = card(title, desc)
-                b = button(cap, lambda url=url: open_uri(url()))
-                b.set_halign(Gtk.Align.START)
-                c.append(b)
+                row = box(Gtk.Orientation.HORIZONTAL, 8)
+                for cap, url in buttons:
+                    row.append(button(cap, lambda url=url: open_uri(url())))
+                c.append(row)
                 pg.append(c)
             return pg
 

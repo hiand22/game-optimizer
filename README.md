@@ -48,7 +48,7 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 
 | Section | What's there |
 |---|---|
-| **Home** | A summary of your PC (model, CPU, GPU, memory, storage, Windows, uptime, PC class) and live tiles (apps or battery, processes, services, internet, CPU, GPU, memory, system drive). All sections as tiles with their status, plus «PC check»: what slows games down, whether antivirus is on, whether a crypto miner is running. |
+| **Home** | «Your PC» in one card (model, CPU, GPU, memory, storage, Windows, uptime, PC class, battery on laptops), a mode switch (Silent / Balanced / Turbo), all sections as tiles with their status, and «PC check»: what slows games down, whether antivirus is on, whether a crypto miner is running. |
 | **Monitoring** | GPU, CPU, memory, disk and network in real time, uptime, processes, services, traffic, how full each drive is, and a process table like Task Manager. |
 | **Boost** | «Maximum performance» power plan, Windows Game Mode, turning off Xbox Game Bar recording, clearing the shader cache (NVIDIA, AMD, Intel, DirectX, Steam) and temporary files. |
 | **Before gaming** | Close chosen apps and free up memory, priority for VR. |
@@ -59,7 +59,7 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 | **Overclock and cooling** | «Silent», «Balanced», «Turbo» and «Manual» modes: GPU power and fan curve, auto or slider overclocking, CPU boost and frequency cap. Voltage is never touched; a reboot resets the overclock. |
 | **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
 | **VR** | Your headset (Quest, Index, Vive, Pico and more): picture, specs, connection, what SteamVR and Meta Horizon Link know. Ready-made SteamVR presets for your headset and GPU, an OpenXR switch, VR app and network checks. |
-| **Settings** | Updates, appearance («Windows 11» or «Linux» style, window transparency, any button color), icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «Report a problem» (opens a GitHub form with the version and hardware filled in), «About» (license). |
+| **Settings** | Updates, appearance («Windows 11» or «Linux» style, window transparency, any button color), icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «What's new» (news and every update), «Report a problem» (opens a GitHub form with the version and hardware filled in), «About» (license and privacy). |
 
 ## Security
 
@@ -87,3 +87,5 @@ Found a bug or have an idea? [Open an issue](https://github.com/hiand22/game-opt
 ## License
 
 [GPL-3.0](LICENSE) © 2026 hiand22. You may use, study, change and share the app; a modified version may only be published as open source under the same license.
+
+Privacy: the app collects no data about you and connects only to GitHub — see [PRIVACY.md](PRIVACY.md).

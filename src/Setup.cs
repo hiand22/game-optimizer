@@ -375,6 +375,7 @@ namespace VrOptimizer
         string dir;
         readonly TextLabel pathLabel, statusLabel, noteLabel;
         readonly ToggleSwitch tgDesktop, tgLaunch;
+        readonly CheckBox chkPrivacy;   // политика конфиденциальности: без галочки «Установить» недоступна
         readonly ProgressLine progress;
         readonly RoundButton btnMain, btnCancel, btnChange;
         string installedExe;
@@ -441,6 +442,20 @@ namespace VrOptimizer
             stack.Height = stack.Measure(w);
             Controls.Add(stack);
 
+            // конфиденциальность: текст целиком здесь же; установить можно, только отметив, что прочитал(а)
+            int py = stack.Bottom + Ui.Px(12);
+            Controls.Add(new Label { Text = Lang.T("Конфиденциальность"), Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = true, Location = new Point(pad, py), BackColor = Theme.Bg });
+            var pcard = new Card { Bounds = new Rectangle(pad, py + Ui.Px(28), w, Ui.Px(150)), Padding = new Padding(Ui.Px(14), Ui.Px(10), Ui.Px(4), Ui.Px(10)) };
+            pcard.Controls.Add(new ScrollText(Privacy.Text, Theme.Small, Theme.TextSecondary, Theme.Card) { Dock = DockStyle.Fill });
+            Controls.Add(pcard);
+            chkPrivacy = new CheckBox
+            {
+                Text = Lang.T("Я прочитал(а) политику конфиденциальности и согласен(на) с ней"), Checked = Privacy.Accepted,
+                ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = true, Font = Theme.Body, Location = new Point(pad, pcard.Bottom + Ui.Px(10))
+            };
+            Controls.Add(chkPrivacy);
+            int shift = chkPrivacy.Bottom + Ui.Px(14) - Ui.Px(424);   // всё ниже (полоска, статус, кнопки) — под галочку
+
             progress = new ProgressLine { Bounds = new Rectangle(pad, Ui.Px(424), w, Ui.Px(4)), Visible = false };
             Controls.Add(progress);
             statusLabel = new TextLabel { Text = "", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, Bounds = new Rectangle(pad, Ui.Px(438), w, Ui.Px(20)), BackColor = Theme.Bg };
@@ -453,6 +468,13 @@ namespace VrOptimizer
             Controls.Add(btnMain);
             Controls.Add(btnCancel);
             AcceptButton = btnMain;
+            if (shift > 0)
+            {
+                foreach (var c in new Control[] { progress, statusLabel, btnMain, btnCancel }) c.Top += shift;
+                ClientSize = new Size(ClientSize.Width, ClientSize.Height + shift);
+            }
+            btnMain.Enabled = chkPrivacy.Checked;
+            chkPrivacy.CheckedChanged += delegate { if (!busy && !done) btnMain.Enabled = chkPrivacy.Checked; };
 
             // длинная надпись (например, про переезд) — сдвигаем всё ниже и растягиваем окно, чтобы ничего не наезжало
             int noteH = string.IsNullOrEmpty(note) ? 0 : noteLabel.GetPreferredSize(new Size(w, 0)).Height;
@@ -461,6 +483,15 @@ namespace VrOptimizer
             {
                 foreach (Control c in Controls) if (c.Top >= Ui.Px(178)) c.Top += extra;
                 ClientSize = new Size(ClientSize.Width, ClientSize.Height + extra);
+            }
+            // невысокий экран ноутбука: окно должно влезть целиком — уменьшаем окошко с текстом (прокрутка в нём есть)
+            int over = Height - Screen.PrimaryScreen.WorkingArea.Height + Ui.Px(20);
+            if (over > 0)
+            {
+                int cut = Math.Min(over, pcard.Height - Ui.Px(64));
+                pcard.Height -= cut;
+                foreach (Control c in Controls) if (c.Top > pcard.Top) c.Top -= cut;
+                ClientSize = new Size(ClientSize.Width, ClientSize.Height - cut);
             }
         }
 
@@ -487,8 +518,10 @@ namespace VrOptimizer
 
         void StartInstall()
         {
+            if (!chkPrivacy.Checked) return;
+            Privacy.Accept();
             busy = true;
-            btnMain.Enabled = btnCancel.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = false;
+            btnMain.Enabled = btnCancel.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = chkPrivacy.Enabled = false;
             progress.Visible = true;
             bool desktop = tgDesktop.Checked;
             string target = dir;
@@ -513,7 +546,7 @@ namespace VrOptimizer
             {
                 SetStatus("Не получилось установить: " + error, 0);
                 statusLabel.ForeColor = Ui.Hex("#FF99A4");
-                btnMain.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = true;
+                btnMain.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = chkPrivacy.Enabled = true;
                 return;
             }
             installedExe = exe;

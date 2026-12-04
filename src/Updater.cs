@@ -190,7 +190,7 @@ namespace VrOptimizer
         public static string Repo { get { return (BuildInfo.UpdateRepo ?? "").Trim(); } }
         public static bool OnlineConfigured { get { return Repo.Length > 0; } }
 
-        static void EnableTls()
+        public static void EnableTls()
         {
             try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)12288; }
             catch { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; }
