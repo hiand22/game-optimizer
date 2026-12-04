@@ -1,0 +1,33 @@
+name: "Idea · Идея · Ідея"
+description: "Suggest a feature or an improvement · Предложить функцию или улучшение · Запропонувати функцію чи покращення"
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Write in English, German, Ukrainian or Russian.
+        Danke für die Idee! Du kannst auch auf Deutsch schreiben.
+        Спасибо за идею! Можно писать по-русски или по-украински. · Дякуємо за ідею! Можна писати українською або російською.
+  - type: dropdown
+    id: system
+    attributes:
+      label: "For which version? · Для какой версии? · Для якої версії?"
+      multiple: true
+      options:
+        - "Windows"
+        - "Linux"
+        - "Steam Deck"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: "What should the app do? · Что должна делать программа? · Що має робити програма?"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: "Why is it useful? · Зачем это нужно? · Навіщо це потрібно?"
+      description: "Which game, hardware or situation · Какая игра, железо или ситуация · Яка гра, залізо чи ситуація"

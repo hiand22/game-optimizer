@@ -39,6 +39,8 @@ case " \$* " in
   *" -pl "*) w=\$(echo "\$*" | sed -n 's/.*-pl \([0-9]*\).*/\1/p')
              if [ "\$w" -lt 125 ] || [ "\$w" -gt 250 ]; then echo "Provided power limit \$w W is not a valid power limit"; exit 2; fi
              echo "\$w" > "\$st"; echo "Power limit for GPU 00000000:01:00.0 was set to \$w.00 W from x W."; exit 0 ;;
+  *"--query-gpu=name,temperature.gpu,utilization.gpu"*)   # живые цифры для окна
+             echo "NVIDIA GeForce RTX 5070, 52, 37, 61.20, \$(cat "\$st").00, 3120, 12227, 1950, 38"; exit 0 ;;
   *"--query-gpu"*) echo "NVIDIA GeForce RTX 5070, \$(cat "\$st").00, 250.00, 125.00, 250.00, 45"; exit 0 ;;
 esac
 exit 1
@@ -154,13 +156,20 @@ run --restore >/dev/null
 check "F restore: AMD power exact (263000000)" "[ \"\$(cat $H/power1_cap)\" = 263000000 ]"
 
 # ---- D: языки, справка, меню
-for l in ru uk en; do
+for l in ru uk en de; do
   out="$(run --status --lang $l)"
   check "D status $l: no printf garbage" "! echo \"\$out\" | grep -q '%!\\|%s\\|%d'"
 done
 check "D uk title" "run --status --lang uk | grep -q 'Ігровий оптимізатор'"
 check "D en title" "run --status --lang en | grep -q 'Game Optimizer for Linux'"
 check "D en battery status translated" "run --status --lang en | grep -q '76% (charging · charge up to 100%)'"
+check "D de title" "run --status --lang de | grep -q 'Game Optimizer für Linux'"
+check "D de battery status translated" "run --status --lang de | grep -q '76% (lädt · Ladelimit 100%)'"
+check "D de: German picked from LANG=de_DE" "GO_ROOT=$R PATH=$R/bin:/usr/bin:/bin LANG=de_DE.UTF-8 bash \"$S\" --status | grep -q 'für Linux'"
+out="$(printf '5\n\n0\n' | GO_ROOT="$R" PATH="$R/bin:/usr/bin:/bin" LANG=de_DE.UTF-8 bash "$S")"
+check "D de menu: tips" "echo \"\$out\" | grep -q 'Tipps zum Spielen unter Linux'"
+# в текстах для printf каждый «%» — это %s или %% (иначе «80 %.» печатается с ошибкой printf)
+check "D messages: every % is %s or %%" "! grep -E '^ \\[[^]]+\\]=' \"$S\" | sed 's/%%//g; s/%s//g' | grep -q %"
 run --help >/dev/null; check "D --help exit 0" "[ $? -eq 0 ]"
 run --bogus >/dev/null; check "D unknown option exit 2" "[ $? -eq 2 ]"
 out="$(printf '5\n\n0\n' | run)"
@@ -198,11 +207,12 @@ check "G info: processes counted" "echo \"\$out\" | grep -q 'процессов 
 check "G info: internet without lo and docker (long name parsed)" "echo \"\$out\" | grep -q 'скачано 1,00 ТБ, отправлено 52,0 ГБ'"
 check "G info: battery" "echo \"\$out\" | grep -q '76% (заряжается)'"
 check "G info: nothing changed" "[ ! -f $R/var/lib/game-optimizer/backup.conf ]"
-for l in uk en; do
+for l in uk en de; do
   out="$(run --info --lang $l)"
   check "G info $l: no printf garbage" "! echo \"\$out\" | grep -q '%!\\|%s\\|%d'"
 done
 check "G info en: units in English" "run --info --lang en | grep -q 'Storage:  1.82 TB'"
+check "G info de: German units, decimal comma" "run --info --lang de | grep -q 'Laufwerk: 1,82 TB'"
 out="$(printf '7\n\n0\n' | run)"
 check "G menu: item 7 shows the info" "echo \"\$out\" | grep -q 'Сведения о компьютере' && echo \"\$out\" | grep -q 'Acer Predator'"
 
@@ -314,6 +324,13 @@ print("kind=%s name=%s" % (x.get("gpu_kind"), x.get("gpu_name")))
 PY
 )"
   check "O laptop Ryzen + NVIDIA: window shows NVIDIA, not the Ryzen graphics ($out)" "echo \"\$out\" | grep -q 'kind=nvidia name=NVIDIA GeForce RTX 5070'"
+  out="$(GO_ROOT="$R" PATH="$R/bin:/usr/bin:/bin" LANG=de_DE.UTF-8 GO_CONFIG_DIR="$TMP/conf-de" python3 - "$HERE/game-optimizer-gui.py" <<'PY'
+import sys, importlib.util
+spec = importlib.util.spec_from_file_location("gui", sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+print("lang=%s settings=%s speed=%s" % (g.LANG, g.t("p_settings"), g.speed(1572864)))
+PY
+)"
+  check "O window in German from LANG=de_DE ($out)" "echo \"\$out\" | grep -q 'lang=de settings=Einstellungen speed=1,50 MB/s'"
 fi
 
 # ---- L: выпуск одним файлом — окно и значок внутри скрипта (так же упаковывает src/publish.ps1)
@@ -336,6 +353,14 @@ if command -v xvfb-run >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && 
   GO_ROOT="$R" GO_SHOTS="$TMP/shots" GO_PKEXEC= GO_FORCE_LANG=ru GO_CONFIG_DIR="$TMP/conf" XDG_CACHE_HOME="$TMP/cache2" GSK_RENDERER=cairo GDK_BACKEND=x11 \
     WAYLAND_DISPLAY= PATH="$R/bin:/usr/bin:/bin" timeout 120 xvfb-run -a bash "$TMP/pack/game-optimizer-linux.sh" --gui >/dev/null 2>&1
   check "M window opened from the downloaded file (all sections shown)" "[ \$(ls $TMP/shots/linux-*.png 2>/dev/null | wc -l) -ge 7 ]"
+  # GO_SHOTS_OUT=папка — снимки окна на подменённом компьютере для README (en, ru, uk, de); на проверку не влияет
+  if [ -n "${GO_SHOTS_OUT:-}" ]; then
+    for l in en ru uk de; do
+      mkdir -p "$GO_SHOTS_OUT/$l"
+      GO_ROOT="$R" GO_SHOTS="$GO_SHOTS_OUT/$l" GO_PKEXEC= GO_FORCE_LANG=$l GO_VERSION=1.8.11 GO_CONFIG_DIR="$TMP/conf-$l" XDG_CACHE_HOME="$TMP/cache-$l" GSK_RENDERER=cairo GDK_BACKEND=x11 \
+        WAYLAND_DISPLAY= PATH="$R/bin:/usr/bin:/bin" timeout 120 xvfb-run -a python3 "$HERE/game-optimizer-gui.py" >/dev/null 2>&1
+    done
+  fi
 else
   echo "SKIP  M window start: no xvfb-run or GTK 4"
 fi

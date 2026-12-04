@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -24,6 +24,25 @@ namespace VrOptimizer
             string oldBackupDir = Backup.OverrideDir;
             try
             {
+                // --- немецкий язык: весь словарь переведён, шаблоны и «из» работают
+                string table = Lang.CheckTable();
+                check(table.Contains(" noGerman=0 ") && table.Contains(" badPlaceholders=0"), "lang table: " + table);
+                string oldLang = Lang.Code;
+                try
+                {
+                    Lang.UseForTest("de");
+                    string a = Lang.T("Настройки"), b = Lang.F("Версия {0}", "1.8.11"), c = Lang.T("2505 МГц из 3090"),
+                           d = Lang.T("Проверить обновления"), e2 = Lang.T("Режим «Турбо»");
+                    check(a == "Einstellungen" && b == "Version 1.8.11" && c == "2505 MHz von 3090" && d == "Nach Updates suchen",
+                          "german: " + a + " | " + b + " | " + c + " | " + d + " | " + e2);
+                    Lang.UseForTest("en");
+                    check(Lang.T("Настройки") == "Settings", "english after german: " + Lang.T("Настройки"));
+                }
+                finally { Lang.UseForTest(oldLang); }
+                check(MainForm.WhatsNewLinesForTest("## What's new in 2\n\n- one\n\n<details>\n<summary><b>Deutsch</b></summary>\n\n### Was ist neu in Version 2\n\n- eins\n\n### Installation\n\n- x\n</details>\n\n### Что нового в версии 2\n\n- раз\n\nSHA256: x", "de") == "eins" &&
+                      MainForm.WhatsNewLinesForTest("## What's new in 2\n\n- one\n\n### Что нового в версии 2\n\n- раз\n\nSHA256: x", "uk") == "one",
+                      "what's new in the app language (de → German, uk without Ukrainian → English)");
+
                 // --- значок
                 var i16 = AppIcon.Load(16); var i0 = AppIcon.Load(0);
                 check(i16 != null && i16.Width == 16 && i0 != null, "app icon from resource: 16px=" + (i16 != null ? i16.Width.ToString() : "null") + " all=" + (i0 != null));

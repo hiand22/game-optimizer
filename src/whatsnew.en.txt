@@ -1,4 +1,4 @@
-Different hardware: checked against 27 GPUs (NVIDIA from MX and GTX to RTX 50, AMD from RX 580 to RX 9070 plus Ryzen graphics, Intel UHD, Iris, Arc) and laptop combinations — the app picks the gaming GPU and its generation correctly.
-Integrated graphics only is no longer an «error»: «PC check» explains which games will run; strong integrated graphics (Radeon 780M–890M, Ryzen AI Max, Intel Arc) are noted separately. No GPU at all (virtual machine) gets a clear message.
-Memory: laptop LPDDR4/LPDDR5 is recognised; no more false «XMP is off» on laptops or when Windows reports the speed inaccurately. Laptop CPUs no longer get BIOS overclocking advice.
-Linux: on a Ryzen + NVIDIA laptop the window shows NVIDIA; with two AMD GPUs the power of the dedicated one is changed and Ryzen graphics are left alone; Intel GPUs are shown by name.
+﻿German language (Deutsch): the whole Windows and Linux app, the installer and the update notes. On German Windows the app opens in German right away.
+«Report a problem» opens a ready GitHub form: version, system and hardware are already filled in — just paste the report.
+«Settings» now has «About»: the GPL-3.0 license and a link to the source code.
+«What's new» in the update card is now in the app's language.

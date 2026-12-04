@@ -13,7 +13,7 @@ src/*PowerShell*/
 *.log
 *.bak
 selftest*.txt
-screenshots/
+/screenshots/
 preview*/
 
 # Signing keys and certificates must never get into the repository

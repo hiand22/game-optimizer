@@ -1,0 +1,55 @@
+name: "Bug report · Ошибка · Помилка"
+description: "Something doesn't work · Что-то не работает · Щось не працює"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Write in English, German, Ukrainian or Russian.
+        Danke für die Meldung! Du kannst auch auf Deutsch schreiben.
+        Спасибо! Можно писать по-русски или по-украински. · Дякуємо! Можна писати українською або російською.
+
+        Tip: in the app (Windows or Linux), «Settings» → «Report a problem» opens this form with the version, system and hardware filled in.
+        Совет: в программе (Windows или Linux) «Настройки» → «Сообщить о проблеме» откроет эту форму, где версия, система и железо уже заполнены.
+  - type: input
+    id: version
+    attributes:
+      label: "App version · Версия программы · Версія програми"
+      description: "Settings → Updates · Настройки → Обновления"
+      placeholder: "1.8.11"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: "System · Система"
+      options:
+        - "Windows 11"
+        - "Windows 10"
+        - "Linux"
+        - "Steam Deck (SteamOS)"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: "GPU, CPU, PC or laptop · Видеокарта, процессор, ПК или ноутбук · Відеокарта, процесор, ПК чи ноутбук"
+      placeholder: "RTX 4060 Laptop · Ryzen 7 7840HS · ASUS laptop"
+  - type: textarea
+    id: what
+    attributes:
+      label: "What happened? · Что случилось? · Що сталося?"
+      description: "What you did, what you expected, what you got · Что делал, что ждал, что получилось · Що робив, що чекав, що вийшло"
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "Text from «Result» or the error message · Текст из «Результата» или ошибки · Текст із «Результату» або помилки"
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: "Screenshots (optional) · Скриншоты (по желанию) · Скріншоти (за бажанням)"
+      description: "Drag images here · Перетащи картинки сюда · Перетягни зображення сюди"

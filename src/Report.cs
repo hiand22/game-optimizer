@@ -103,10 +103,18 @@ namespace VrOptimizer
         public static bool CanSendOnline { get { return Updater.OnlineConfigured; } }
 
         // Страница «Новое обращение» на GitHub. В адресе — только заголовок и подсказка, сам отчёт вставляется из буфера обмена
+        // Форма «Ошибка» на GitHub (.github/ISSUE_TEMPLATE/bug_report.yml): версия, система и железо уже заполнены,
+        // сам отчёт программа копирует — человек вставляет его в поле «Текст из «Результата»»
         public static string IssueUrl()
         {
-            return "https://github.com/" + Updater.Repo + "/issues/new?title=" + Uri.EscapeDataString("Проблема в версии " + BuildInfo.Version) +
-                   "&body=" + Uri.EscapeDataString("Отчёт программа уже скопировала — вставь его сюда (Ctrl+V). Ниже коротко напиши, что делал(а), когда появилась проблема.\n\n");
+            string sys = Environment.OSVersion.Version.Build >= 22000 ? "Windows 11" : "Windows 10";
+            var gpu = GpuVendor.MainGpu;
+            string hw = string.Join(" · ", new[] { gpu != null ? gpu.Name : "", CpuInfo.Name, Laptop.IsLaptop ? "laptop" : "desktop" }.Where(s => !string.IsNullOrEmpty(s)));
+            return "https://github.com/" + Updater.Repo + "/issues/new?template=bug_report.yml" +
+                   "&title=" + Uri.EscapeDataString("[Bug] " + BuildInfo.Version + ": ") +
+                   "&version=" + Uri.EscapeDataString(BuildInfo.Version) +
+                   "&system=" + Uri.EscapeDataString(sys) +
+                   "&hardware=" + Uri.EscapeDataString(hw);
         }
 
         public static void ShowDialog(IWin32Window owner, string resultText)
@@ -169,7 +177,7 @@ namespace VrOptimizer
 
             bool online = Report.CanSendOnline;
             var how = Ui.NewLabel(online
-                ? "«Отправить через GitHub»: отчёт скопируется, откроется страница — вставь его (Ctrl+V) и нажми «Create». " +
+                ? "«Отправить через GitHub»: отчёт скопируется, и откроется форма, где версия и железо уже заполнены. Вставь отчёт (Ctrl+V), коротко напиши, что случилось, и нажми «Create». " +
                   "Нужен бесплатный аккаунт GitHub, и сообщение будет видно всем. Нет аккаунта — нажми «Сохранить в файл» и пришли файл разработчику любым способом."
                 : "Нажми «Сохранить в файл» и пришли файл разработчику любым способом.", 9.5f, "#9D9D9D", false, 0, 760);
             how.Margin = new Padding(0, Ui.Px(10), 0, 0);
@@ -204,7 +212,7 @@ namespace VrOptimizer
             try { Clipboard.SetText(report); }
             catch { Say("Не получилось скопировать отчёт. Нажми «Сохранить в файл».", MessageBoxIcon.Warning); return; }
             if (Util.OpenUrl(Report.IssueUrl()))
-                Say("Отчёт скопирован. В открывшейся странице вставь его в поле сообщения (Ctrl+V) и нажми «Create».", MessageBoxIcon.Information);
+                Say("Отчёт скопирован. В открывшейся форме версия и железо уже заполнены. Вставь отчёт (Ctrl+V), коротко напиши, что случилось, и нажми «Create».", MessageBoxIcon.Information);
             else
                 Say("Отчёт скопирован, но браузер не открылся. Открой вручную: https://github.com/" + Updater.Repo + "/issues", MessageBoxIcon.Warning);
         }
@@ -213,8 +221,8 @@ namespace VrOptimizer
         {
             using (var d = new SaveFileDialog())
             {
-                d.Title = "Сохранить отчёт";
-                d.Filter = "Текст (*.txt)|*.txt";
+                d.Title = Lang.T("Сохранить отчёт");
+                d.Filter = Lang.T("Текст (*.txt)|*.txt");
                 d.FileName = "Отчёт — Игровой оптимизатор " + BuildInfo.Version + ".txt";
                 d.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 if (d.ShowDialog(this) != DialogResult.OK) return;

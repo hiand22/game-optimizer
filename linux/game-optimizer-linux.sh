@@ -25,7 +25,7 @@ SPLITLOCK="$R/proc/sys/kernel/split_lock_mitigate"
 GAME_MAXMAP=2147483642                             # как в SteamOS и Fedora
 
 # ---------------------------------------------------------------- тексты
-declare -A RU UK EN
+declare -A RU UK EN DE
 RU=(
  [title]="Игровой оптимизатор для Linux %s"
  [need_root]="Нужны права root. Запусти так: sudo bash %s"
@@ -119,7 +119,7 @@ RU=(
  [unknown]="не удалось узнать"
  [nvsleep]="NVIDIA спит, чтобы беречь батарею — проснётся, когда понадобится игре"
  [cmon]="сбережение батареи вкл"
- [cmset]="Сбережение батареи Lenovo включено: заряд примерно до 60–80 % (точнее решает сам ноутбук)."
+ [cmset]="Сбережение батареи Lenovo включено: заряд примерно до 60–80 %% (точнее решает сам ноутбук)."
  [left]="Часть настроек сейчас вернуть не вышло (служба не запущена или драйвер не загружен) — они запомнены, повтори «Вернуть как было» позже."
  [guiroot]="Окно программы запускается без sudo: bash game-optimizer-linux.sh — права она попросит сама. Сейчас — меню в терминале."
  [nodisplay]="Нет графического сеанса — открываю меню в терминале."
@@ -136,7 +136,7 @@ RU=(
  [tipd1]="Режим игры → кнопка «…» → «Производительность»: ограничение FPS и частоты экрана (40 Гц на LCD, 45 Гц на OLED — заметно дольше от батареи), лимит мощности (TDP) и FSR."
  [tipd2]="Режимы этой программы действуют в режиме рабочего стола. В режиме игры мощностью управляет Steam — там её задают в «Производительности»."
  [tipd3]="Для изменений нужен пароль администратора: у пользователя deck его по умолчанию нет — задай его в Konsole командой passwd."
- [tipd4]="Лимит заряда есть и в настройках Steam Deck (раздел «Питание», в новых SteamOS) — для ноутбука-приставки, которая всё время на зарядке, ставь 80 %."
+ [tipd4]="Лимит заряда есть и в настройках Steam Deck (раздел «Питание», в новых SteamOS) — для ноутбука-приставки, которая всё время на зарядке, ставь 80 %%."
  [tipd5]="Перед покупкой игры смотри значок совместимости Steam Deck в магазине («Проверено» / «Играбельно») и отзывы на ProtonDB."
  [installed_user]="Программа установлена в твою папку: «Игровой оптимизатор» есть в меню приложений, в терминале — ~/.local/bin/game-optimizer."
  [nogtk_deck]="На Steam Deck окну программы не хватает GTK 4 (системная часть SteamOS только для чтения, ставить её нельзя) — открываю меню в терминале: все функции те же."
@@ -153,7 +153,7 @@ RU=(
   --menu             меню в терминале
   --install          установить (значок в меню приложений; нужен sudo)
   --uninstall        удалить (сначала вернёт настройки)
-  --lang ru|uk|en    язык
+  --lang ru|uk|en|de язык
   --version          версия"
 )
 UK=(
@@ -249,7 +249,7 @@ UK=(
  [unknown]="не вдалося дізнатися"
  [nvsleep]="NVIDIA спить, щоб берегти батарею — прокинеться, коли знадобиться грі"
  [cmon]="збереження батареї увімк"
- [cmset]="Збереження батареї Lenovo увімкнено: заряд приблизно до 60–80 % (точніше вирішує сам ноутбук)."
+ [cmset]="Збереження батареї Lenovo увімкнено: заряд приблизно до 60–80 %% (точніше вирішує сам ноутбук)."
  [left]="Частину налаштувань зараз повернути не вдалося (служба не запущена або драйвер не завантажений) — їх запам'ятовано, повтори «Повернути як було» пізніше."
  [guiroot]="Вікно програми запускається без sudo: bash game-optimizer-linux.sh — права вона попросить сама. Зараз — меню в терміналі."
  [nodisplay]="Немає графічного сеансу — відкриваю меню в терміналі."
@@ -266,7 +266,7 @@ UK=(
  [tipd1]="Режим гри → кнопка «…» → «Продуктивність»: обмеження FPS і частоти екрана (40 Гц на LCD, 45 Гц на OLED — помітно довше від батареї), ліміт потужності (TDP) і FSR."
  [tipd2]="Режими цієї програми діють у режимі робочого столу. У режимі гри потужністю керує Steam — там її задають у «Продуктивності»."
  [tipd3]="Для змін потрібен пароль адміністратора: у користувача deck його за замовчуванням немає — задай його в Konsole командою passwd."
- [tipd4]="Ліміт заряду є й у налаштуваннях Steam Deck (розділ «Живлення», у нових SteamOS) — якщо приставка весь час на зарядці, став 80 %."
+ [tipd4]="Ліміт заряду є й у налаштуваннях Steam Deck (розділ «Живлення», у нових SteamOS) — якщо приставка весь час на зарядці, став 80 %%."
  [tipd5]="Перед купівлею гри дивись значок сумісності Steam Deck у магазині («Перевірено» / «Придатна для гри») і відгуки на ProtonDB."
  [installed_user]="Програму встановлено у твою папку: «Ігровий оптимізатор» є в меню застосунків, у терміналі — ~/.local/bin/game-optimizer."
  [nogtk_deck]="На Steam Deck вікну програми бракує GTK 4 (системна частина SteamOS лише для читання, ставити її не можна) — відкриваю меню в терміналі: усі функції ті самі."
@@ -283,7 +283,7 @@ UK=(
   --menu             меню в терміналі
   --install          встановити (значок у меню застосунків; потрібен sudo)
   --uninstall        видалити (спершу поверне налаштування)
-  --lang ru|uk|en    мова
+  --lang ru|uk|en|de мова
   --version          версія"
 )
 EN=(
@@ -379,7 +379,7 @@ EN=(
  [unknown]="couldn't find out"
  [nvsleep]="NVIDIA is asleep to save battery — it wakes up when a game needs it"
  [cmon]="battery conservation on"
- [cmset]="Lenovo battery conservation is on: charging stops at about 60–80% (the laptop decides exactly)."
+ [cmset]="Lenovo battery conservation is on: charging stops at about 60–80%% (the laptop decides exactly)."
  [left]="Some settings couldn't be restored right now (a service isn't running or a driver isn't loaded) — they're remembered; run «Restore» again later."
  [guiroot]="The app window runs without sudo: bash game-optimizer-linux.sh — it asks for rights when needed. Opening the terminal menu now."
  [nodisplay]="No graphical session — opening the terminal menu."
@@ -396,7 +396,7 @@ EN=(
  [tipd1]="Gaming Mode → «…» button → Performance: frame rate and refresh rate limits (40 Hz on LCD, 45 Hz on OLED — noticeably longer battery life), power limit (TDP) and FSR."
  [tipd2]="This app's modes work in Desktop Mode. In Gaming Mode Steam controls power — set it under Performance."
  [tipd3]="Changes need an admin password: the deck user has none by default — set one in Konsole with passwd."
- [tipd4]="The Steam Deck settings also have a charge limit (Power section, in newer SteamOS) — if the Deck is always plugged in, use 80%."
+ [tipd4]="The Steam Deck settings also have a charge limit (Power section, in newer SteamOS) — if the Deck is always plugged in, use 80%%."
  [tipd5]="Before buying a game, check its Steam Deck compatibility badge in the store (Verified / Playable) and ProtonDB reports."
  [installed_user]="Installed in your home folder: «Game Optimizer» is in the app menu; in a terminal — ~/.local/bin/game-optimizer."
  [nogtk_deck]="On Steam Deck the app window needs GTK 4, which can't be installed (SteamOS system files are read-only) — opening the terminal menu: all features are the same."
@@ -413,14 +413,144 @@ EN=(
   --menu             terminal menu
   --install          install (icon in the app menu; needs sudo)
   --uninstall        uninstall (restores settings first)
-  --lang ru|uk|en    language
+  --lang ru|uk|en|de language
   --version          version"
+)
+DE=(
+ [title]="Game Optimizer für Linux %s"
+ [need_root]="Root-Rechte nötig. Ausführen: sudo bash %s"
+ [rerun]="Mit sudo neu starten? [J/n] "
+ [cpu]="CPU:      %s"
+ [gov]="Governor %s"
+ [boost1]="Boost an"
+ [boost0]="Boost aus"
+ [power]="Energie:  %s"
+ [ppd]="Profil %s (power-profiles-daemon)"
+ [pprof]="Laptop-Modus %s (platform_profile)"
+ [pnone]="kein Energieprofil gefunden"
+ [gpu]="GPU:      %s"
+ [gpupw]="%s W (Standard %s, erlaubt %s–%s)"
+ [gpunone]="keine NVIDIA- oder AMD-Grafikkarte gefunden"
+ [bat]="Akku:     %s%% (%s)"
+ [batlim]="Ladelimit %s%%"
+ [s_Charging]="lädt"
+ [s_Discharging]="im Akkubetrieb"
+ [s_Full]="voll"
+ [s_Not charging]="lädt nicht"
+ [games]="Spielen:  %s"
+ [gm1]="GameMode installiert"
+ [gm0]="GameMode nicht installiert"
+ [changed]="Die App hat Einstellungen geändert — Punkt 6 stellt sie wieder her."
+ [m1]="1) Spielmodus — maximale Leistung"
+ [m2]="2) Leiser Modus — leiser und kühler"
+ [m3]="3) Leistungslimit der Grafikkarte…"
+ [m4]="4) Ladelimit des Akkus…"
+ [m5]="5) Tipps zum Spielen unter Linux"
+ [m6]="6) Wiederherstellen"
+ [m7]="7) PC-Informationen"
+ [m8]="8) App installieren (Symbol im App-Menü)"
+ [m0]="0) Beenden"
+ [choose]="Auswahl: "
+ [badchoice]="Diesen Punkt gibt es nicht."
+ [h_game]="Spielmodus"
+ [h_quiet]="Leiser Modus"
+ [setppd]="Energieprofil: %s."
+ [noprof]="Das Profil %s ist auf diesem Computer nicht verfügbar."
+ [setprof]="Laptop-Modus: %s."
+ [setgov]="CPU-Governor: %s."
+ [boost_on]="CPU-Boost an."
+ [boost_off]="CPU-Boost aus — leiser und kühler."
+ [nvset]="Leistungslimit der Grafikkarte: %s W (Standard %s W)."
+ [nvfail]="Leistungslimit der Grafikkarte nicht geändert: %s"
+ [maxmap]="vm.max_map_count = %s — manche Spiele (CS2, DayZ, Hogwarts Legacy) brauchten mehr als vorher."
+ [split]="Split-Lock-Schutz aus — weniger Ruckler in manchen Spielen unter Proton."
+ [fail]="Fehlgeschlagen: %s"
+ [untilreboot]="Gilt bis zum Neustart. Jetzt rückgängig machen — „Wiederherstellen“."
+ [gmtip]="Tipp: installiere GameMode und trag in Steam → Eigenschaften des Spiels → Startoptionen ein: gamemoderun %%command%%"
+ [laptip]="Laptop: spiel am Netz — im Akkubetrieb ist die Leistung stark begrenzt."
+ [done]="Fertig."
+ [gpuask]="Leistungslimit der Grafikkarte in Watt (%s–%s, Standard %s; Enter — abbrechen): "
+ [gpubad]="Gib eine Zahl von %s bis %s ein."
+ [gpucant]="Das Leistungslimit dieser Grafikkarte lässt sich nicht ändern — der Treiber erlaubt es nicht (bei Laptops häufig)."
+ [chask]="Bis zu wie viel Prozent soll der Akku laden? (60 / 80 / 100; Enter — abbrechen): "
+ [chbad]="Gib eine Zahl von 50 bis 100 ein."
+ [chnone]="Der Kernel unterstützt auf diesem Laptop kein Ladelimit — stell es im BIOS oder in der Hersteller-App ein."
+ [chset]="Der Akku lädt bis %s%%."
+ [h_restore]="Wiederherstellen"
+ [nothing]="Die App hat nichts geändert — nichts wiederherzustellen."
+ [back]="Wiederhergestellt: %s → %s."
+ [restored]="Alles ist wieder wie vorher."
+ [h_tips]="Tipps zum Spielen unter Linux"
+ [tip1]="Steam → Einstellungen → Kompatibilität → Proton einschalten: so laufen Windows-Spiele."
+ [tip2]="GameMode: sudo apt install gamemode (Ubuntu, Mint) · sudo dnf install gamemode (Fedora) · sudo pacman -S gamemode (Arch). In Steam: Startoptionen → gamemoderun %%command%%"
+ [tip3]="MangoHud zeigt FPS und Temperaturen im Spiel: mangohud %%command%%"
+ [tip4]="NVIDIA: installiere den Treiber aus den Paketquellen deiner Distribution (Ubuntu — „Zusätzliche Treiber“), nicht von der Website."
+ [tip5]="Laptop: spiel am Netz — im Akkubetrieb ist die Leistung stark begrenzt."
+ [tip6]="Die Einstellungen dieser App gelten bis zum Neustart — danach ist alles von selbst wieder wie vorher."
+ [enter]="Enter drücken…"
+ [h_info]="PC-Informationen"
+ [i_pc]="Computer: %s"
+ [i_cpu]="CPU:      %s"
+ [i_gpu]="GPU:      %s"
+ [i_ram]="Speicher: %s"
+ [i_disk]="Laufwerk: %s"
+ [i_os]="System:   %s"
+ [i_up]="Laufzeit: %s"
+ [i_load]="Jetzt:    %s"
+ [i_net]="Internet: %s"
+ [threads]="%s Threads"
+ [ramused]="%s, %s%% belegt"
+ [ndisks]="Laufwerke: %s"
+ [days]="%s T. %s"
+ [loadline]="CPU %s%% · %s Prozesse · %s Dienste laufen"
+ [loadline2]="CPU %s%% · %s Prozesse"
+ [netline]="seit dem Start: %s empfangen, %s gesendet"
+ [sysdisk]="Laufwerk /: %s von %s belegt (%s)"
+ [unknown]="nicht ermittelbar"
+ [nvsleep]="NVIDIA schläft, um Akku zu sparen — sie wacht auf, wenn ein Spiel sie braucht"
+ [cmon]="Akkuschonung an"
+ [cmset]="Lenovo-Akkuschonung ist an: das Laden stoppt bei etwa 60–80 %% (genau entscheidet der Laptop)."
+ [left]="Manche Einstellungen ließen sich gerade nicht wiederherstellen (ein Dienst läuft nicht oder ein Treiber ist nicht geladen) — sie sind gemerkt; führ „Wiederherstellen“ später erneut aus."
+ [guiroot]="Das App-Fenster läuft ohne sudo: bash game-optimizer-linux.sh — es fragt bei Bedarf nach Rechten. Öffne jetzt das Terminal-Menü."
+ [nodisplay]="Keine grafische Sitzung — öffne das Terminal-Menü."
+ [nogtk]="Das App-Fenster braucht Python und GTK 4. Installieren: %s"
+ [askdeps]="Jetzt installieren? [J/n] "
+ [noguifile]="Datei des App-Fensters nicht gefunden — lade game-optimizer-linux.sh erneut von der Release-Seite herunter."
+ [installed]="Installiert: „Game Optimizer“ ist im App-Menü; im Terminal — game-optimizer."
+ [needdeps]="Das App-Fenster braucht noch Python und GTK 4: %s"
+ [uninstalled]="Aus dem App-Menü und aus /opt/game-optimizer entfernt."
+ [notrestored]="Die App hat Einstellungen geändert und kann sie ohne Passwort nicht wiederherstellen — drück zuerst „Wiederherstellen“ und deinstalliere dann (sonst gehen sie nach einem Neustart zurück, außer Energieprofil und Ladelimit)."
+ [deck]="Steam Deck: %s · %s"
+ [deckcharge]="Wird das Limit zurückgesetzt, stell es auch in den Steam-Deck-Einstellungen ein (Bereich Energie): Steam im Gaming-Modus kann sein eigenes setzen."
+ [h_deck]="Steam Deck"
+ [tipd1]="Gaming-Modus → Taste „…“ → Leistung: Begrenzung von Bildrate und Bildwiederholrate (40 Hz bei LCD, 45 Hz bei OLED — spürbar längere Akkulaufzeit), Leistungslimit (TDP) und FSR."
+ [tipd2]="Die Modi dieser App wirken im Desktop-Modus. Im Gaming-Modus steuert Steam die Energie — stell sie unter Leistung ein."
+ [tipd3]="Änderungen brauchen ein Administratorpasswort: der Benutzer deck hat standardmäßig keins — leg eins in Konsole mit passwd fest."
+ [tipd4]="Die Steam-Deck-Einstellungen haben auch ein Ladelimit (Bereich Energie, in neueren SteamOS-Versionen) — hängt das Deck immer am Netz, nimm 80 %%."
+ [tipd5]="Prüf vor dem Kauf eines Spiels die Steam-Deck-Kompatibilität im Shop (Verifiziert / Spielbar) und die Berichte auf ProtonDB."
+ [installed_user]="In deinem Home-Ordner installiert: „Game Optimizer“ ist im App-Menü; im Terminal — ~/.local/bin/game-optimizer."
+ [nogtk_deck]="Auf dem Steam Deck braucht das App-Fenster GTK 4, das sich nicht installieren lässt (die SteamOS-Systemdateien sind schreibgeschützt) — öffne das Terminal-Menü: alle Funktionen sind dieselben."
+ [usage]="Befehle:
+  (ohne Argumente)   Menü
+  --status           was gerade an ist
+  --game             Spielmodus: maximale Leistung
+  --quiet            leiser Modus: leiser und kühler
+  --gpu-power WATT   Leistungslimit der NVIDIA- oder AMD-Grafikkarte
+  --charge-limit N   den Akku bis N %% laden (50–100)
+  --restore          wiederherstellen
+  --info             PC-Informationen
+  --gui              App-Fenster
+  --menu             Terminal-Menü
+  --install          installieren (Symbol im App-Menü; braucht sudo)
+  --uninstall        deinstallieren (stellt vorher die Einstellungen wieder her)
+  --lang ru|uk|en|de Sprache
+  --version          Version"
 )
 
 LNG=""
 detect_lang() {
   local l="${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}"
-  case "$l" in uk*) LNG=uk ;; ru*) LNG=ru ;; *) LNG=en ;; esac
+  case "$l" in uk*) LNG=uk ;; ru*) LNG=ru ;; de*) LNG=de ;; *) LNG=en ;; esac
 }
 
 msg() {   # msg КЛЮЧ [аргументы] — текст на выбранном языке
@@ -429,6 +559,7 @@ msg() {   # msg КЛЮЧ [аргументы] — текст на выбранн
   case "$LNG" in
     uk) f="${UK[$k]:-}" ;;
     ru) f="${RU[$k]:-}" ;;
+    de) f="${DE[$k]:-}" ;;
     *)  f="${EN[$k]:-}" ;;
   esac
   [ -z "$f" ] && f="${EN[$k]:-$k}"
@@ -804,7 +935,7 @@ tips() {
 # ---------------------------------------------------------------- сведения о компьютере (ничего не меняет, root не нужен)
 human() {   # байты → «1,86 ТБ», «729,7 ГБ»
   awk -v b="$1" -v l="$LNG" 'BEGIN {
-    n = split(l == "en" ? "B KB MB GB TB" : "Б КБ МБ ГБ ТБ", u, " "); i = 1
+    n = split(l == "en" || l == "de" ? "B KB MB GB TB" : "Б КБ МБ ГБ ТБ", u, " "); i = 1
     while (b >= 1024 && i < n) { b /= 1024; i++ }
     s = sprintf(i >= 5 ? "%.2f" : (i >= 4 ? "%.1f" : "%.0f"), b)
     if (l != "en") gsub(/\./, ",", s)
@@ -994,7 +1125,7 @@ run_gui() {   # открывает окно; если не получилось 
     [ -t 0 ] || return 1
     printf '%s' "$(msg askdeps)"
     local a; read -r a || a=n
-    case "$a" in ""|y|Y|д|Д|т|Т|yes|да|так) eval "$cmd" && gui_ok || return 1 ;; *) return 1 ;; esac
+    case "$a" in ""|y|Y|д|Д|т|Т|j|J|yes|да|так|ja) eval "$cmd" && gui_ok || return 1 ;; *) return 1 ;; esac
   fi
   local g; g="$(gui_file)" || { warn noguifile; return 1; }
   GO_ENGINE="$SELF" GO_LANG="$LNG" GO_VERSION="$VERSION" exec python3 "$g"
@@ -1088,7 +1219,7 @@ menu() {
     warn need_root "$SELF"
     printf '%s' "$(msg rerun)"
     local a; read -r a || a=n
-    case "$a" in ""|y|Y|д|Д|т|Т|yes|да|так) exec sudo LANG="${LANG:-}" bash "$SELF" --menu --lang "$LNG" ;; esac
+    case "$a" in ""|y|Y|д|Д|т|Т|j|J|yes|да|так|ja) exec sudo LANG="${LANG:-}" bash "$SELF" --menu --lang "$LNG" ;; esac
   fi
   while true; do
     echo; status; echo
@@ -1122,7 +1253,7 @@ main() {
   local args=("$@") i
   for ((i = 0; i < ${#args[@]}; i++)); do
     if [ "${args[$i]}" = "--lang" ] && [ $((i + 1)) -lt ${#args[@]} ]; then
-      case "${args[$((i + 1))]}" in ru|uk|en) LNG="${args[$((i + 1))]}" ;; esac
+      case "${args[$((i + 1))]}" in ru|uk|en|de) LNG="${args[$((i + 1))]}" ;; esac
     fi
   done
   # без команд: в графическом сеансе без sudo — окно программы, иначе меню в терминале

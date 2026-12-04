@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Download the latest version · Скачать последнюю версию · Завантажити останню версію"
+    url: "https://github.com/hiand22/game-optimizer/releases/latest"
+    about: "Maybe it's already fixed · Может, уже исправлено · Можливо, вже виправлено"

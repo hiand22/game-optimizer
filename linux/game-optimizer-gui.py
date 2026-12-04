@@ -27,8 +27,8 @@ CONF_DIR = os.environ.get("GO_CONFIG_DIR") or os.path.join(os.environ.get("XDG_C
 CONF = os.path.join(CONF_DIR, "settings.conf")
 
 # ------------------------------------------------------------------ язык
-LANGS = ("ru", "uk", "en")
-LANG_NAMES = ("Русский", "Українська", "English")
+LANGS = ("ru", "uk", "en", "de")
+LANG_NAMES = ("Русский", "Українська", "English", "Deutsch")
 
 
 def _conf_get(key):
@@ -61,259 +61,302 @@ def detect_lang():
         if v in LANGS:
             return v
     loc = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "en"
-    return "uk" if loc.startswith("uk") else "ru" if loc.startswith("ru") else "en"
+    return "uk" if loc.startswith("uk") else "ru" if loc.startswith("ru") else "de" if loc.startswith("de") else "en"
 
 
 LANG = detect_lang()
 IDX = LANGS.index(LANG)
 
 TX = {
-    "app": ("Игровой оптимизатор", "Ігровий оптимізатор", "Game Optimizer"),
-    "subtitle": ("Ускорение ПК для игр · Linux", "Прискорення ПК для ігор · Linux", "PC speed-up for games · Linux"),
+    "app": ("Игровой оптимизатор", "Ігровий оптимізатор", "Game Optimizer", "Game Optimizer"),
+    "subtitle": ("Ускорение ПК для игр · Linux", "Прискорення ПК для ігор · Linux", "PC speed-up for games · Linux", "PC-Boost für Spiele · Linux"),
     # разделы
-    "p_home": ("Главное", "Головне", "Home"),
-    "p_mon": ("Мониторинг", "Моніторинг", "Monitoring"),
-    "p_modes": ("Режимы", "Режими", "Modes"),
-    "p_gpu": ("Видеокарта", "Відеокарта", "GPU"),
-    "p_laptop": ("Ноутбук", "Ноутбук", "Laptop"),
-    "p_tips": ("Советы", "Поради", "Tips"),
-    "p_settings": ("Настройки", "Налаштування", "Settings"),
-    "p_deck": ("Steam Deck", "Steam Deck", "Steam Deck"),
-    "deck_os": ("Система: %s", "Система: %s", "System: %s"),
-    "deck_apu": ("Процессор и графика (APU): %s", "Процесор і графіка (APU): %s", "CPU and graphics (APU): %s"),
-    "bat_health": ("Здоровье батареи: %s%% от новой", "Здоров'я батареї: %s%% від нової", "Battery health: %s%% of new"),
-    "fan_rpm": ("Вентилятор: %s об/мин", "Вентилятор: %s об/хв", "Fan: %s RPM"),
-    "deck_tips_t": ("Советы для Steam Deck", "Поради для Steam Deck", "Steam Deck tips"),
+    "p_home": ("Главное", "Головне", "Home", "Start"),
+    "p_mon": ("Мониторинг", "Моніторинг", "Monitoring", "Überwachung"),
+    "p_modes": ("Режимы", "Режими", "Modes", "Modi"),
+    "p_gpu": ("Видеокарта", "Відеокарта", "GPU", "Grafikkarte"),
+    "p_laptop": ("Ноутбук", "Ноутбук", "Laptop", "Laptop"),
+    "p_tips": ("Советы", "Поради", "Tips", "Tipps"),
+    "p_settings": ("Настройки", "Налаштування", "Settings", "Einstellungen"),
+    "p_deck": ("Steam Deck", "Steam Deck", "Steam Deck", "Steam Deck"),
+    "deck_os": ("Система: %s", "Система: %s", "System: %s", "System: %s"),
+    "deck_apu": ("Процессор и графика (APU): %s", "Процесор і графіка (APU): %s", "CPU and graphics (APU): %s", "Prozessor und Grafik (APU): %s"),
+    "bat_health": ("Здоровье батареи: %s%% от новой", "Здоров'я батареї: %s%% від нової", "Battery health: %s%% of new", "Akkuzustand: %s%% vom Neuzustand"),
+    "fan_rpm": ("Вентилятор: %s об/мин", "Вентилятор: %s об/хв", "Fan: %s RPM", "Lüfter: %s U/min"),
+    "deck_tips_t": ("Советы для Steam Deck", "Поради для Steam Deck", "Steam Deck tips", "Tipps für das Steam Deck"),
     "tipd1": ("Режим игры → кнопка «…» → «Производительность»: ограничение FPS и частоты экрана (40 Гц на LCD, 45 Гц на OLED — заметно дольше от батареи), лимит мощности (TDP) и FSR.",
               "Режим гри → кнопка «…» → «Продуктивність»: обмеження FPS і частоти екрана (40 Гц на LCD, 45 Гц на OLED — помітно довше від батареї), ліміт потужності (TDP) і FSR.",
-              "Gaming Mode → «…» button → Performance: frame rate and refresh rate limits (40 Hz on LCD, 45 Hz on OLED — noticeably longer battery life), power limit (TDP) and FSR."),
+              "Gaming Mode → «…» button → Performance: frame rate and refresh rate limits (40 Hz on LCD, 45 Hz on OLED — noticeably longer battery life), power limit (TDP) and FSR.",
+              "Gaming-Modus → Taste „…“ → Leistung: Begrenzung von Bildrate und Bildwiederholrate (40 Hz bei LCD, 45 Hz bei OLED — spürbar längere Akkulaufzeit), Leistungslimit (TDP) und FSR."),
     "tipd2": ("Режимы этой программы действуют в режиме рабочего стола. В режиме игры мощностью управляет Steam — там её задают в «Производительности».",
               "Режими цієї програми діють у режимі робочого столу. У режимі гри потужністю керує Steam — там її задають у «Продуктивності».",
-              "This app's modes work in Desktop Mode. In Gaming Mode Steam controls power — set it under Performance."),
+              "This app's modes work in Desktop Mode. In Gaming Mode Steam controls power — set it under Performance.",
+              "Die Modi dieser App wirken im Desktop-Modus. Im Gaming-Modus steuert Steam die Energie — stell sie unter Leistung ein."),
     "tipd3": ("Для изменений нужен пароль администратора: у пользователя deck его по умолчанию нет — задай его в Konsole командой passwd.",
               "Для змін потрібен пароль адміністратора: у користувача deck його за замовчуванням немає — задай його в Konsole командою passwd.",
-              "Changes need an admin password: the deck user has none by default — set one in Konsole with passwd."),
+              "Changes need an admin password: the deck user has none by default — set one in Konsole with passwd.",
+              "Änderungen brauchen ein Administratorpasswort: der Benutzer deck hat standardmäßig keins — leg eins in Konsole mit passwd fest."),
     "tipd4": ("Лимит заряда есть и в настройках Steam Deck (раздел «Питание», в новых SteamOS) — если приставка всё время на зарядке, ставь 80 %.",
               "Ліміт заряду є й у налаштуваннях Steam Deck (розділ «Живлення», у нових SteamOS) — якщо приставка весь час на зарядці, став 80 %.",
-              "The Steam Deck settings also have a charge limit (Power section, in newer SteamOS) — if the Deck is always plugged in, use 80%."),
+              "The Steam Deck settings also have a charge limit (Power section, in newer SteamOS) — if the Deck is always plugged in, use 80%.",
+              "Die Steam-Deck-Einstellungen haben auch ein Ladelimit (Bereich Energie, in neueren SteamOS-Versionen) — hängt das Deck immer am Netz, nimm 80 %."),
     "tipd5": ("Перед покупкой игры смотри значок совместимости Steam Deck в магазине («Проверено» / «Играбельно») и отзывы на ProtonDB.",
               "Перед купівлею гри дивись значок сумісності Steam Deck у магазині («Перевірено» / «Придатна для гри») і відгуки на ProtonDB.",
-              "Before buying a game, check its Steam Deck compatibility badge in the store (Verified / Playable) and ProtonDB reports."),
+              "Before buying a game, check its Steam Deck compatibility badge in the store (Verified / Playable) and ProtonDB reports.",
+              "Prüf vor dem Kauf eines Spiels die Steam-Deck-Kompatibilität im Shop (Verifiziert / Spielbar) und die Berichte auf ProtonDB."),
     # главное
-    "pc": ("Твой компьютер", "Твій комп'ютер", "Your PC"),
-    "i_model": ("Компьютер", "Комп'ютер", "Computer"),
-    "i_cpu": ("Процессор", "Процесор", "CPU"),
-    "i_gpu": ("Видеокарта", "Відеокарта", "GPU"),
-    "i_ram": ("Память", "Пам'ять", "Memory"),
-    "i_disk": ("Накопители", "Накопичувачі", "Storage"),
-    "i_os": ("Система", "Система", "System"),
-    "i_kernel": ("Ядро", "Ядро", "Kernel"),
-    "i_desktop": ("Рабочий стол", "Робочий стіл", "Desktop"),
-    "i_up": ("Время работы", "Час роботи", "Uptime"),
-    "t_cpu": ("Процессор", "Процесор", "CPU"),
-    "t_gpu": ("Видеокарта", "Відеокарта", "GPU"),
-    "t_ram": ("Память", "Пам'ять", "Memory"),
-    "t_disk": ("Диск /", "Диск /", "Drive /"),
-    "t_net": ("Интернет", "Інтернет", "Internet"),
-    "t_procs": ("Процессы", "Процеси", "Processes"),
-    "t_svcs": ("Службы", "Служби", "Services"),
-    "t_bat": ("Батарея", "Батарея", "Battery"),
-    "running": ("работают", "працюють", "running"),
-    "since_boot": ("с включения", "з увімкнення", "since boot"),
-    "quick": ("Быстрые действия", "Швидкі дії", "Quick actions"),
+    "pc": ("Твой компьютер", "Твій комп'ютер", "Your PC", "Dein PC"),
+    "i_model": ("Компьютер", "Комп'ютер", "Computer", "Computer"),
+    "i_cpu": ("Процессор", "Процесор", "CPU", "Prozessor"),
+    "i_gpu": ("Видеокарта", "Відеокарта", "GPU", "Grafikkarte"),
+    "i_ram": ("Память", "Пам'ять", "Memory", "Speicher"),
+    "i_disk": ("Накопители", "Накопичувачі", "Storage", "Speicherplatz"),
+    "i_os": ("Система", "Система", "System", "System"),
+    "i_kernel": ("Ядро", "Ядро", "Kernel", "Kernel"),
+    "i_desktop": ("Рабочий стол", "Робочий стіл", "Desktop", "Desktop"),
+    "i_up": ("Время работы", "Час роботи", "Uptime", "Laufzeit"),
+    "t_cpu": ("Процессор", "Процесор", "CPU", "Prozessor"),
+    "t_gpu": ("Видеокарта", "Відеокарта", "GPU", "Grafikkarte"),
+    "t_ram": ("Память", "Пам'ять", "Memory", "Speicher"),
+    "t_disk": ("Диск /", "Диск /", "Drive /", "Laufwerk /"),
+    "t_net": ("Интернет", "Інтернет", "Internet", "Internet"),
+    "t_procs": ("Процессы", "Процеси", "Processes", "Prozesse"),
+    "t_svcs": ("Службы", "Служби", "Services", "Dienste"),
+    "t_bat": ("Батарея", "Батарея", "Battery", "Akku"),
+    "running": ("работают", "працюють", "running", "aktiv"),
+    "since_boot": ("с включения", "з увімкнення", "since boot", "seit dem Start"),
+    "quick": ("Быстрые действия", "Швидкі дії", "Quick actions", "Schnellaktionen"),
     "quick_d": ("Linux спросит пароль — это нужно, чтобы менять настройки системы. Всё вернётся кнопкой «Вернуть как было» или само после перезагрузки.",
                 "Linux попросить пароль — це потрібно, щоб змінювати налаштування системи. Усе повернеться кнопкою «Повернути як було» або само після перезавантаження.",
-                "Linux will ask for your password — it's needed to change system settings. «Restore» undoes everything, and a reboot does too."),
-    "b_game": ("Игровой режим", "Ігровий режим", "Gaming mode"),
-    "b_quiet": ("Тихий режим", "Тихий режим", "Quiet mode"),
-    "b_restore": ("Вернуть как было", "Повернути як було", "Restore"),
-    "now": ("Сейчас: %s", "Зараз: %s", "Now: %s"),
-    "changed": ("программа меняла настройки", "програма змінювала налаштування", "the app changed settings"),
-    "nothing_changed": ("настройки как были", "налаштування як були", "settings as they were"),
+                "Linux will ask for your password — it's needed to change system settings. «Restore» undoes everything, and a reboot does too.",
+                "Linux fragt nach deinem Passwort — es wird gebraucht, um Systemeinstellungen zu ändern. „Wiederherstellen“ macht alles rückgängig, ein Neustart ebenfalls."),
+    "b_game": ("Игровой режим", "Ігровий режим", "Gaming mode", "Spielmodus"),
+    "b_quiet": ("Тихий режим", "Тихий режим", "Quiet mode", "Leiser Modus"),
+    "b_restore": ("Вернуть как было", "Повернути як було", "Restore", "Wiederherstellen"),
+    "now": ("Сейчас: %s", "Зараз: %s", "Now: %s", "Jetzt: %s"),
+    "changed": ("программа меняла настройки", "програма змінювала налаштування", "the app changed settings", "die App hat Einstellungen geändert"),
+    "nothing_changed": ("настройки как были", "налаштування як були", "settings as they were", "Einstellungen wie vorher"),
     # мониторинг
-    "load": ("Загрузка", "Навантаження", "Load"),
-    "freq": ("Частота", "Частота", "Clock"),
-    "freq_top": ("Частота (самое быстрое ядро)", "Частота (найшвидше ядро)", "Clock (fastest core)"),
-    "temp": ("Температура", "Температура", "Temperature"),
-    "threads": ("Потоков", "Потоків", "Threads"),
-    "power": ("Мощность", "Потужність", "Power"),
-    "vram": ("Видеопамять", "Відеопам'ять", "VRAM"),
-    "fan": ("Вентилятор", "Вентилятор", "Fan"),
-    "used": ("Занято", "Зайнято", "Used"),
-    "free": ("Свободно", "Вільно", "Free"),
-    "swap": ("Подкачка", "Підкачка", "Swap"),
-    "read": ("Чтение", "Читання", "Read"),
-    "write": ("Запись", "Запис", "Write"),
-    "down": ("Приём", "Прийом", "Download"),
-    "up": ("Отдача", "Віддача", "Upload"),
-    "mem_disk_net": ("Память, диск и сеть", "Пам'ять, диск і мережа", "Memory, disk and network"),
-    "top": ("Кто нагружает компьютер", "Хто навантажує комп'ютер", "What's loading the PC"),
+    "load": ("Загрузка", "Навантаження", "Load", "Auslastung"),
+    "freq": ("Частота", "Частота", "Clock", "Takt"),
+    "freq_top": ("Частота (самое быстрое ядро)", "Частота (найшвидше ядро)", "Clock (fastest core)", "Takt (schnellster Kern)"),
+    "temp": ("Температура", "Температура", "Temperature", "Temperatur"),
+    "threads": ("Потоков", "Потоків", "Threads", "Threads"),
+    "power": ("Мощность", "Потужність", "Power", "Leistung"),
+    "vram": ("Видеопамять", "Відеопам'ять", "VRAM", "Videospeicher"),
+    "fan": ("Вентилятор", "Вентилятор", "Fan", "Lüfter"),
+    "used": ("Занято", "Зайнято", "Used", "Belegt"),
+    "free": ("Свободно", "Вільно", "Free", "Frei"),
+    "swap": ("Подкачка", "Підкачка", "Swap", "Swap"),
+    "read": ("Чтение", "Читання", "Read", "Lesen"),
+    "write": ("Запись", "Запис", "Write", "Schreiben"),
+    "down": ("Приём", "Прийом", "Download", "Empfangen"),
+    "up": ("Отдача", "Віддача", "Upload", "Senden"),
+    "mem_disk_net": ("Память, диск и сеть", "Пам'ять, диск і мережа", "Memory, disk and network", "Speicher, Laufwerk und Netzwerk"),
+    "top": ("Кто нагружает компьютер", "Хто навантажує комп'ютер", "What's loading the PC", "Was den PC belastet"),
     "top_d": ("Процессы с самой большой загрузкой процессора за последние 2 секунды.",
               "Процеси з найбільшим навантаженням процесора за останні 2 секунди.",
-              "Processes with the highest CPU load over the last 2 seconds."),
-    "col_name": ("Программа", "Програма", "Program"),
-    "col_cpu": ("Процессор", "Процесор", "CPU"),
-    "col_ram": ("Память", "Пам'ять", "Memory"),
-    "graph_min": ("за минуту", "за хвилину", "last minute"),
-    "no_gpu_data": ("нет данных", "немає даних", "no data"),
-    "gpu_sleep": ("спит — бережёт батарею", "спить — береже батарею", "asleep — saving battery"),
+              "Processes with the highest CPU load over the last 2 seconds.",
+              "Prozesse mit der höchsten CPU-Last in den letzten 2 Sekunden."),
+    "col_name": ("Программа", "Програма", "Program", "Programm"),
+    "col_cpu": ("Процессор", "Процесор", "CPU", "CPU"),
+    "col_ram": ("Память", "Пам'ять", "Memory", "Speicher"),
+    "graph_min": ("за минуту", "за хвилину", "last minute", "letzte Minute"),
+    "no_gpu_data": ("нет данных", "немає даних", "no data", "keine Daten"),
+    "gpu_sleep": ("спит — бережёт батарею", "спить — береже батарею", "asleep — saving battery", "schläft — spart Akku"),
     # режимы
-    "game_t": ("Игровой режим — максимум производительности", "Ігровий режим — максимум продуктивності", "Gaming mode — maximum performance"),
+    "game_t": ("Игровой режим — максимум производительности", "Ігровий режим — максимум продуктивності", "Gaming mode — maximum performance", "Spielmodus — maximale Leistung"),
     "game_d": ("Профиль питания «производительность», процессор без экономии частоты, CPU Boost включён, видеокарта — на максимальную мощность. "
                "Для игр через Proton: vm.max_map_count как в SteamOS и без split lock mitigation.",
                "Профіль живлення «продуктивність», процесор без економії частоти, CPU Boost увімкнено, відеокарта — на максимальну потужність. "
                "Для ігор через Proton: vm.max_map_count як у SteamOS і без split lock mitigation.",
                "«Performance» power profile, no CPU clock saving, CPU Boost on, the GPU at maximum power. "
-               "For Proton games: vm.max_map_count like SteamOS and no split lock mitigation."),
-    "quiet_t": ("Тихий режим — тише и холоднее", "Тихий режим — тихіше й холодніше", "Quiet mode — quieter and cooler"),
+               "For Proton games: vm.max_map_count like SteamOS and no split lock mitigation.",
+               "Energieprofil „Leistung“, kein Takt-Sparen beim Prozessor, CPU-Boost an, die Grafikkarte mit maximaler Leistung. Für Proton-Spiele: vm.max_map_count wie bei SteamOS und kein Split-Lock-Schutz."),
+    "quiet_t": ("Тихий режим — тише и холоднее", "Тихий режим — тихіше й холодніше", "Quiet mode — quieter and cooler", "Leiser Modus — leiser und kühler"),
     "quiet_d": ("Профиль питания «экономия», CPU Boost выключен, видеокарта — 80 % заводской мощности. Для работы, фильмов и игр попроще — вентиляторы почти не слышно.",
                 "Профіль живлення «економія», CPU Boost вимкнено, відеокарта — 80 % заводської потужності. Для роботи, фільмів і простіших ігор — вентилятори майже не чути.",
-                "«Power saver» profile, CPU Boost off, the GPU at 80% of its default power. For work, films and lighter games — fans are barely audible."),
-    "restore_t": ("Вернуть как было", "Повернути як було", "Restore"),
+                "«Power saver» profile, CPU Boost off, the GPU at 80% of its default power. For work, films and lighter games — fans are barely audible.",
+                "Profil „Energiesparen“, CPU-Boost aus, die Grafikkarte mit 80 % ihrer Standardleistung. Für Arbeit, Filme und leichtere Spiele — die Lüfter sind kaum zu hören."),
+    "restore_t": ("Вернуть как было", "Повернути як було", "Restore", "Wiederherstellen"),
     "restore_d": ("Всё, что меняла программа, — как было до неё. Большая часть возвращается и сама — после перезагрузки.",
                   "Усе, що змінювала програма, — як було до неї. Більша частина повертається й сама — після перезавантаження.",
-                  "Everything the app changed goes back to how it was. Most of it also goes back by itself after a reboot."),
-    "state_t": ("Что сейчас включено", "Що зараз увімкнено", "What's on now"),
-    "s_profile": ("Профиль питания", "Профіль живлення", "Power profile"),
-    "s_gov": ("Режим частоты процессора", "Режим частоти процесора", "CPU governor"),
-    "s_boost": ("CPU Boost", "CPU Boost", "CPU Boost"),
-    "s_gpu": ("Мощность видеокарты", "Потужність відеокарти", "GPU power limit"),
-    "s_maxmap": ("vm.max_map_count", "vm.max_map_count", "vm.max_map_count"),
-    "s_split": ("Split lock mitigation", "Split lock mitigation", "Split lock mitigation"),
-    "on": ("вкл", "увімк", "on"),
-    "off": ("выкл", "вимк", "off"),
-    "none": ("—", "—", "—"),
-    "gm_t": ("GameMode и MangoHud", "GameMode і MangoHud", "GameMode and MangoHud"),
+                  "Everything the app changed goes back to how it was. Most of it also goes back by itself after a reboot.",
+                  "Alles, was die App geändert hat, wird wieder wie vorher. Das meiste geht auch nach einem Neustart von selbst zurück."),
+    "state_t": ("Что сейчас включено", "Що зараз увімкнено", "What's on now", "Was gerade an ist"),
+    "s_profile": ("Профиль питания", "Профіль живлення", "Power profile", "Energieprofil"),
+    "s_gov": ("Режим частоты процессора", "Режим частоти процесора", "CPU governor", "CPU-Governor"),
+    "s_boost": ("CPU Boost", "CPU Boost", "CPU Boost", "CPU-Boost"),
+    "s_gpu": ("Мощность видеокарты", "Потужність відеокарти", "GPU power limit", "Leistungslimit der Grafikkarte"),
+    "s_maxmap": ("vm.max_map_count", "vm.max_map_count", "vm.max_map_count", "vm.max_map_count"),
+    "s_split": ("Split lock mitigation", "Split lock mitigation", "Split lock mitigation", "Split-Lock-Schutz"),
+    "on": ("вкл", "увімк", "on", "an"),
+    "off": ("выкл", "вимк", "off", "aus"),
+    "none": ("—", "—", "—", "—"),
+    "gm_t": ("GameMode и MangoHud", "GameMode і MangoHud", "GameMode and MangoHud", "GameMode und MangoHud"),
     "gm_on": ("GameMode установлен. В Steam: свойства игры → параметры запуска: gamemoderun %command%",
               "GameMode встановлено. У Steam: властивості гри → параметри запуску: gamemoderun %command%",
-              "GameMode is installed. In Steam: game properties → launch options: gamemoderun %command%"),
+              "GameMode is installed. In Steam: game properties → launch options: gamemoderun %command%",
+              "GameMode ist installiert. In Steam: Eigenschaften des Spiels → Startoptionen: gamemoderun %command%"),
     "gm_off": ("GameMode не установлен — он поднимает частоты на время игры. Установить: %s",
                "GameMode не встановлено — він піднімає частоти на час гри. Встановити: %s",
-               "GameMode isn't installed — it raises clocks while you play. Install: %s"),
+               "GameMode isn't installed — it raises clocks while you play. Install: %s",
+               "GameMode ist nicht installiert — es erhöht den Takt, während du spielst. Installieren: %s"),
     "mh_on": ("MangoHud установлен: mangohud %command% — FPS и температуры прямо в игре.",
               "MangoHud встановлено: mangohud %command% — FPS і температури просто в грі.",
-              "MangoHud is installed: mangohud %command% — FPS and temperatures right in the game."),
+              "MangoHud is installed: mangohud %command% — FPS and temperatures right in the game.",
+              "MangoHud ist installiert: mangohud %command% — FPS und Temperaturen direkt im Spiel."),
     "mh_off": ("MangoHud показывает FPS и температуры в игре. Установить: %s",
                "MangoHud показує FPS і температури в грі. Встановити: %s",
-               "MangoHud shows FPS and temperatures in games. Install: %s"),
+               "MangoHud shows FPS and temperatures in games. Install: %s",
+               "MangoHud zeigt FPS und Temperaturen in Spielen. Installieren: %s"),
     # видеокарта
-    "gpu_t": ("Мощность видеокарты", "Потужність відеокарти", "GPU power limit"),
+    "gpu_t": ("Мощность видеокарты", "Потужність відеокарти", "GPU power limit", "Leistungslimit der Grafikkarte"),
     "gpu_d": ("Меньше мощность — тише и холоднее, но меньше FPS. Больше — наоборот. Действует до перезагрузки.",
               "Менша потужність — тихіше й холодніше, але менше FPS. Більша — навпаки. Діє до перезавантаження.",
-              "Lower power — quieter and cooler but fewer FPS. Higher — the opposite. Lasts until reboot."),
-    "gpu_now": ("Сейчас %s Вт · заводская %s Вт · можно %s–%s Вт", "Зараз %s Вт · заводська %s Вт · можна %s–%s Вт", "Now %s W · default %s W · allowed %s–%s W"),
-    "apply": ("Применить", "Застосувати", "Apply"),
-    "default": ("Заводская", "Заводська", "Default"),
+              "Lower power — quieter and cooler but fewer FPS. Higher — the opposite. Lasts until reboot.",
+              "Weniger Leistung — leiser und kühler, aber weniger FPS. Mehr — umgekehrt. Gilt bis zum Neustart."),
+    "gpu_now": ("Сейчас %s Вт · заводская %s Вт · можно %s–%s Вт", "Зараз %s Вт · заводська %s Вт · можна %s–%s Вт", "Now %s W · default %s W · allowed %s–%s W", "Jetzt %s W · Standard %s W · erlaubt %s–%s W"),
+    "apply": ("Применить", "Застосувати", "Apply", "Anwenden"),
+    "default": ("Заводская", "Заводська", "Default", "Standard"),
     "gpu_cant": ("Мощность этой видеокарты менять нельзя — драйвер не даёт (на ноутбуках так бывает).",
                  "Потужність цієї відеокарти змінювати не можна — драйвер не дозволяє (на ноутбуках так буває).",
-                 "This GPU's power limit can't be changed — the driver doesn't allow it (common on laptops)."),
+                 "This GPU's power limit can't be changed — the driver doesn't allow it (common on laptops).",
+                 "Das Leistungslimit dieser Grafikkarte lässt sich nicht ändern — der Treiber erlaubt es nicht (bei Laptops häufig)."),
     "gpu_none": ("Видеокарта NVIDIA или AMD не найдена (или не установлен её драйвер).",
                  "Відеокарту NVIDIA або AMD не знайдено (або не встановлено її драйвер).",
-                 "No NVIDIA or AMD GPU found (or its driver isn't installed)."),
+                 "No NVIDIA or AMD GPU found (or its driver isn't installed).",
+                 "Keine NVIDIA- oder AMD-Grafikkarte gefunden (oder ihr Treiber ist nicht installiert)."),
     "gpu_other": ("Мощность этой видеокарты Linux менять не даёт (так у Intel и встроенной графики). Мониторинг и советы работают.",
                   "Потужність цієї відеокарти Linux змінювати не дає (так в Intel і вбудованої графіки). Моніторинг і поради працюють.",
-                  "Linux doesn't allow changing this GPU's power (Intel and integrated graphics). Monitoring and tips still work."),
+                  "Linux doesn't allow changing this GPU's power (Intel and integrated graphics). Monitoring and tips still work.",
+                  "Linux erlaubt nicht, die Leistung dieser Grafikkarte zu ändern (Intel und integrierte Grafik). Überwachung und Tipps funktionieren trotzdem."),
     "gpu_sleep_d": ("Дискретная NVIDIA спит, чтобы беречь батарею. Она проснётся, когда игра её позовёт; настройки мощности — когда проснётся.",
                     "Дискретна NVIDIA спить, щоб берегти батарею. Вона прокинеться, коли гра її покличе; налаштування потужності — коли прокинеться.",
-                    "The dedicated NVIDIA GPU is asleep to save battery. It wakes when a game needs it; power settings are available then."),
-    "drv_t": ("Драйвер", "Драйвер", "Driver"),
+                    "The dedicated NVIDIA GPU is asleep to save battery. It wakes when a game needs it; power settings are available then.",
+                    "Die dedizierte NVIDIA-Grafikkarte schläft, um Akku zu sparen. Sie wacht auf, wenn ein Spiel sie braucht; dann sind die Leistungseinstellungen verfügbar."),
+    "drv_t": ("Драйвер", "Драйвер", "Driver", "Treiber"),
     "drv_nv": ("NVIDIA: ставь драйвер из репозитория дистрибутива (Ubuntu — «Дополнительные драйверы»), а не с сайта.",
                "NVIDIA: став драйвер із репозиторію дистрибутива (Ubuntu — «Додаткові драйвери»), а не з сайту.",
-               "NVIDIA: install the driver from your distro's repository (Ubuntu — «Additional Drivers»), not from the website."),
+               "NVIDIA: install the driver from your distro's repository (Ubuntu — «Additional Drivers»), not from the website.",
+               "NVIDIA: installiere den Treiber aus den Paketquellen deiner Distribution (Ubuntu — „Zusätzliche Treiber“), nicht von der Website."),
     "drv_amd": ("AMD: драйвер amdgpu уже в ядре Linux, для игр нужен свежий Mesa — обновляй систему.",
                 "AMD: драйвер amdgpu вже в ядрі Linux, для ігор потрібен свіжий Mesa — оновлюй систему.",
-                "AMD: the amdgpu driver is already in the Linux kernel; games need a recent Mesa — keep the system updated."),
+                "AMD: the amdgpu driver is already in the Linux kernel; games need a recent Mesa — keep the system updated.",
+                "AMD: der Treiber amdgpu ist schon im Linux-Kernel; Spiele brauchen ein aktuelles Mesa — halte das System aktuell."),
     # ноутбук
-    "bat_t": ("Батарея", "Батарея", "Battery"),
-    "bat_line": ("%s%% · %s", "%s%% · %s", "%s%% · %s"),
-    "st_Charging": ("заряжается", "заряджається", "charging"),
-    "st_Discharging": ("от батареи", "від батареї", "on battery"),
-    "st_Full": ("заряжена", "заряджена", "full"),
-    "st_Not charging": ("не заряжается", "не заряджається", "not charging"),
-    "draw": ("Потребление: %s Вт", "Споживання: %s Вт", "Power draw: %s W"),
-    "lim_t": ("Лимит заряда", "Ліміт заряду", "Charge limit"),
+    "bat_t": ("Батарея", "Батарея", "Battery", "Akku"),
+    "bat_line": ("%s%% · %s", "%s%% · %s", "%s%% · %s", "%s%% · %s"),
+    "st_Charging": ("заряжается", "заряджається", "charging", "lädt"),
+    "st_Discharging": ("от батареи", "від батареї", "on battery", "im Akkubetrieb"),
+    "st_Full": ("заряжена", "заряджена", "full", "voll"),
+    "st_Not charging": ("не заряжается", "не заряджається", "not charging", "lädt nicht"),
+    "draw": ("Потребление: %s Вт", "Споживання: %s Вт", "Power draw: %s W", "Leistungsaufnahme: %s W"),
+    "lim_t": ("Лимит заряда", "Ліміт заряду", "Charge limit", "Ladelimit"),
     "lim_d": ("Батарея живёт дольше, если не держать её всё время на 100 %. Для ноутбука, который почти всегда от сети, — 80 % или 60 %.",
               "Батарея живе довше, якщо не тримати її весь час на 100 %. Для ноутбука, що майже завжди від мережі, — 80 % або 60 %.",
-              "The battery lasts longer if it isn't kept at 100% all the time. For a laptop that's almost always plugged in — 80% or 60%."),
-    "lim_now": ("Сейчас: заряд до %s%%", "Зараз: заряд до %s%%", "Now: charge up to %s%%"),
-    "cm_t": ("Сбережение батареи Lenovo", "Збереження батареї Lenovo", "Lenovo battery conservation"),
+              "The battery lasts longer if it isn't kept at 100% all the time. For a laptop that's almost always plugged in — 80% or 60%.",
+              "Der Akku hält länger, wenn er nicht ständig auf 100 % gehalten wird. Für einen Laptop, der fast immer am Netz hängt — 80 % oder 60 %."),
+    "lim_now": ("Сейчас: заряд до %s%%", "Зараз: заряд до %s%%", "Now: charge up to %s%%", "Jetzt: Laden bis %s%%"),
+    "cm_t": ("Сбережение батареи Lenovo", "Збереження батареї Lenovo", "Lenovo battery conservation", "Lenovo-Akkuschonung"),
     "cm_d": ("Ноутбук перестаёт заряжаться примерно на 60–80 % (точно решает сам ноутбук).",
              "Ноутбук перестає заряджатися приблизно на 60–80 % (точно вирішує сам ноутбук).",
-             "The laptop stops charging at about 60–80% (the laptop decides exactly)."),
+             "The laptop stops charging at about 60–80% (the laptop decides exactly).",
+             "Der Laptop hört bei etwa 60–80 % auf zu laden (genau entscheidet der Laptop)."),
     "lim_none": ("Ядро Linux не умеет ограничивать заряд на этом ноутбуке — это настраивается в BIOS или фирменной программе.",
                  "Ядро Linux не вміє обмежувати заряд на цьому ноутбуці — це налаштовується в BIOS або фірмовій програмі.",
-                 "The Linux kernel can't limit charging on this laptop — set it in BIOS or the vendor app."),
+                 "The Linux kernel can't limit charging on this laptop — set it in BIOS or the vendor app.",
+                 "Der Linux-Kernel kann das Laden auf diesem Laptop nicht begrenzen — stell es im BIOS oder in der Hersteller-App ein."),
     "lap_tip": ("Играй от сети: от батареи видеокарта и процессор работают заметно медленнее.",
                 "Грай від мережі: від батареї відеокарта й процесор працюють помітно повільніше.",
-                "Play plugged in: on battery the GPU and CPU run noticeably slower."),
+                "Play plugged in: on battery the GPU and CPU run noticeably slower.",
+                "Spiel am Netz: im Akkubetrieb laufen Grafikkarte und Prozessor spürbar langsamer."),
     # советы
-    "tips_t": ("Советы для игр на Linux", "Поради для ігор на Linux", "Tips for gaming on Linux"),
+    "tips_t": ("Советы для игр на Linux", "Поради для ігор на Linux", "Tips for gaming on Linux", "Tipps zum Spielen unter Linux"),
     "tip1": ("Steam → Настройки → Совместимость → включи Proton: так запускаются игры для Windows.",
              "Steam → Налаштування → Сумісність → увімкни Proton: так запускаються ігри для Windows.",
-             "Steam → Settings → Compatibility → enable Proton: that's how Windows games run."),
+             "Steam → Settings → Compatibility → enable Proton: that's how Windows games run.",
+             "Steam → Einstellungen → Kompatibilität → Proton einschalten: so laufen Windows-Spiele."),
     "tip2": ("GameMode поднимает частоты на время игры. В Steam: параметры запуска → gamemoderun %command%",
              "GameMode піднімає частоти на час гри. У Steam: параметри запуску → gamemoderun %command%",
-             "GameMode raises clocks while you play. In Steam: launch options → gamemoderun %command%"),
+             "GameMode raises clocks while you play. In Steam: launch options → gamemoderun %command%",
+             "GameMode erhöht den Takt, während du spielst. In Steam: Startoptionen → gamemoderun %command%"),
     "tip3": ("MangoHud показывает FPS и температуры в игре: mangohud %command%",
              "MangoHud показує FPS і температури в грі: mangohud %command%",
-             "MangoHud shows FPS and temperatures in games: mangohud %command%"),
+             "MangoHud shows FPS and temperatures in games: mangohud %command%",
+             "MangoHud zeigt FPS und Temperaturen in Spielen: mangohud %command%"),
     "tip4": ("ProtonDB (protondb.com) — как идёт игра на Linux и какие параметры запуска ей помогают.",
              "ProtonDB (protondb.com) — як іде гра на Linux і які параметри запуску їй допомагають.",
-             "ProtonDB (protondb.com) — how a game runs on Linux and which launch options help."),
+             "ProtonDB (protondb.com) — how a game runs on Linux and which launch options help.",
+             "ProtonDB (protondb.com) — wie ein Spiel unter Linux läuft und welche Startoptionen helfen."),
     "tip5": ("Игры с античитом (часть онлайн-шутеров) на Linux могут не запускаться — проверь на areweanticheatyet.com.",
              "Ігри з античитом (частина онлайн-шутерів) на Linux можуть не запускатися — перевір на areweanticheatyet.com.",
-             "Games with anti-cheat (some online shooters) may not start on Linux — check areweanticheatyet.com."),
+             "Games with anti-cheat (some online shooters) may not start on Linux — check areweanticheatyet.com.",
+             "Spiele mit Anti-Cheat (manche Online-Shooter) starten unter Linux eventuell nicht — prüf areweanticheatyet.com."),
     "tip6": ("Настройки этой программы действуют до перезагрузки — после неё всё возвращается само (кроме профиля питания и лимита заряда).",
              "Налаштування цієї програми діють до перезавантаження — після нього все повертається саме (крім профілю живлення й ліміту заряду).",
-             "This app's settings last until reboot — then everything goes back by itself (except the power profile and charge limit)."),
+             "This app's settings last until reboot — then everything goes back by itself (except the power profile and charge limit).",
+             "Die Einstellungen dieser App gelten bis zum Neustart — danach ist alles von selbst wieder wie vorher (außer Energieprofil und Ladelimit)."),
     # настройки
-    "lang_t": ("Язык", "Мова", "Language"),
-    "lang_d": ("После выбора окно откроется заново.", "Після вибору вікно відкриється заново.", "The window reopens after you choose."),
-    "inst_t": ("Установка", "Встановлення", "Installation"),
+    "lang_t": ("Язык", "Мова", "Language", "Sprache"),
+    "lang_d": ("После выбора окно откроется заново.", "Після вибору вікно відкриється заново.", "The window reopens after you choose.", "Nach der Auswahl öffnet sich das Fenster neu."),
+    "inst_t": ("Установка", "Встановлення", "Installation", "Installation"),
     "inst_d": ("Значок «Игровой оптимизатор» в меню приложений и команда game-optimizer в терминале. Ставится в твою папку — пароль не нужен (на Steam Deck — только так).",
                "Значок «Ігровий оптимізатор» у меню застосунків і команда game-optimizer у терміналі. Ставиться у твою папку — пароль не потрібен (на Steam Deck — лише так).",
-               "A «Game Optimizer» icon in the app menu and a game-optimizer command in the terminal. Installs into your home folder — no password needed (the only way on Steam Deck)."),
-    "inst_b": ("Установить", "Встановити", "Install"),
-    "uninst_b": ("Удалить программу", "Видалити програму", "Uninstall"),
-    "inst_yes": ("Программа установлена.", "Програму встановлено.", "The app is installed."),
+               "A «Game Optimizer» icon in the app menu and a game-optimizer command in the terminal. Installs into your home folder — no password needed (the only way on Steam Deck).",
+               "Ein Symbol „Game Optimizer“ im App-Menü und der Befehl game-optimizer im Terminal. Wird in deinen Home-Ordner installiert — kein Passwort nötig (auf dem Steam Deck der einzige Weg)."),
+    "inst_b": ("Установить", "Встановити", "Install", "Installieren"),
+    "uninst_b": ("Удалить программу", "Видалити програму", "Uninstall", "Deinstallieren"),
+    "inst_yes": ("Программа установлена.", "Програму встановлено.", "The app is installed.", "Die App ist installiert."),
     "uninst_q": ("Удалить «Игровой оптимизатор»? Перед удалением он вернёт настройки, которые менял.",
                  "Видалити «Ігровий оптимізатор»? Перед видаленням він поверне налаштування, які змінював.",
-                 "Uninstall Game Optimizer? It restores the settings it changed first."),
-    "upd_t": ("Обновления", "Оновлення", "Updates"),
-    "upd_d": ("Версия %s. Новые версии выходят на GitHub.", "Версія %s. Нові версії виходять на GitHub.", "Version %s. New versions are published on GitHub."),
-    "upd_b": ("Проверить обновления", "Перевірити оновлення", "Check for updates"),
-    "upd_checking": ("Проверяю…", "Перевіряю…", "Checking…"),
+                 "Uninstall Game Optimizer? It restores the settings it changed first.",
+                 "Game Optimizer deinstallieren? Vorher stellt die App die geänderten Einstellungen wieder her."),
+    "upd_t": ("Обновления", "Оновлення", "Updates", "Updates"),
+    "upd_d": ("Версия %s. Новые версии выходят на GitHub.", "Версія %s. Нові версії виходять на GitHub.", "Version %s. New versions are published on GitHub.", "Version %s. Neue Versionen erscheinen auf GitHub."),
+    "upd_b": ("Проверить обновления", "Перевірити оновлення", "Check for updates", "Nach Updates suchen"),
+    "upd_checking": ("Проверяю…", "Перевіряю…", "Checking…", "Prüfe…"),
     "upd_new": ("Вышла версия %s — скачай её со страницы выпуска и запусти «Установить» ещё раз.",
                 "Вийшла версія %s — завантаж її зі сторінки випуску й запусти «Встановити» ще раз.",
-                "Version %s is out — download it from the release page and run «Install» again."),
-    "upd_latest": ("Это последняя версия.", "Це остання версія.", "This is the latest version."),
-    "upd_fail": ("Не получилось проверить: %s", "Не вдалося перевірити: %s", "Couldn't check: %s"),
-    "open_page": ("Открыть страницу выпуска", "Відкрити сторінку випуску", "Open the release page"),
-    "report_t": ("Сообщить о проблеме", "Повідомити про проблему", "Report a problem"),
-    "report_d": ("Что-то не работает? Напиши разработчику на GitHub — приложи, что показано в «Результате».",
-                 "Щось не працює? Напиши розробнику на GitHub — додай, що показано в «Результаті».",
-                 "Something doesn't work? Write to the developer on GitHub — include what «Result» shows."),
-    "report_b": ("Открыть GitHub", "Відкрити GitHub", "Open GitHub"),
+                "Version %s is out — download it from the release page and run «Install» again.",
+                "Version %s ist erschienen — lade sie von der Release-Seite herunter und führ „Installieren“ erneut aus."),
+    "upd_latest": ("Это последняя версия.", "Це остання версія.", "This is the latest version.", "Das ist die neueste Version."),
+    "upd_fail": ("Не получилось проверить: %s", "Не вдалося перевірити: %s", "Couldn't check: %s", "Prüfung fehlgeschlagen: %s"),
+    "open_page": ("Открыть страницу выпуска", "Відкрити сторінку випуску", "Open the release page", "Release-Seite öffnen"),
+    "report_t": ("Сообщить о проблеме", "Повідомити про проблему", "Report a problem", "Problem melden"),
+    "report_d": ("Что-то не работает? Откроется форма на GitHub — версия, система и железо уже заполнены. Опиши, что случилось, и вставь текст из «Результата».",
+                 "Щось не працює? Відкриється форма на GitHub — версія, система й залізо вже заповнені. Опиши, що сталося, і встав текст із «Результату».",
+                 "Something doesn't work? A GitHub form opens with the version, system and hardware already filled in. Describe what happened and paste the text from «Result».",
+                 "Etwas geht nicht? Ein GitHub-Formular öffnet sich, in dem Version, System und Hardware schon ausgefüllt sind. Beschreib, was passiert ist, und füg den Text aus „Ergebnis“ ein."),
+    "report_b": ("Сообщить…", "Повідомити…", "Report…", "Melden…"),
+    "about_t": ("О программе", "Про програму", "About", "Über die App"),
+    "about_d": ("Бесплатная программа с открытым исходным кодом, лицензия GPL-3.0. Её можно свободно использовать, изучать и менять. Изменённую версию можно выкладывать только тоже с открытым кодом и под той же лицензией. © 2026 hiand22.",
+                "Безкоштовна програма з відкритим вихідним кодом, ліцензія GPL-3.0. Її можна вільно використовувати, вивчати й змінювати. Змінену версію можна викладати лише теж із відкритим кодом і під тією ж ліцензією. © 2026 hiand22.",
+                "A free, open-source app under the GPL-3.0 license. You're free to use, study and change it. A modified version may only be published as open source under the same license. © 2026 hiand22.",
+                "Eine kostenlose Open-Source-App unter der Lizenz GPL-3.0. Du darfst sie frei nutzen, untersuchen und verändern. Eine veränderte Version darf nur ebenfalls quelloffen und unter derselben Lizenz veröffentlicht werden. © 2026 hiand22."),
+    "about_b": ("Открыть на GitHub", "Відкрити на GitHub", "Open on GitHub", "Auf GitHub öffnen"),
     # результат и действия
-    "result": ("Результат", "Результат", "Result"),
-    "working": ("Выполняю… Linux может спросить пароль.", "Виконую… Linux може попросити пароль.", "Working… Linux may ask for your password."),
-    "cancelled": ("Пароль не введён — ничего не изменено.", "Пароль не введено — нічого не змінено.", "No password entered — nothing changed."),
+    "result": ("Результат", "Результат", "Result", "Ergebnis"),
+    "working": ("Выполняю… Linux может спросить пароль.", "Виконую… Linux може попросити пароль.", "Working… Linux may ask for your password.", "Läuft… Linux fragt eventuell nach deinem Passwort."),
+    "cancelled": ("Пароль не введён — ничего не изменено.", "Пароль не введено — нічого не змінено.", "No password entered — nothing changed.", "Kein Passwort eingegeben — nichts geändert."),
     "denied": ("Нет прав: пароль не подошёл или у пользователя нет прав администратора.",
                "Немає прав: пароль не підійшов або в користувача немає прав адміністратора.",
-               "Not allowed: wrong password, or this user has no admin rights."),
+               "Not allowed: wrong password, or this user has no admin rights.",
+               "Nicht erlaubt: falsches Passwort, oder dieser Benutzer hat keine Administratorrechte."),
     "no_pkexec": ("Нет pkexec (polkit) — окно не может спросить пароль. Установи пакет polkit или запусти в терминале: sudo bash %s",
                   "Немає pkexec (polkit) — вікно не може спитати пароль. Встанови пакет polkit або запусти в терміналі: sudo bash %s",
-                  "No pkexec (polkit) — the window can't ask for a password. Install polkit or run in a terminal: sudo bash %s"),
-    "failed": ("Не получилось: %s", "Не вдалося: %s", "Failed: %s"),
-    "unknown": ("не удалось узнать", "не вдалося дізнатися", "unknown"),
-    "days": ("%s дн %s", "%s дн %s", "%s d %s"),
-    "ndisks": ("дисков: %s", "дисків: %s", "drives: %s"),
-    "threads_n": ("%s потоков", "%s потоків", "%s threads"),
+                  "No pkexec (polkit) — the window can't ask for a password. Install polkit or run in a terminal: sudo bash %s",
+                  "Kein pkexec (polkit) — das Fenster kann nicht nach einem Passwort fragen. Installiere polkit oder führ im Terminal aus: sudo bash %s"),
+    "failed": ("Не получилось: %s", "Не вдалося: %s", "Failed: %s", "Fehlgeschlagen: %s"),
+    "unknown": ("не удалось узнать", "не вдалося дізнатися", "unknown", "unbekannt"),
+    "days": ("%s дн %s", "%s дн %s", "%s d %s", "%s T. %s"),
+    "ndisks": ("дисков: %s", "дисків: %s", "drives: %s", "Laufwerke: %s"),
+    "threads_n": ("%s потоков", "%s потоків", "%s threads", "%s Threads"),
 }
 
 
 def t(key, *a):
-    s = TX.get(key, (key, key, key))[IDX]
+    s = TX.get(key, (key,) * len(LANGS))[IDX]
     return s % a if a else s
 
 
@@ -344,7 +387,7 @@ def fmt(x, digits=1):
     return s if LANG == "en" else s.replace(".", ",")
 
 
-UNITS = {"en": ("B", "KB", "MB", "GB", "TB"), "ru": ("Б", "КБ", "МБ", "ГБ", "ТБ"), "uk": ("Б", "КБ", "МБ", "ГБ", "ТБ")}
+UNITS = {"en": ("B", "KB", "MB", "GB", "TB"), "de": ("B", "KB", "MB", "GB", "TB"), "ru": ("Б", "КБ", "МБ", "ГБ", "ТБ"), "uk": ("Б", "КБ", "МБ", "ГБ", "ТБ")}
 
 
 def human(b):
@@ -360,8 +403,8 @@ def human(b):
 def speed(bps):
     u = UNITS[LANG]
     if bps >= 1048576:
-        return fmt(bps / 1048576, 2) + " " + u[2] + "/" + ("s" if LANG == "en" else "с")
-    return fmt(bps / 1024, 0) + " " + u[1] + "/" + ("s" if LANG == "en" else "с")
+        return fmt(bps / 1048576, 2) + " " + u[2] + "/" + ("s" if LANG in ("en", "de") else "с")
+    return fmt(bps / 1024, 0) + " " + u[1] + "/" + ("s" if LANG in ("en", "de") else "с")
 
 
 def uptime_text():
@@ -889,6 +932,15 @@ def version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v or "0")[:4])
 
 
+def issue_url(gpu=""):
+    """Форма «Ошибка» на GitHub (.github/ISSUE_TEMPLATE/bug_report.yml): версия, система и железо уже заполнены."""
+    from urllib.parse import quote
+    deck = deck_model()
+    hw = " · ".join(x for x in (gpu or "", cpu_name() or "", deck or ("laptop" if battery_dir() else "desktop")) if x)
+    return ("https://github.com/%s/issues/new?template=bug_report.yml&title=%s&version=%s&system=%s&hardware=%s" %
+            (REPO, quote("[Bug] %s (Linux): " % VERSION), quote(VERSION), quote("Steam Deck (SteamOS)" if deck else "Linux"), quote(hw)))
+
+
 def latest_release():
     req = urllib.request.Request("https://api.github.com/repos/%s/releases/latest" % REPO, headers={"User-Agent": "game-optimizer-linux", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=15) as r:
@@ -906,9 +958,12 @@ def selftest():
 
     for k, v in TX.items():
         n = [s.count("%s") for s in v]
-        if len(v) != 3 or not all(v) or len(set(n)) != 1:
-            check(False, "text %s: 3 languages, same %%s" % k)
-    check(True, "texts: %d keys in 3 languages" % len(TX))
+        if len(v) != len(LANGS) or not all(v) or len(set(n)) != 1:
+            check(False, "text %s: %d languages, same %%s" % (k, len(LANGS)))
+    check(True, "texts: %d keys in %d languages" % (len(TX), len(LANGS)))
+    u = issue_url("NVIDIA GeForce RTX 5070")
+    check(u.startswith("https://github.com/%s/issues/new?template=bug_report.yml&" % REPO) and "&version=" in u and "&system=Linux&" in u and "RTX%205070" in u,
+          "report opens the GitHub bug form: " + u)
     check(version_tuple("1.8") > version_tuple("1.7.93") and version_tuple("v1.10") > version_tuple("1.9.5"), "version compare")
     check(pc_model() != t("unknown"), "pc model: " + pc_model())
     check(cpu_name() != t("unknown"), "cpu: " + cpu_name())
@@ -1463,9 +1518,13 @@ def run_gui(shots_dir=None):
             c.append(row)
             c.append(self.upd_label)
             pg.append(c)
-            c = card(t("report_t"), t("report_d"))
-            c.append(button(t("report_b"), lambda: open_uri("https://github.com/%s/issues" % REPO)))
-            pg.append(c)
+            for title, desc, cap, url in ((t("report_t"), t("report_d"), t("report_b"), lambda: issue_url(self.kv.get("gpu_name") or other_gpu_name())),
+                                          (t("about_t"), t("about_d"), t("about_b"), lambda: "https://github.com/%s" % REPO)):
+                c = card(title, desc)
+                b = button(cap, lambda url=url: open_uri(url()))
+                b.set_halign(Gtk.Align.START)
+                c.append(b)
+                pg.append(c)
             return pg
 
         def on_lang(self, dd, _):
@@ -1585,13 +1644,13 @@ def run_gui(shots_dir=None):
             if kv.get("boost"):
                 parts.append("Boost " + onoff(kv.get("boost")))
             if kv.get("gpu") in ("nvidia", "amd") and kv.get("gpu_cur"):
-                parts.append("%s %s" % (t("p_gpu"), kv.get("gpu_cur")) + (" W" if LANG == "en" else " Вт"))
+                parts.append("%s %s" % (t("p_gpu"), kv.get("gpu_cur")) + (" W" if LANG in ("en", "de") else " Вт"))
             parts.append(t("changed") if kv.get("changed") == "1" else t("nothing_changed"))
             self.now_label.set_label(t("now", " · ".join(parts)))
             # «Режимы» — что включено
             pairs = [(t("s_profile"), prof), (t("s_gov"), kv.get("governor") or t("none")), (t("s_boost"), onoff(kv.get("boost")))]
             if kv.get("gpu") in ("nvidia", "amd"):
-                pairs.append((t("s_gpu"), "%s / %s" % (kv.get("gpu_cur", "?"), kv.get("gpu_max", "?")) + (" W" if LANG == "en" else " Вт")))
+                pairs.append((t("s_gpu"), "%s / %s" % (kv.get("gpu_cur", "?"), kv.get("gpu_max", "?")) + (" W" if LANG in ("en", "de") else " Вт")))
             if kv.get("maxmap"):
                 pairs.append((t("s_maxmap"), kv["maxmap"]))
             if kv.get("splitlock"):
@@ -1662,12 +1721,12 @@ def run_gui(shots_dir=None):
             except Exception as e:      # не роняем окно из-за одного датчика
                 print("sample:", e, file=sys.stderr)
                 return True
-            W = " W" if LANG == "en" else " Вт"
+            W = " W" if LANG in ("en", "de") else " Вт"
             pct = lambda v: "—" if v is None else fmt(v, 0) + "%"
             # плитки «Главного»
             self.info["i_up"].set_label(s["uptime"])
             self.info["i_gpu"].set_label(s.get("gpu_name") or (t("gpu_sleep") if s.get("gpu_kind") == "sleep" else self.kv.get("gpu_name") or "—"))
-            self.tiles["t_cpu"].set(pct(s["cpu"]), (fmt(s["freq"], 2) + (" GHz" if LANG == "en" else " ГГц")) if s["freq"] else "")
+            self.tiles["t_cpu"].set(pct(s["cpu"]), (fmt(s["freq"], 2) + (" GHz" if LANG in ("en", "de") else " ГГц")) if s["freq"] else "")
             gk = s.get("gpu_kind")
             self.tiles["t_gpu"].set(pct(s.get("gpu_util")) if gk in ("nvidia", "amd") else (t("gpu_sleep") if gk == "sleep" else "—"),
                                     (fmt(s["gpu_temp"], 0) + " °C") if s.get("gpu_temp") else "")
@@ -1684,9 +1743,9 @@ def run_gui(shots_dir=None):
             # «Мониторинг»
             head, big, det, g = self.mon["cpu"]
             head.set_label(cpu_name_short())
-            big.set_label(pct(s["cpu"]) + ("   ·   " + fmt(s["freq"], 2) + (" GHz" if LANG == "en" else " ГГц") if s["freq"] else "") +
+            big.set_label(pct(s["cpu"]) + ("   ·   " + fmt(s["freq"], 2) + (" GHz" if LANG in ("en", "de") else " ГГц") if s["freq"] else "") +
                           ("   ·   " + fmt(s["ctemp"], 0) + " °C" if s["ctemp"] else ""))
-            self.set_details(det, [(t("threads"), str(os.cpu_count() or "?")), (t("freq_top"), (fmt(s["freq"], 2) + (" GHz" if LANG == "en" else " ГГц")) if s["freq"] else "—"),
+            self.set_details(det, [(t("threads"), str(os.cpu_count() or "?")), (t("freq_top"), (fmt(s["freq"], 2) + (" GHz" if LANG in ("en", "de") else " ГГц")) if s["freq"] else "—"),
                                    (t("temp"), fmt(s["ctemp"], 0) + " °C" if s["ctemp"] else "—")])
             g.w.queue_draw()
             head, big, det, g = self.mon["gpu"]
@@ -1698,7 +1757,7 @@ def run_gui(shots_dir=None):
                 if s.get("gpu_vram") is not None:
                     pairs.append((t("vram"), "%s / %s" % (human(s["gpu_vram"]), human(s.get("gpu_vram_total") or 0))))
                 if s.get("gpu_clock"):
-                    pairs.append((t("freq"), fmt(s["gpu_clock"], 0) + (" MHz" if LANG == "en" else " МГц")))
+                    pairs.append((t("freq"), fmt(s["gpu_clock"], 0) + (" MHz" if LANG in ("en", "de") else " МГц")))
                 if s.get("gpu_fan") is not None:
                     pairs.append((t("fan"), fmt(s["gpu_fan"], 0) + "%"))
                 if s.get("gpu_limit"):

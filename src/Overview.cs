@@ -247,12 +247,12 @@ namespace VrOptimizer
     class InfoCard : Control
     {
         public string Icon, Label, Value = "—";
-        public Control Right;
+        public Control RightControl;
 
         public InfoCard(string icon, string label, Control right = null)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Icon = icon; Label = label; Right = right;
+            Icon = icon; Label = label; RightControl = right;
             BackColor = Theme.Card;
             if (right != null) { right.BackColor = Theme.Card; Controls.Add(right); }
         }
@@ -262,7 +262,7 @@ namespace VrOptimizer
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (Right != null) Right.Location = new Point(Width - Right.Width - Ui.Px(10), (Height - Right.Height) / 2);
+            if (RightControl != null) RightControl.Location = new Point(Width - RightControl.Width - Ui.Px(10), (Height - RightControl.Height) / 2);
         }
 
         public int LabelWidth = 0;   // общий отступ значения в сетке — чтобы значения стояли ровным столбиком
@@ -277,7 +277,7 @@ namespace VrOptimizer
             int lw = LabelWidth > 0 ? LabelWidth : TextRenderer.MeasureText(Lang.T(Label), Theme.Semibold).Width + Ui.Px(16);
             TextRenderer.DrawText(g, Lang.T(Label), Theme.Semibold, new Rectangle(x, 0, lw, Height), Theme.Text, Theme.Card,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-            int vr = Width - Ui.Px(14) - (Right != null ? Right.Width + Ui.Px(10) : 0);
+            int vr = Width - Ui.Px(14) - (RightControl != null ? RightControl.Width + Ui.Px(10) : 0);
             TextRenderer.DrawText(g, Lang.T(Value), Theme.Body, new Rectangle(x + lw, 0, Math.Max(0, vr - x - lw), Height), Theme.TextSecondary, Theme.Card,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }

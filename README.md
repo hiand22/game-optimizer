@@ -4,9 +4,15 @@
 
 A Windows app that gets your PC ready for games and VR (Meta Quest Link, Air Link, Virtual Desktop, SteamVR): it finds what slows games down, speeds up the system, shows temperatures and load, and overclocks and cools the graphics card. Everything the app changes can be undone with one button.
 
-App languages: Russian, Ukrainian, English. A Linux version is included.
+App languages: English, German, Ukrainian, Russian. A Linux version is included.
 
 **[⬇ Download for Windows](https://github.com/hiand22/game-optimizer/releases/latest/download/GameOptimizer-Setup.exe)** · [All files of the latest version](https://github.com/hiand22/game-optimizer/releases/latest)
+
+| Home | VR |
+|---|---|
+| ![Home: a summary of the PC and live tiles](docs/screenshots/windows-home.png) | ![VR: the headset, SteamVR presets and OpenXR](docs/screenshots/windows-vr.png) |
+| **After-game report** | **Linux** |
+| ![After-game report: temperatures, load and what held the game back](docs/screenshots/windows-game-report.png) | ![The Linux app window on Ubuntu](docs/screenshots/linux-home.png) |
 
 ## Installing on Windows
 
@@ -23,7 +29,7 @@ After that the app updates itself: when a new version is out, «New version avai
 
 ## Installing on Linux
 
-An app with a window (Python + GTK 4) — the same sections as on Windows; without a desktop it opens a menu in the terminal. The language follows the system: Russian, Ukrainian or English.
+An app with a window (Python + GTK 4) — the same sections as on Windows; without a desktop it opens a menu in the terminal. The language follows the system: English, German, Ukrainian or Russian.
 
 ```bash
 curl -LO https://github.com/hiand22/game-optimizer/releases/latest/download/game-optimizer-linux.sh
@@ -53,7 +59,7 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 | **Overclock and cooling** | «Silent», «Balanced», «Turbo» and «Manual» modes: GPU power and fan curve, auto or slider overclocking, CPU boost and frequency cap. Voltage is never touched; a reboot resets the overclock. |
 | **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
 | **VR** | Your headset (Quest, Index, Vive, Pico and more): picture, specs, connection, what SteamVR and Meta Horizon Link know. Ready-made SteamVR presets for your headset and GPU, an OpenXR switch, VR app and network checks. |
-| **Settings** | Updates, appearance («Windows 11» or «Linux» style, window transparency, any button color), icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «Report a problem». |
+| **Settings** | Updates, appearance («Windows 11» or «Linux» style, window transparency, any button color), icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «Report a problem» (opens a GitHub form with the version and hardware filled in), «About» (license). |
 
 ## Security
 
@@ -72,4 +78,12 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 ```
 
 - Self-test: `GameOptimizer.exe --selftest result.txt`; the Linux script on a fake system: `bash linux/test-linux.sh`.
-- New version: bump `src/version.txt`, describe changes in `src/whatsnew.txt` (translations in `src/whatsnew.uk.txt` and `src/whatsnew.en.txt`) and run `src\publish.ps1`. It builds the app, signs it, checks the signature, pushes the code and creates the GitHub release.
+- New version: bump `src/version.txt`, describe changes in `src/whatsnew.txt` (translations in `src/whatsnew.uk.txt`, `src/whatsnew.en.txt` and `src/whatsnew.de.txt`) and run `src\publish.ps1`. It builds the app, signs it, checks the signature, pushes the code and creates the GitHub release.
+
+## Feedback
+
+Found a bug or have an idea? [Open an issue](https://github.com/hiand22/game-optimizer/issues/new/choose) — there are forms for bugs and ideas. In the app, «Settings» → «Report a problem» fills in the version and hardware for you.
+
+## License
+
+[GPL-3.0](LICENSE) © 2026 hiand22. You may use, study, change and share the app; a modified version may only be published as open source under the same license.

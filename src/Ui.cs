@@ -926,16 +926,36 @@ namespace VrOptimizer
 
         string UpdBase { get { return "Установлена версия " + BuildInfo.Version + " от " + Updater.BuildDate + "."; } }
 
-        // «Что нового» из описания выпуска на GitHub
+        // «Что нового» из описания выпуска на GitHub — раздел на языке программы (release-notes.ps1):
+        // «What's new» / «Was ist neu» / «Що змінилося» / «Что нового». Нет такого — английский, затем русский.
         static List<string> WhatsNewLines(string notes)
+        {
+            string mine = Lang.Code == "en" ? "What's new" : Lang.Code == "de" ? "Was ist neu" : Lang.Code == "uk" ? "Що змінилося" : "нового";
+            foreach (var marker in new[] { mine, "What's new", "нового" })
+            {
+                var res = WhatsNewSection(notes, marker);
+                if (res.Count > 0) return res;
+            }
+            return new List<string>();
+        }
+
+        // Для самопроверки: строки «Что нового» для языка code (через « | »)
+        public static string WhatsNewLinesForTest(string notes, string code)
+        {
+            string old = Lang.Code;
+            try { Lang.UseForTest(code); return string.Join(" | ", WhatsNewLines(notes)); }
+            finally { Lang.UseForTest(old); }
+        }
+        static List<string> WhatsNewSection(string notes, string marker)
         {
             var res = new List<string>();
             bool inNew = false;
             foreach (var raw in (notes ?? "").Replace("\r", "").Split('\n'))
             {
                 string t = raw.Trim();
-                if (t.StartsWith("#")) { inNew = t.IndexOf("нового", StringComparison.OrdinalIgnoreCase) >= 0; continue; }
+                if (t.StartsWith("#")) { inNew = t.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0; continue; }
                 if (t.StartsWith("SHA256")) break;
+                if (t.StartsWith("<")) continue;   // <details>, <summary> — разметка свёрнутых блоков
                 if (inNew && t.Length > 0) res.Add(t.TrimStart('-', '*', ' '));
             }
             return res;
@@ -1470,7 +1490,11 @@ namespace VrOptimizer
                 new SettingRow(Glyph.Bug, "Сообщить о проблеме",
                     "Что-то не работает или выдаёт ошибку? Отправь отчёт разработчику — перед отправкой покажу, что в нём. Личных данных там нет.",
                     Btn("Сообщить…", false, OpenReport)),
-                new SettingRow(Glyph.Info, "Перевод", "Основной интерфейс переведён. Подробные отчёты в «Результате» и подсказки к настройкам NVIDIA пока частично на русском — переведу в следующих версиях.", null)
+                new SettingRow(Glyph.Info, "Перевод", "Основной интерфейс переведён. Подробные отчёты в «Результате» и подсказки к настройкам NVIDIA пока частично на русском — переведу в следующих версиях.", null),
+                // Лицензия GPL-3.0 (файл LICENSE в репозитории) и ссылка на исходный код
+                new SettingRow(Glyph.List, "О программе",
+                    "Бесплатная программа с открытым исходным кодом, лицензия GPL-3.0. Её можно свободно использовать, изучать и менять. Изменённую версию можно выкладывать только тоже с открытым кодом и под той же лицензией. © 2026 hiand22.",
+                    Btn("Открыть на GitHub", false, delegate { Util.OpenUrl("https://github.com/" + Updater.Repo); }))
             }).ToArray();
             SetUpdateRow(null);
         }
@@ -2540,7 +2564,8 @@ namespace VrOptimizer
                 {
                     var log = new StringBuilder();
                     log.AppendLine(key + ": vscroll=" + stack.VerticalScroll.Visible + " min=" + stack.AutoScrollMinSize + " client=" + stack.ClientSize + " pos=" + stack.AutoScrollPosition + " firstTop=" + stack.Controls[0].Top);
-                    stack.AutoScrollPosition = new Point(0, Ui.Px(700));
+                    // «Настройки» — до самого низа (там «О программе»), остальные — на 700
+                    stack.AutoScrollPosition = new Point(0, key == "settings" ? 100000 : Ui.Px(700));
                     log.AppendLine("  after set: pos=" + stack.AutoScrollPosition + " firstTop=" + stack.Controls[0].Top);
                     content.PerformLayout();
                     Application.DoEvents();
