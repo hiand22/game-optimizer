@@ -1,7 +1,3 @@
-﻿German language (Deutsch): the whole Windows and Linux app, the installer and the update notes. On German Windows the app opens in German right away.
-A simpler «Home»: «Your PC» in one card, a mode switch (Silent / Balanced / Turbo), the sections and the PC check summary. The live tiles are in «Monitoring».
-«Result» appears only when it has something to show — you can collapse or clear it.
-New «What's new» window: news and every update in detail. It opens by itself after an update and from «Settings».
-A custom button color is picked in the app's own color window instead of the standard Windows palette.
-Privacy: the installer shows the privacy policy, and you tick a box to confirm you've read it. «Settings» → «About» has the GPL-3.0 license, the privacy policy and a link to the source code.
-«Report a problem» opens a ready GitHub form: version, system and hardware are already filled in.
+﻿«Before gaming» moved into «Game profiles» — one item fewer in the menu.
+«Ready to play?» — a check in a couple of seconds: battery, free memory and space on the drives with games, downloads and Windows updates, GPU temperature. Changes nothing.
+«Keyboard and mouse for games» — the «Sticky Keys» window from 5 Shift presses no longer throws you out of the game, and mouse acceleration is turned off. Undo with «Restore».

@@ -577,6 +577,7 @@ namespace VrOptimizer
             if (p.Contains("..")) return false;
             if (OverrideDir != null && p.Equals(@"HKCU:\Software\VR-Optimizer-SelfTest", StringComparison.OrdinalIgnoreCase)) return true;   // самопроверка
             if (AllowedKeys.Any(a => a.Equals(p, StringComparison.OrdinalIgnoreCase))) return true;
+            if (InputTweaks.IsOwnValue(p, e.Name)) return true;   // «Клавиатура и мышь для игр»: только свои значения
             if (p.Equals(OpenXr.KeyPath, StringComparison.OrdinalIgnoreCase))   // только на настоящий файл OpenXR из известных мест
                 return e.Name == "ActiveRuntime" && (!e.Existed || OpenXr.IsKnownRuntime(e.Value as string));
             if (p.StartsWith(StorePrefix, StringComparison.OrdinalIgnoreCase)) return e.Name == "State";

@@ -197,6 +197,7 @@ namespace VrOptimizer
                 else keep.Add(r);
             }
             b.Registry = keep;
+            if (groups.Contains(InputTweaks.Group)) InputTweaks.ApplyFromRegistry();   // клавиатура и мышь — сразу, без выхода из Windows
 
             // Настройки драйвера NVIDIA
             var nvSel = b.Nvidia.Where(n => groups.Contains(n.Group)).ToList();

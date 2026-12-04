@@ -1,7 +1,3 @@
-﻿Deutsche Sprache: die ganze App für Windows und Linux, das Setup und die Update-Hinweise. Ist Windows auf Deutsch, startet die App sofort auf Deutsch.
-Einfachere »Start«-Seite: »Dein PC« in einer Karte, ein Modus-Schalter (Leise / Ausgewogen / Turbo), die Bereiche und das Ergebnis des PC-Checks. Die Live-Kacheln sind unter »Überwachung«.
-»Ergebnis« erscheint nur, wenn es etwas anzuzeigen gibt — du kannst es einklappen oder leeren.
-Neues Fenster »Was ist neu«: Neuigkeiten und alle Updates im Detail. Es öffnet sich nach einem Update von selbst und über die »Einstellungen«.
-Eine eigene Knopffarbe wählst du jetzt im eigenen Farbfenster der App statt in der Standardpalette von Windows.
-Datenschutz: das Setup zeigt die Datenschutzerklärung, die du lesen und per Häkchen bestätigen musst. Unter »Einstellungen« → »Über die App« gibt es die Lizenz GPL-3.0, den Datenschutz und einen Link zum Quellcode.
-»Problem melden« öffnet ein fertiges GitHub-Formular: Version, System und Hardware sind schon ausgefüllt.
+﻿»Vor dem Spielen« ist in die »Spielprofile« umgezogen — ein Menüpunkt weniger.
+»Bereit zum Spielen?« — Check in wenigen Sekunden: Akku, freier Speicher und Platz auf den Laufwerken mit Spielen, Downloads und Windows-Updates, Grafikkarten-Temperatur. Ändert nichts.
+»Tastatur und Maus für Spiele« — das Fenster »Einrastfunktion« nach 5× Umschalt wirft dich nicht mehr aus dem Spiel, und die Mausbeschleunigung wird ausgeschaltet. Rückgängig mit »Wiederherstellen«.

@@ -756,7 +756,6 @@ namespace VrOptimizer
             AddNav(side, Glyph.Home, "Главное", "home");
             AddNav(side, Glyph.Chart, "Мониторинг", "monitor");
             AddNav(side, Glyph.Speed, "Ускорение", "boost");
-            AddNav(side, Glyph.Game, "Перед игрой", "prep");
             AddNav(side, Glyph.List, "Профили игр", "profiles");
             AddNav(side, Glyph.Memory, "Память", "memory");
             if (GpuVendor.ShowNvidia) AddNav(side, Glyph.Display, "NVIDIA", "nvidia");   // у кого какая видеокарта — тот раздел и видно
@@ -1147,7 +1146,7 @@ namespace VrOptimizer
             t.Start();
         }
 
-        bool ResultShown { get { return currentPage != "monitor" && currentPage != "profiles" && rtb.TextLength > 0 && resultPage == currentPage; } }
+        bool ResultShown { get { return currentPage != "monitor" && rtb.TextLength > 0 && resultPage == currentPage; } }
 
         void UpdateFoldText()
         {
@@ -1347,7 +1346,6 @@ namespace VrOptimizer
             hub = new TileGrid();
             AddTile("monitor", Glyph.Chart, "Мониторинг", "Температуры и загрузка в реальном времени");
             AddTile("boost", Glyph.Speed, "Ускорение", "Питание, игровой режим, запись Xbox");
-            AddTile("prep", Glyph.Game, "Перед игрой", "Закрыть лишнее и ускорить VR");
             AddTile("profiles", Glyph.List, "Профили игр", "Настройки под каждую игру");
             AddTile("memory", Glyph.Memory, "Память", "Автозагрузка, фоновые службы, частота ОЗУ");
             if (GpuVendor.ShowNvidia) AddTile("nvidia", Glyph.Display, "NVIDIA", "Настройки драйвера и DLSS");
@@ -1416,12 +1414,15 @@ namespace VrOptimizer
                     Btn("Выбрать, что очистить…", false, StartCleanup))
             };
 
-            pageTitles["prep"] = "Перед игрой";
-            pages["prep"] = new Control[] {
-                new SettingRow(Glyph.Game, "Закрыть лишнее перед игрой",
-                    "Выбираешь программы, которые закрыть, — освободятся память и процессор. VR-программы, если запущены, получат высокий приоритет.",
-                    Btn("Выбрать программы…", true, StartGamePrep))
-            };
+            // «Перед игрой» — теперь вверху «Профилей игр» (см. ProfilesPage)
+            prepLabel = new SectionLabel("Перед игрой");
+            prepRow = new SettingRow(Glyph.Apps, "Закрыть лишнее перед игрой",
+                "Выбираешь программы, которые закрыть, — освободятся память и процессор. VR-программы, если запущены, получат высокий приоритет.",
+                Btn("Выбрать программы…", false, StartGamePrep));
+            readyRow = new SettingRow(Glyph.Refresh, "Готов к игре?",
+                "Быстрая проверка за пару секунд: батарея, свободная память и место на диске, загрузки и обновления, температура видеокарты. Ничего не меняет.",
+                Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); GameReady.Run(foundGames); }); RefreshInputRow(); }));
+            inputRow = new SettingRow(Glyph.Game, InputTweaks.Title, "…", Btn("Настроить", false, StartInputTweaks));
 
             pageTitles["vr"] = "VR";
             pages["vr"] = BuildVrRows().Concat(new Control[] {
@@ -1664,13 +1665,6 @@ namespace VrOptimizer
                 catch { }
                 try
                 {
-                    var apps = Info.GetHeavyApps(true, 0).Where(a => !Info.ProtectedNames.Contains(a.Name, StringComparer.OrdinalIgnoreCase)).ToList();
-                    put("prep", apps.Count > 0 ? "Сейчас открыто программ: " + apps.Count + ", занимают " + Util.FormatSize(apps.Sum(a => a.MB)) : "Лишних программ не открыто",
-                        Theme.TextSecondary);
-                }
-                catch { }
-                try
-                {
                     BeginInvoke(new Action(delegate
                     {
                         hubSlowBusy = false;
@@ -1726,9 +1720,36 @@ namespace VrOptimizer
             if (currentPage == "home") RefreshHubLive();
         }
 
+        SectionLabel prepLabel;
+        SettingRow prepRow, readyRow, inputRow;
+
+        void RefreshInputRow()
+        {
+            if (inputRow == null) return;
+            string d;
+            try { d = "Окно «Залипание клавиш» от 5 нажатий Shift выкидывает из игры, а ускорение мыши мешает целиться. " + InputTweaks.Status(); }
+            catch { d = "Окно «Залипание клавиш» от 5 нажатий Shift выкидывает из игры, а ускорение мыши мешает целиться."; }
+            if (inputRow.Description != d) { inputRow.Description = d; inputRow.Invalidate(); }
+        }
+
+        void StartInputTweaks()
+        {
+            bool hot = false, acc = false;
+            try { hot = InputTweaks.HotkeysOn; acc = InputTweaks.AccelOn; } catch { }
+            if (!hot && !acc) { ShowMsg("Уже настроено: окна залипания клавиш не всплывают, ускорения мыши нет."); return; }
+            var items = new List<string>();
+            if (hot) items.Add("•  окна «Залипание клавиш» (Shift ×5) и похожие перестанут всплывать посреди игры");
+            if (acc) items.Add("•  ускорение мыши («повышенная точность указателя») — выключить: прицел двигается ровно");
+            if (!AskYesNo("Будет изменено:\n\n" + string.Join("\n", items) + "\n\nВсё можно вернуть в «Настройках» → «Вернуть как было».\n\nПродолжить?")) return;
+            Busy(delegate { ClearOut(); InputTweaks.Apply(); });
+            RefreshInputRow();
+            if (currentPage == "profiles") content.PerformLayout();
+        }
+
         Control[] ProfilesPage()
         {
-            var list = new List<Control> { pcRow, autoRow, sessionRow, histRow, gamesRow };
+            RefreshInputRow();
+            var list = new List<Control> { pcRow, autoRow, sessionRow, histRow, prepLabel, prepRow, readyRow, inputRow, gamesRow };
             if (foundGames == null) return list.ToArray();
             if (shownGames != foundGames)
             {
@@ -2607,7 +2628,7 @@ namespace VrOptimizer
             Show();
             Application.DoEvents();
             GamesReady(Profiles.FindGames(), Profiles.GetTier(), false);
-            var shotKeys = new List<string> { "home", "monitor", "boost", "prep", "profiles", "memory", "oc", "vr", "settings" };
+            var shotKeys = new List<string> { "home", "monitor", "boost", "profiles", "memory", "oc", "vr", "settings" };
             if (GpuVendor.ShowNvidia) shotKeys.Insert(shotKeys.IndexOf("oc"), "nvidia");
             if (GpuVendor.IsAmd) shotKeys.Insert(shotKeys.IndexOf("oc"), "amd");
             if (Laptop.IsLaptop) shotKeys.Insert(shotKeys.IndexOf("oc") + 1, "laptop");

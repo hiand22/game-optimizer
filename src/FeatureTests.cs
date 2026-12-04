@@ -65,6 +65,32 @@ namespace VrOptimizer
                 var rt = ColorPickerDialog.FromHsv(hh, ss, vv);
                 check(back.ToArgb() == Color.Black.ToArgb() && System.Drawing.ColorTranslator.ToHtml(rt) == "#2EC27E", "color HSV round trip: " + System.Drawing.ColorTranslator.ToHtml(rt));
 
+                // --- 1.8.13: «Готов к игре?» (только чтение) и «Клавиатура и мышь» (откат только своих значений)
+                check(Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Control Panel\Mouse", Name = "MouseSpeed" }) &&
+                      Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Control Panel\Accessibility\StickyKeys", Name = "Flags" }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Control Panel\Mouse", Name = "MouseSensitivity" }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Control Panel\Accessibility\StickyKeys", Name = "Other" }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Control Panel\Desktop", Name = "Flags" }),
+                      "input tweaks: restore allows only own values");
+                sb.AppendLine("input now: " + InputTweaks.Status());
+                var ready = new List<string>();
+                var oldSink = Log.Sink;
+                Log.Sink = delegate(string text, string kind) { ready.Add(kind + ": " + text); };
+                try { GameReady.Run(null); }
+                finally { Log.Sink = oldSink; }
+                check(ready.Count >= 3 && ready[0] == "head: Готов к игре?" && (ready.Last().StartsWith("ok: Готов к игре!") || ready.Last().StartsWith("info: Замечаний:")),
+                      "game ready check: " + ready.Count + " lines");
+                foreach (var l in ready) sb.AppendLine("    " + l);
+                string oldLang3 = Lang.Code;
+                try
+                {
+                    Lang.UseForTest("de");
+                    foreach (var l in ready) { int c = l.IndexOf(": "); sb.AppendLine("    de: " + Lang.T(l.Substring(c + 2))); }
+                    string mem = Lang.T(string.Format("Свободной памяти мало: {0:0.0} ГБ из {1:0.0}. Закрой лишнее — кнопка «Выбрать программы…» выше.", 2.4, 31.6));
+                    check(mem.StartsWith("Wenig freier Speicher:") && mem.Contains("„Apps auswählen…“"), "ready check text in German: " + mem);
+                }
+                finally { Lang.UseForTest(oldLang3); }
+
                 // --- значок
                 var i16 = AppIcon.Load(16); var i0 = AppIcon.Load(0);
                 check(i16 != null && i16.Width == 16 && i0 != null, "app icon from resource: 16px=" + (i16 != null ? i16.Width.ToString() : "null") + " all=" + (i0 != null));
