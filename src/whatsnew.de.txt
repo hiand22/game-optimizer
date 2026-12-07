@@ -1,3 +1,5 @@
 ﻿»Vor dem Spielen« ist in die »Spielprofile« umgezogen — ein Menüpunkt weniger.
 »Bereit zum Spielen?« — Check in wenigen Sekunden: Akku, freier Speicher und Platz auf den Laufwerken mit Spielen, Downloads und Windows-Updates, Grafikkarten-Temperatur. Ändert nichts.
 »Tastatur und Maus für Spiele« — das Fenster »Einrastfunktion« nach 5× Umschalt wirft dich nicht mehr aus dem Spiel, und die Mausbeschleunigung wird ausgeschaltet. Rückgängig mit »Wiederherstellen«.
+Der Energiesparplan der App heißt jetzt »Game Optimizer« (in der Sprache der App) statt »VR Optimizer«; überzählige Kopien alter Versionen werden automatisch gelöscht.
+Beta-Funktionen (in den »Einstellungen« einschalten): »DLSS-Check für ein Spiel« — ob es DLSS 5 offiziell oder nur über Fan-Mods hat und welche DLSS-Dateien darin liegen; kann das neueste DLSS-Modell über den NVIDIA-Treiber einschalten.

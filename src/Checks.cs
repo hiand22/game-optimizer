@@ -162,7 +162,7 @@ namespace VrOptimizer
             string planLabel = string.IsNullOrEmpty(planName) ? planGuid : planName;
             bool fast = planGuid == Power.Ultimate || planGuid == Power.High
                         || (!string.IsNullOrEmpty(bk.PowerPlanNew) && planGuid == bk.PowerPlanNew)
-                        || Regex.IsMatch(planName ?? "", "VR Optimizer|Ultimate|High perf|Максимальн|Высокая производ|Висока продуктив", RegexOptions.IgnoreCase);
+                        || Power.IsHigh(planGuid, planName);
             if (fast) Log.Ok("Схема питания «" + planLabel + "» — работает на максимум.");
             else
             {

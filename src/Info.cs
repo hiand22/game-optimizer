@@ -343,7 +343,12 @@ namespace VrOptimizer
         public const string Ultimate = "e9a42b02-d5df-448d-aa00-03f14749eb61";
         public const string High = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
         public const string Balanced = "381b4222-f694-41f0-9685-ff5bb260df2e";
-        public const string PlanName = "VR Optimizer";
+        // Своя схема питания: название и описание — на языке программы. Прежние названия тоже свои:
+        // «VR Optimizer» — так программа называлась раньше; по ним находим и переименовываем старые схемы.
+        public static readonly string[] OwnNames = { "VR Optimizer", "Игровой оптимизатор", "Ігровий оптимізатор", "Game Optimizer" };
+        public static string PlanName { get { return Lang.T("Игровой оптимизатор"); } }
+        public static string PlanDescription { get { return Lang.T("Максимум производительности для игр и VR. Создано программой «Игровой оптимизатор»."); } }
+        public static bool IsOwnName(string name) { return OwnNames.Any(x => string.Equals((name ?? "").Trim(), x, StringComparison.OrdinalIgnoreCase)); }
 
         // Что ставим в 0: USB (выборочная приостановка), Wi-Fi (энергосбережение), PCI Express (управление питанием)
         public static readonly string[][] Tweaks = {
@@ -392,19 +397,73 @@ namespace VrOptimizer
             return null;
         }
 
-        // Все схемы «VR Optimizer», что есть в Windows (бывает несколько: старые версии, потерянная резервная копия)
-        public static List<string> OwnPlans() { return ParseOwnPlans(Util.Run("powercfg.exe", "/list")); }
+        // Все схемы питания: GUID и название. Через WMI — названия по-русски/по-украински читаются без искажений;
+        // нет WMI — из «powercfg /list».
+        public static List<KeyValuePair<string, string>> AllPlans()
+        {
+            var r = new List<KeyValuePair<string, string>>();
+            try
+            {
+                foreach (var p in Util.Wmi(@"root\cimv2\power", "SELECT InstanceID, ElementName FROM Win32_PowerPlan"))
+                {
+                    string g = Util.Guid(Util.S(Util.P(p, "InstanceID")));
+                    if (g != null && !r.Any(x => x.Key == g)) r.Add(new KeyValuePair<string, string>(g, Util.S(Util.P(p, "ElementName"))));
+                }
+            }
+            catch { }
+            if (r.Count == 0)
+                foreach (Match m in Regex.Matches(Util.Run("powercfg.exe", "/list"), @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+\(([^)\r\n]*)\)"))
+                {
+                    string g = m.Groups[1].Value.ToLowerInvariant();
+                    if (!r.Any(x => x.Key == g)) r.Add(new KeyValuePair<string, string>(g, m.Groups[2].Value));
+                }
+            return r;
+        }
+
+        // Все свои схемы, что есть в Windows (бывает несколько: старые версии, потерянная резервная копия)
+        public static List<string> OwnPlans() { return AllPlans().Where(p => IsOwnName(p.Value)).Select(p => p.Key).ToList(); }
 
         public static List<string> ParseOwnPlans(string list)
         {
             var r = new List<string>();
             foreach (Match m in Regex.Matches(list ?? "",
-                @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+\(" + Regex.Escape(PlanName) + @"\)"))
+                @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+\(([^)\r\n]*)\)"))
             {
                 string g = m.Groups[1].Value.ToLowerInvariant();
-                if (!r.Contains(g)) r.Add(g);
+                if (IsOwnName(m.Groups[2].Value) && !r.Contains(g)) r.Add(g);
             }
             return r;
+        }
+
+        // При запуске: своя схема — одна и с понятным названием на языке программы. Лишние копии (их оставляли
+        // старые версии) удаляются; включённую схему не трогаем. Возвращает, что сделано, или null.
+        public static string Tidy(Backup b)
+        {
+            var plans = AllPlans().Where(p => IsOwnName(p.Value)).ToList();
+            if (plans.Count == 0) return null;
+            string active = (ActiveGuid() ?? "").ToLowerInvariant();
+            string saved = (b.PowerPlanNew ?? "").ToLowerInvariant();
+            string keep = plans.Any(p => p.Key == active) ? active : plans.Any(p => p.Key == saved) ? saved : plans[0].Key;
+            int removed = 0;
+            foreach (var p in plans)
+            {
+                if (p.Key == keep || p.Key == active) continue;
+                Util.Run("powercfg.exe", "/delete " + p.Key);
+                if (!Exists(p.Key)) removed++;
+            }
+            bool renamed = false;
+            var kp = plans.First(p => p.Key == keep);
+            if (kp.Value != PlanName)
+            {
+                Util.Run("powercfg.exe", "/changename " + keep + " \"" + PlanName + "\" \"" + PlanDescription + "\"");
+                renamed = AllPlans().Any(p => p.Key == keep && p.Value == PlanName);
+            }
+            // копия для «Вернуть как было» должна указывать на оставшуюся схему
+            if (saved != keep && (saved.Length == 0 || !Exists(saved))) { b.PowerPlanNew = keep; b.Save(); }
+            var notes = new List<string>();
+            if (renamed) notes.Add(string.Format("Схема питания теперь называется «{0}».", PlanName));
+            if (removed > 0) notes.Add(string.Format("Удалены лишние копии схемы питания: {0}.", removed));
+            return notes.Count > 0 ? string.Join(" ", notes) : null;
         }
 
         // Схема «на максимум»: своя, «Максимальная» или «Высокая производительность» (по GUID или по названию)
@@ -412,7 +471,7 @@ namespace VrOptimizer
         {
             if (string.IsNullOrEmpty(guid)) return false;
             if (guid.Equals(High, StringComparison.OrdinalIgnoreCase) || guid.Equals(Ultimate, StringComparison.OrdinalIgnoreCase)) return true;
-            return Regex.IsMatch(name ?? "", "VR Optimizer|Ultimate|High perf|Максимальн|Высокая производ|Висока продуктив", RegexOptions.IgnoreCase);
+            return IsOwnName(name) || Regex.IsMatch(name ?? "", "Ultimate|High perf|Максимальн|Высокая производ|Висока продуктив|Höchstleistung|Ultimative Leistung", RegexOptions.IgnoreCase);
         }
 
         public static bool Enable(Backup b, bool laptop)
@@ -439,7 +498,7 @@ namespace VrOptimizer
                     if (g != null && g != tpl && Exists(g)) { guid = g; break; }
                 }
                 if (guid == null) return false;
-                Util.Run("powercfg.exe", "/changename " + guid + " \"" + PlanName + "\" \"Max performance for VR games. Created by VR Optimizer.\"");
+                Util.Run("powercfg.exe", "/changename " + guid + " \"" + PlanName + "\" \"" + PlanDescription + "\"");
                 b.PowerPlanNew = guid;
             }
             if (string.IsNullOrEmpty(b.PowerPlanOld) && active != null && active != guid && !own.Contains(active)) b.PowerPlanOld = active;

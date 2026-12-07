@@ -351,7 +351,7 @@ namespace VrOptimizer
         public static string FilePath { get { return System.IO.Path.Combine(DirPath, "backup.json"); } }
 
         public static readonly Dictionary<string, string> Titles = new Dictionary<string, string> {
-            { "power",      "Схема питания (вернуть прежнюю, удалить «VR Optimizer»)" },
+            { "power",      "Схема питания (вернуть прежнюю, удалить «Игровой оптимизатор»)" },
             { "gamemode",   "Игровой режим Windows" },
             { "dvr",        "Запись игр Xbox Game Bar" },
             { "gpu",        "Выбор видеокарты для VR-программ" },

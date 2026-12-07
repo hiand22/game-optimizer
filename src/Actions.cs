@@ -29,7 +29,7 @@ namespace VrOptimizer
                 try { ok = Power.Enable(b, laptop); } catch { ok = false; }
                 if (ok)
                 {
-                    Log.Ok("Схема питания «VR Optimizer» включена — максимальная производительность.");
+                    Log.Ok("Схема питания «Игровой оптимизатор» включена — максимальная производительность.");
                     Log.Ok("USB без экономии энергии — кабель Link не будет «засыпать».");
                     Log.Ok("Wi-Fi адаптер работает на полную мощность.");
                     Log.Ok("PCI Express без энергосбережения — меньше задержек.");
@@ -165,7 +165,7 @@ namespace VrOptimizer
                     Power.Restore(b);
                     b.PowerPlanNew = null;
                     b.PowerPlanOld = null;
-                    Log.Ok("Схема питания возвращена, схема «VR Optimizer» удалена.");
+                    Log.Ok("Схема питания возвращена, схема «Игровой оптимизатор» удалена.");
                 }
                 catch (Exception ex) { Log.Bad("Схема питания — не получилось: " + ex.Message); failedGroups.Add("power"); }
             }

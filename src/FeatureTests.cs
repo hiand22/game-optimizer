@@ -91,6 +91,27 @@ namespace VrOptimizer
                 }
                 finally { Lang.UseForTest(oldLang3); }
 
+                // --- 1.8.14 бета: «Проверка DLSS в игре» на подставной папке игры
+                var d5 = Dlss5List.Parse("{\"games\":[\"Hogwarts Legacy\",\"  \",\"Cyber Test Game\"]}");
+                check(d5.Count == 2 && Dlss5List.Has(d5, "Hogwarts Legacy Deluxe Edition") && !Dlss5List.Has(d5, "Cyberpunk 2077"), "dlss5 list: parse and match by name");
+                string gdir = Path.Combine(tmp, "Cyberpunk 2077");
+                Directory.CreateDirectory(Path.Combine(gdir, "bin", "x64"));
+                File.WriteAllText(Path.Combine(gdir, "bin", "x64", "nvngx_dlss.dll"), "");
+                File.WriteAllText(Path.Combine(gdir, "bin", "x64", "dlss5_inject.dll"), "");
+                var sc = DlssCheck.Scan(gdir);
+                check(sc.Dlss.Count == 1 && sc.Dlss[0].StartsWith("Super Resolution") && sc.Mods.Count == 1 && sc.Mods[0] == "dlss5_inject.dll", "dlss scan: files and fan-mod hint");
+                var dl = new List<string>();
+                var oldSink2 = Log.Sink;
+                Log.Sink = delegate(string text, string kind) { dl.Add(kind + ": " + text); };
+                bool hasDlss;
+                try { hasDlss = DlssCheck.Run(new GameInfo { Name = "Cyberpunk 2077", Dir = gdir }, d5, false); }
+                finally { Log.Sink = oldSink2; }
+                check(hasDlss && dl[0] == "head: DLSS в игре «Cyberpunk 2077»" && dl.Any(l => l.StartsWith("info: DLSS 5 официально нет")) && dl.Any(l => l.StartsWith("warn: Похоже, в игре уже стоит фанатский мод")),
+                      "dlss check: not official, fan mod warned (" + dl.Count + " lines)");
+                foreach (var l in dl) sb.AppendLine("    " + l);
+                string oldLang4 = Lang.Code;
+                try { Lang.UseForTest("de"); sb.AppendLine("    de: " + Lang.T(dl.First(l => l.StartsWith("warn:")).Substring(6))); }
+                finally { Lang.UseForTest(oldLang4); }
                 // --- значок
                 var i16 = AppIcon.Load(16); var i0 = AppIcon.Load(0);
                 check(i16 != null && i16.Width == 16 && i0 != null, "app icon from resource: 16px=" + (i16 != null ? i16.Width.ToString() : "null") + " all=" + (i0 != null));

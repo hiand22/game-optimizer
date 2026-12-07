@@ -1,6 +1,21 @@
 {
   "news": [
     {
+      "date": "2026-12-08",
+      "title": {
+        "ru": "Почему не было версий 1.8.11 и 1.8.13",
+        "uk": "Чому не було версій 1.8.11 і 1.8.13",
+        "en": "Why there were no versions 1.8.11 and 1.8.13",
+        "de": "Warum es die Versionen 1.8.11 und 1.8.13 nicht gab"
+      },
+      "text": {
+        "ru": "Перед выпуском каждая версия проверяется антивирусом Microsoft Defender — так же, как она скачается и обновится у тебя.\nВерсии 1.8.11 и 1.8.13 Defender по ошибке принял за вирус «Wacatac» (так бывает с новыми программами без платного сертификата), поэтому они сами спрятались и до тебя не дошли. Всё, что в них было, вошло в следующие версии.",
+        "uk": "Перед випуском кожна версія перевіряється антивірусом Microsoft Defender — так само, як вона завантажиться й оновиться в тебе.\nВерсії 1.8.11 і 1.8.13 Defender помилково прийняв за вірус «Wacatac» (так буває з новими програмами без платного сертифіката), тому вони самі сховалися й до тебе не дійшли. Усе, що в них було, увійшло в наступні версії.",
+        "en": "Before release, every version is checked with Microsoft Defender — the same way it will download and update on your PC.\nDefender mistook versions 1.8.11 and 1.8.13 for the «Wacatac» virus (this happens to new apps without a paid certificate), so they were hidden automatically and never reached you. Everything in them went into the next versions.",
+        "de": "Vor der Veröffentlichung wird jede Version mit Microsoft Defender geprüft — genauso, wie sie bei dir heruntergeladen und aktualisiert wird.\nDie Versionen 1.8.11 und 1.8.13 hielt Defender fälschlich für den Virus „Wacatac“ (das passiert neuen Apps ohne kostenpflichtiges Zertifikat), deshalb wurden sie automatisch versteckt und haben dich nie erreicht. Alles daraus steckt in den nächsten Versionen."
+      }
+    },
+    {
       "date": "2026-12-04",
       "title": {
         "ru": "Программа теперь с открытым кодом",

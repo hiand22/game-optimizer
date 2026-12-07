@@ -942,6 +942,10 @@ namespace VrOptimizer
             if (justUpdated && !inTray && !noSideEffects) BeginInvoke(new Action(ShowNews));
             // безопасность: старая установка в папке пользователя — предложить переезд в Program Files (один раз)
             if (!noSideEffects && !inTray && Util.IsAdmin() && Install.NeedsMove()) BeginInvoke(new Action(OfferMove));
+            // своя схема питания: одна и с названием на языке программы (старые версии называли её «VR Optimizer» и оставляли копии)
+            if (!noSideEffects && Util.IsAdmin())
+                try { string note = Power.Tidy(Backup.Load()); if (note != null) WriteLine(note, "dim"); }
+                catch (Exception ex) { ErrorLog.Write("схема питания", ex); }
             // режим работы (Тихий/Турбо/…) — как в прошлый раз; если программа закрылась аварийно — вентиляторы снова в авто
             if (!noSideEffects)
                 try { string note = Tuning.Startup(); if (note != null) WriteLine(note, "dim"); }
@@ -1474,6 +1478,10 @@ namespace VrOptimizer
                     Btn("Перезагрузить в BIOS", false, StartRebootToBios))
             };
 
+            // бета: «Проверка DLSS в игре» — видна, только если включены «Бета-функции»
+            dlssBetaRow = new SettingRow(Glyph.View, "Проверка DLSS в игре (бета)",
+                "Выбираешь игру — программа покажет, есть ли в ней DLSS 5 официально или только фанатские моды, какие файлы DLSS лежат в игре и какой они версии. Может включить новейшую модель DLSS через драйвер NVIDIA. Ничего чужого не скачивает.",
+                Btn("Выбрать игру…", false, StartDlssCheck)) { Visible = BetaFeatures.On };
             pageTitles["nvidia"] = "NVIDIA";
             pages["nvidia"] = new Control[] {
                 new SettingRow(Glyph.Display, "Настройки видеокарты",
@@ -1485,7 +1493,8 @@ namespace VrOptimizer
                     Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowDlss5(foundGames); }); })),
                 new SettingRow(Glyph.Speed, "Технологии NVIDIA",
                     "DLSS 4.5, генерация кадров, Smooth Motion, Reflex, RTX HDR, G-SYNC — что есть у твоей видеокарты и где включается. Ничего не меняет.",
-                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowTech(); }); }))
+                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowTech(); }); })),
+                dlssBetaRow
             };
 
             // AMD: показывается вместо NVIDIA, если главная видеокарта — Radeon
@@ -1545,6 +1554,7 @@ namespace VrOptimizer
                     "Всё, что меняла программа, можно вернуть целиком или по отдельным пунктам.",
                     Btn("Выбрать, что вернуть…", true, StartRestore))
             }).Concat(BuildStyleRows()).Concat(new Control[] {
+                BetaRow(),
                 new SettingRow("", "Язык", "Язык интерфейса программы. После выбора программа перезапустится.", langBox),
                 new SettingRow(Glyph.Bug, "Сообщить о проблеме",
                     "Что-то не работает или выдаёт ошибку? Отправь отчёт разработчику — перед отправкой покажу, что в нём. Личных данных там нет.",
@@ -1557,6 +1567,47 @@ namespace VrOptimizer
                          Btn("Открыть на GitHub", false, delegate { Util.OpenUrl("https://github.com/" + Updater.Repo); })))
             }).ToArray();
             SetUpdateRow(null);
+        }
+
+        // ---------- бета-функции
+        SettingRow dlssBetaRow;
+
+        SettingRow BetaRow()
+        {
+            var tg = Toggle();
+            tg.Checked = BetaFeatures.On;
+            tg.CheckedChanged += delegate
+            {
+                if (noSideEffects) return;
+                BetaFeatures.On = tg.Checked;
+                if (dlssBetaRow != null) dlssBetaRow.Visible = tg.Checked;
+                content.PerformLayout();
+            };
+            return new SettingRow(Glyph.Chip, "Бета-функции",
+                "Новые функции, которые ещё проверяются. Сейчас в бете: «Проверка DLSS в игре» (раздел NVIDIA). Могут работать не идеально — пиши, если что-то не так.", tg);
+        }
+
+        void StartDlssCheck()
+        {
+            if (foundGames == null || foundGames.Count == 0) { ShowMsg("Игры ещё не найдены — открой «Профили игр» и нажми «Найти игры заново»."); return; }
+            var games = foundGames.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var sel = ChoiceDialog.Show(this, "Проверка DLSS в игре", "Отметь игры, которые проверить. Ничего не меняется.",
+                games.Select(g => g.Name).ToList(), games.Select(g => false).ToList(), "Проверить", "accent", "Игры не найдены", 520);
+            if (sel == null || sel.Count == 0) return;
+            bool latest = false, anyDlss = false;
+            Busy(delegate
+            {
+                ClearOut();
+                try { var nv = NvDrsSession.Available ? Nv.GetState() : null; latest = nv != null && Nv.CurrentIndex(Nv.Find("dlss"), nv) == 1; } catch { }
+                var list = Dlss5List.Get();
+                foreach (var i in sel) anyDlss |= DlssCheck.Run(games[i], list, latest);
+            });
+            if (anyDlss && !latest && NvDrsSession.Available &&
+                AskYesNo("Включить в драйвере NVIDIA новейшую модель DLSS для всех игр с DLSS?\n\nЭто официальная настройка NVIDIA (как в NVIDIA App): игры будут использовать DLSS 4.5 или новее вместо своей старой версии. Вернуть — «Настройки» → «Вернуть как было»."))
+            {
+                var c = Nv.Find("dlss");
+                Busy(delegate { Nv.Apply(new List<KeyValuePair<NvControl, NvChoice>> { new KeyValuePair<NvControl, NvChoice>(c, c.Choices[1]) }); });
+            }
         }
 
         // ---------- «Главное»
@@ -2362,7 +2413,7 @@ namespace VrOptimizer
         void StartOptimize()
         {
             var items = new List<string>();
-            if (tgPower.Checked) items.Add("•  схема питания «VR Optimizer» — максимальная производительность");
+            if (tgPower.Checked) items.Add("•  схема питания «Игровой оптимизатор» — максимальная производительность");
             if (tgGameMode.Checked) items.Add("•  игровой режим Windows — включить");
             if (tgDvr.Checked) items.Add("•  запись игр Xbox Game Bar — выключить");
             if (items.Count == 0) { ShowMsg("Включи хотя бы один пункт."); return; }
@@ -2674,6 +2725,16 @@ namespace VrOptimizer
                     stack.AutoScrollPosition = Point.Empty;
                 }
             }
+            // бета: строка «Проверка DLSS в игре» в разделе NVIDIA
+            if (dlssBetaRow != null && GpuVendor.ShowNvidia)
+            {
+                bool was = dlssBetaRow.Visible;
+                dlssBetaRow.Visible = true;
+                ShowPage("nvidia");
+                Application.DoEvents();
+                Snap(this, Path.Combine(dir, "page-nvidia-beta.png"));
+                dlssBetaRow.Visible = was;
+            }
             // «Главное» с «Результатом»: подробности проверки, свёрнутый «Результат», пример ошибки
             ShowPage("home");
             ShowLastCheck();
@@ -2848,6 +2909,12 @@ namespace VrOptimizer
                 var own = Power.ParseOwnPlans("GUID: 381B4222-F694-41F0-9685-FF5BB260DF2E  (Balanced)\r\nGUID: 79345493-fbf8-456e-b222-f5b0cce09d1a  (VR Optimizer)\r\n" +
                                               "GUID: d06d3ebc-d69d-491f-83c9-63c011c2bea7  (VR Optimizer) *\r\nGUID: e20f8cab-f0f2-40cb-a318-87285f238bce  (VR Optimizer copy)");
                 check(own.Count == 2 && own[0] == "79345493-fbf8-456e-b222-f5b0cce09d1a" && own[1] == "d06d3ebc-d69d-491f-83c9-63c011c2bea7", "own power plans found by name (duplicates too)");
+                // новые названия (на языке программы) — тоже свои; похожие чужие — нет
+                var own2 = Power.ParseOwnPlans("GUID: 11111111-1111-1111-1111-111111111111  (Ігровий оптимізатор)\r\nGUID: 22222222-2222-2222-2222-222222222222  (Game Optimizer) *\r\n" +
+                                               "GUID: 33333333-3333-3333-3333-333333333333  (Игровой оптимизатор)\r\nGUID: 44444444-4444-4444-4444-444444444444  (Game Optimizer Pro)");
+                check(own2.Count == 3 && !own2.Contains("44444444-4444-4444-4444-444444444444") && Power.IsOwnName(" game optimizer "),
+                      "own power plans: old and new names in every language, not look-alikes");
+                sb.AppendLine("power plans now: " + string.Join(" | ", Power.AllPlans().Select(p => p.Value + (Power.IsOwnName(p.Value) ? " [own]" : ""))) + " | name for this language: " + Power.PlanName);
                 check(Power.IsHigh("e20f8cab-f0f2-40cb-a318-87285f238bce", "Максимальна продуктивність") && !Power.IsHigh("a1841308-3541-4fab-bc81-f71556f20b4a", "Економія енергії"),
                     "high-performance plan recognised by name");
                 // ноутбук: марка, пакет для прошивки ASUS, режимы, частота для батареи, файлы игр
