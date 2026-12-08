@@ -10,9 +10,9 @@
 
 | Главное | VR |
 |---|---|
-| ![Главное: сводка о компьютере и живые плитки](docs/screenshots/windows-home.ru.png) | ![VR: шлем, готовые настройки SteamVR и OpenXR](docs/screenshots/windows-vr.ru.png) |
+| ![Главное: сводка о компьютере и живые плитки](docs/screenshots/app-home.png) | ![VR: шлем, готовые настройки SteamVR и OpenXR](docs/screenshots/app-vr.png) |
 | **Отчёт после игры** | **Linux** |
-| ![Отчёт после игры: температуры, загрузка и что мешало](docs/screenshots/windows-game-report.ru.png) | ![Окно программы для Linux в Ubuntu](docs/screenshots/linux-home.ru.png) |
+| ![Отчёт после игры: температуры, загрузка и что мешало](docs/screenshots/app-game-report.png) | ![Окно программы для Linux в Ubuntu](docs/screenshots/linux-home.ru.png) |
 
 ## Установка на Windows
 

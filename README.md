@@ -10,9 +10,9 @@ App languages: English, German, Ukrainian, Russian. A Linux version is included.
 
 | Home | VR |
 |---|---|
-| ![Home: a summary of the PC and live tiles](docs/screenshots/windows-home.png) | ![VR: the headset, SteamVR presets and OpenXR](docs/screenshots/windows-vr.png) |
+| ![Home: a summary of the PC and live tiles](docs/screenshots/app-home.png) | ![VR: the headset, SteamVR presets and OpenXR](docs/screenshots/app-vr.png) |
 | **After-game report** | **Linux** |
-| ![After-game report: temperatures, load and what held the game back](docs/screenshots/windows-game-report.png) | ![The Linux app window on Ubuntu](docs/screenshots/linux-home.png) |
+| ![After-game report: temperatures, load and what held the game back](docs/screenshots/app-game-report.png) | ![The Linux app window on Ubuntu](docs/screenshots/linux-home.png) |
 
 ## Installing on Windows
 
