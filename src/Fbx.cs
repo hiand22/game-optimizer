@@ -30,8 +30,9 @@ namespace VrOptimizer
             public byte[] Raw;
         }
 
-        // Загрузить модель: размер нормирован (радиус около 0.7), центр — в начале координат
-        public static Mesh3D Load(string path, Color color)
+        // Загрузить модель: размер нормирован (радиус около 0.7), центр — в начале координат.
+        // texturePath — картинка с основным цветом (необязательно): цвет каждой грани берётся из неё по UV-координатам
+        public static Mesh3D Load(string path, Color color, string texturePath = null)
         {
             try
             {
@@ -39,12 +40,40 @@ namespace VrOptimizer
                 var top = new Parser(File.ReadAllBytes(path)).ReadAll();
                 Node geo = null;
                 foreach (var n in top) { geo = FindGeometry(n); if (geo != null) break; }
-                return geo == null ? null : Build(geo, color);
+                if (geo == null) return null;
+                Bitmap tex = null;
+                try
+                {
+                    if (texturePath != null && File.Exists(texturePath)) tex = new Bitmap(texturePath);
+                    return Build(geo, color, tex);
+                }
+                finally
+                {
+                    if (tex != null) tex.Dispose();
+                }
             }
             catch (Exception)
             {
                 return null;
             }
+        }
+
+        // Средний цвет грани: по вершинам и по её центру, из картинки (UV-координаты: v идёт снизу вверх)
+        static Color FaceColor(Bitmap tex, List<double[]> uvs, Color fallback)
+        {
+            if (tex == null || uvs.Count == 0) return fallback;
+            var pts = new List<double[]>(uvs);
+            pts.Add(new[] { uvs.Average(q => q[0]), uvs.Average(q => q[1]) });
+            double r = 0, g = 0, b = 0;
+            foreach (var q in pts)
+            {
+                int x = Math.Max(0, Math.Min(tex.Width - 1, (int)(q[0] * (tex.Width - 1))));
+                int y = Math.Max(0, Math.Min(tex.Height - 1, (int)((1 - q[1]) * (tex.Height - 1))));
+                Color c = tex.GetPixel(x, y);
+                r += c.R; g += c.G; b += c.B;
+            }
+            int n = pts.Count;
+            return Color.FromArgb(255, (int)(r / n), (int)(g / n), (int)(b / n));
         }
 
         static Node FindGeometry(Node n)
@@ -58,11 +87,20 @@ namespace VrOptimizer
             return null;
         }
 
-        static Mesh3D Build(Node geo, Color color)
+        static Mesh3D Build(Node geo, Color color, Bitmap tex)
         {
             var va = geo.Children.First(c => c.Name == "Vertices").Props.FirstOrDefault() as Arr;
             var ia = geo.Children.First(c => c.Name == "PolygonVertexIndex").Props.FirstOrDefault() as Arr;
             if (va == null || ia == null || va.Count < 9) return null;
+
+            // UV-координаты (по вершинам полигонов): UV — пары u, v; UVIndex — номер пары для каждой позиции полигона
+            Arr uv = null, uvIdx = null;
+            var layer = geo.Children.FirstOrDefault(c => c.Name == "LayerElementUV");
+            if (layer != null)
+            {
+                uv = layer.Children.Where(c => c.Name == "UV").Select(c => c.Props.FirstOrDefault() as Arr).FirstOrDefault();
+                uvIdx = layer.Children.Where(c => c.Name == "UVIndex").Select(c => c.Props.FirstOrDefault() as Arr).FirstOrDefault();
+            }
 
             int nv = va.Count / 3;
             var p = new double[nv][];
@@ -91,23 +129,32 @@ namespace VrOptimizer
             foreach (var v in p)
                 m.V.Add(new[] { (v[0] - cx) * k, (v[1] - cy) * k, (v[2] - cz) * k });
 
-            // полигоны: отрицательный индекс — последний вершина полигона (индекс = ~значение)
+            // полигоны: отрицательный индекс — последняя вершина полигона (индекс = ~значение)
+            int nuv = uv == null ? 0 : uv.Count / 2;
             var poly = new List<int>();
+            var uvs = new List<double[]>();
             for (int i = 0; i < ia.Count; i++)
             {
                 int v = BitConverter.ToInt32(ia.Raw, i * 4);
+                int vi = v < 0 ? ~v : v;
+                if (nuv > 0)
+                {
+                    int ui = uvIdx != null && i < uvIdx.Count ? BitConverter.ToInt32(uvIdx.Raw, i * 4) : i;
+                    if (ui >= 0 && ui < nuv) uvs.Add(new[] { Num(uv, ui * 2), Num(uv, ui * 2 + 1) });
+                }
+                poly.Add(vi);
                 if (v < 0)
                 {
-                    poly.Add(~v);
                     if (poly.Count >= 3 && poly.All(x => x >= 0 && x < nv))
                     {
                         m.F.Add(poly.ToArray());
-                        m.C.Add(color);
+                        m.C.Add(uvs.Count == poly.Count ? FaceColor(tex, uvs, color) : color);
                     }
                     poly.Clear();
+                    uvs.Clear();
                 }
-                else poly.Add(v);
             }
+            m.Ambient = 0.66;   // модель с текстурой светлее: тени не делают белый корпус серым
             return m.F.Count > 0 ? m : null;
         }
 

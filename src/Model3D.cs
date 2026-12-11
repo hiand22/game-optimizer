@@ -14,6 +14,7 @@ namespace VrOptimizer
         public readonly List<double[]> V = new List<double[]>();   // вершины: x, y, z
         public readonly List<int[]> F = new List<int[]>();          // грани: номера вершин
         public readonly List<Color> C = new List<Color>();          // цвет каждой грани
+        public double Ambient = 0.42;                               // минимальная яркость граней в тени (светлые модели — больше)
 
         int Add(double x, double y, double z) { V.Add(new[] { x, y, z }); return V.Count - 1; }
 
@@ -265,7 +266,7 @@ namespace VrOptimizer
                     new[] { r[f[1]][0] - r[f[0]][0], r[f[1]][1] - r[f[0]][1], r[f[1]][2] - r[f[0]][2] },
                     new[] { r[f[2]][0] - r[f[0]][0], r[f[2]][1] - r[f[0]][1], r[f[2]][2] - r[f[0]][2] }));
                 double lit = Math.Abs(nrm[0] * Light[0] + nrm[1] * Light[1] + nrm[2] * Light[2]);   // обе стороны граней
-                Color col = Shade(Mesh.C[fi], 0.42 + 0.58 * lit);
+                Color col = Shade(Mesh.C[fi], Mesh.Ambient + (1 - Mesh.Ambient) * lit);
                 using (var b = new SolidBrush(col)) g.FillPolygon(b, poly);
                 using (var pen = new Pen(col, 1f)) g.DrawPolygon(pen, poly);   // без щелей между гранями
             }
@@ -317,7 +318,10 @@ namespace VrOptimizer
             if (!quest2Tried)
             {
                 quest2Tried = true;
-                quest2Own = FbxReader.Load(System.IO.Path.Combine(Updater.Dir, "models", "quest2.fbx"), Color.FromArgb(230, 230, 232));
+                string dir = System.IO.Path.Combine(Updater.Dir, "models");
+                // цвет граней — из основной текстуры, если папка «Quest2 Textures» лежит рядом с моделью
+                quest2Own = FbxReader.Load(System.IO.Path.Combine(dir, "quest2.fbx"), Color.FromArgb(230, 230, 232),
+                    System.IO.Path.Combine(dir, "Quest2 Textures", "Quest2_Base_Color.png"));
             }
             return quest2Own;
         }

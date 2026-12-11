@@ -1,5 +1,5 @@
-»Start« — die Computerprüfung steht oben, das PC-Gehäuse ist neben den Daten in 3D zu sehen.
-VR — eine Szene »PC und Headset« und das Headset in 3D: mit der Maus ziehen, um zu drehen. Quest 2 kann ein eigenes Modell verwenden (models\quest2.fbx neben dem Programm).
-Neue Einstellung »3D-Modelle« in den »Einstellungen«: ausschalten, dann bleiben die flachen Bilder.
-Bereiche: Seitenmenü, »Beschleunigung«, »Spielprofile«, VR und »Einstellungen« sind mit Überschriften gruppiert. Das Fenster »Was ist neu« hat eine Karte »Deine Version« mit Update-Schaltfläche.
-Übertakten-Fenster: CPU/GPU-Umschalter im Stil der Betriebsmodi; die Grafikkarte wird in 3D gezeigt.
+Die Quest 2 kannst du mit einem eigenen Modell zeigen: Lege quest2.fbx in den Ordner models neben dem Programm.
+Die Farben des Modells kommen aus einer Textur: Lege den Ordner »Quest2 Textures« neben quest2.fbx.
+Das Modell ist jetzt heller; ohne Datei zeigt das Programm wie bisher das eingebaute Headset.
+Dasselbe Headset ist in der Szene »PC und Headset« auf der VR-Seite zu sehen.
+Die 3D-Modelle lassen sich weiterhin in den »Einstellungen« ausschalten.

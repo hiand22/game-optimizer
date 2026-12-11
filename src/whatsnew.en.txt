@@ -1,5 +1,5 @@
-«Home» — the computer check is at the top, the PC tower is shown in 3D next to its specs.
-VR — a «PC and headset» scene and the headset in 3D: drag with the mouse to rotate. Quest 2 can use your own model (models\quest2.fbx next to the app).
-New «3D models» setting in «Settings»: turn the 3D models off and the flat pictures stay.
-Sections: the side menu, «Boost», «Game profiles», VR and «Settings» are grouped with captions. The «What's new» window has a «Your version» card with an update button.
-Overclock window: CPU/GPU switch in the same style as the operating modes; the graphics card is shown in 3D.
+You can show the Quest 2 with your own model: put quest2.fbx into the models folder next to the app.
+The model's colours come from a texture: put the «Quest2 Textures» folder next to quest2.fbx.
+The model is lighter now; without the file the app shows the built-in headset, as before.
+The same headset appears in the «PC and headset» scene on the VR page.
+The 3D models can still be turned off in «Settings».
