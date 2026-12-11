@@ -60,6 +60,19 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 | **VR** | Your headset (Quest, Index, Vive, Pico and more): picture, specs, connection, what SteamVR and Meta Horizon Link know. Ready-made SteamVR presets for your headset and GPU, an OpenXR switch, VR app and network checks. |
 | **Settings** | Updates, appearance («Windows 11» or «Linux» style, window transparency, any button color), icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «What's new» (news and every update), «Report a problem» (opens a GitHub form with the version and hardware filled in), «About» (license and privacy). |
 
+## Your own headset, PC tower and graphics card models
+
+The app can show models from files you put in yourself. Until there are files, the built-in models are shown.
+
+1. Open the `models` folder next to the app. For an installed copy it is `C:\Program Files\Игровой оптимизатор\models` (administrator rights needed). The «Open folder» button is in Settings → «Own models».
+2. Put a model file with the right name: `quest2.fbx`, `quest3.fbx`, `questpro.fbx`, `pico4.fbx`, `index.fbx`, `vive.fbx`, `reverb.fbx`, `beyond.fbx` for headsets; `tower.fbx` for the PC tower; `gpu.fbx` for the graphics card.
+3. A texture is optional: a folder with pictures next to the model, with the model name in its name (for example `Quest2 Textures`), and the base colour file with `base_color`, `diffuse` or `albedo` in its name.
+4. Restart the app. Settings → «Own models» shows whether each file was found, and each model can be turned off.
+
+Requirements: FBX format (Blender export works), a file up to 25 MB, up to 15 000 faces. If a model does not fit, the app shows the built-in one.
+
+Only put in models you have the right to use.
+
 ## Security
 
 - Updates install only if the file is signed with the developer's key and the version inside matches the release. Only the developer has the key: even if someone uploads a fake under this repository's name, the app won't install it.
