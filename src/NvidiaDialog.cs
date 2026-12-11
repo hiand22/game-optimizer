@@ -188,6 +188,7 @@ namespace VrOptimizer
             cb.Font = Theme.Body;
             cb.Width = Ui.Px(480);
             cb.DropDownWidth = Ui.Px(540);
+            ComboFit.Attach(cb);
             Native.DarkControl(cb, "DarkMode_CFD");
             cb.Margin = new Padding(0, Ui.Px(8), 0, 0);
             return cb;

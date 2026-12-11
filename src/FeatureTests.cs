@@ -311,6 +311,23 @@ namespace VrOptimizer
                 check(badcpu.Count == 0, cpus.Length + " CPU names: laptop or desktop" + (badcpu.Count > 0 ? " — " + string.Join("; ", badcpu) : ""));
                 check(CpuInfo.OcNote("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics").Contains("ноутбука") && CpuInfo.OcNote("AMD Ryzen 7 7800X3D").Contains("PBO") &&
                       CpuInfo.OcNote("Intel(R) Core(TM) i5-13600K").Contains("K"), "CPU overclock advice: laptop / Ryzen desktop / Intel K");
+                // разгон процессора по плате: чипсет, совместимость, текст без лишних пробелов
+                check(CpuInfo.Chipset("Acer H810M41") == "H810" && CpuInfo.Chipset("ROG STRIX Z790-E GAMING") == "Z790" &&
+                      CpuInfo.Chipset("MSI MAG B650 TOMAHAWK") == "B650" && CpuInfo.Chipset("Generic board") == null, "chipset from board name");
+                check(CpuInfo.OcNote("Intel(R) Core(TM) Ultra 7 265K", "ROG STRIX Z890-E").Contains("на плате Z-серии") &&
+                      CpuInfo.OcNote("Intel(R) Core(TM) Ultra 7 265K", "Acer H810M41").Contains("не подходит") &&
+                      CpuInfo.OcNote("Intel(R) Core(TM) Ultra 7 265F", "ROG STRIX Z890-E").Contains("буквой K"), "CPU overclock vs motherboard");
+                check(!CpuInfo.OcNote("Intel(R) Core(TM) Ultra 7 265K", "").Contains("  "), "no double spaces when the board is unknown");
+                // возврат разгона: только если драйвер сбросил частоты к заводским
+                check(Tuning.NeedsRestore(0, 0, 100, 500) && !Tuning.NeedsRestore(100, 500, 100, 500) &&
+                      !Tuning.NeedsRestore(0, 300, 100, 500) && !Tuning.NeedsRestore(0, 0, 0, 0), "overclock restore only from factory clocks");
+                // ссылки запуска игр через Steam и Epic
+                check(Profiles.LaunchUrl(new GameInfo { Source = "Steam", AppId = "730" }) == "steam://rungameid/730" &&
+                      Profiles.LaunchUrl(new GameInfo { Source = "Steam" }) == null &&
+                      Profiles.LaunchUrl(new GameInfo { Source = "Epic", AppName = "Fortnite" }) == "com.epicgames.launcher://apps/Fortnite?action=launch&silent=true", "game launch links");
+                // главный exe игры: не инструменты разработчика (CS2: cs2.exe, а не vconsole2.exe)
+                check(Profiles.LooksLikeMainExe("cs2.exe") && !Profiles.LooksLikeMainExe("vconsole2.exe") &&
+                      !Profiles.LooksLikeMainExe("UnityCrashHandler64.exe") && !Profiles.LooksLikeMainExe("readme.txt"), "game main exe skips tools");
                 // память: LPDDR, половинная частота от BIOS, ноутбук — без ложного «XMP выключен»
                 check(Ram.TypeName(35) == "LPDDR5" && Ram.TypeName(30) == "LPDDR4" && Ram.TypeName(34) == "DDR5" && Ram.TypeName(26) == "DDR4" && Ram.TypeName(0) == "", "memory types incl. LPDDR4/5");
                 check(Ram.Effective(1600, 3200) == 3200 && Ram.Effective(4800, 6000) == 4800 && Ram.Effective(0, 3200) == 0, "half clock from BIOS corrected");

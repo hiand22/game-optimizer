@@ -254,9 +254,33 @@ namespace VrOptimizer
         protected override void OnPaint(PaintEventArgs e) { e.Graphics.Clear(Theme.Bg); }
     }
 
+    // Раскрытый список делаем по ширине самого длинного пункта, чтобы текст не обрезался (но не уходим за край экрана)
+    static class ComboFit
+    {
+        public static void Attach(ComboBox cb) { cb.DropDown += delegate { Fit(cb); }; }
+
+        public static void Fit(ComboBox cb)
+        {
+            try
+            {
+                int w = cb.Width;
+                int extra = SystemInformation.VerticalScrollBarWidth + Ui.Px(16);
+                foreach (var it in cb.Items)
+                    w = Math.Max(w, TextRenderer.MeasureText(cb.GetItemText(it), cb.Font).Width + extra);
+                var area = Screen.FromControl(cb).WorkingArea;
+                int left = cb.PointToScreen(Point.Empty).X;
+                w = Math.Min(w, Math.Max(cb.Width, area.Right - left - Ui.Px(4)));
+                if (cb.DropDownWidth != w) cb.DropDownWidth = w;
+            }
+            catch { }
+        }
+    }
+
     // Выпадающий список, который не меняет значение от колёсика мыши — колёсико прокручивает страницу
     class NoWheelCombo : ComboBox
     {
+        public NoWheelCombo() { ComboFit.Attach(this); }
+
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             if (DroppedDown) { base.OnMouseWheel(e); return; }
@@ -569,6 +593,7 @@ namespace VrOptimizer
     {
         public string Icon, Title, Description;
         public Control RightControl;
+        public Image Picture;   // значок игры вместо значка-символа
 
         public SettingRow(string icon, string title, string description, Control right)
         {
@@ -582,7 +607,13 @@ namespace VrOptimizer
             Height = Ui.Px(68);
         }
 
-        int TextLeft { get { return Ui.Px(Icon == null ? 20 : 58); } }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && Picture != null) { Picture.Dispose(); Picture = null; }
+            base.Dispose(disposing);
+        }
+
+        int TextLeft { get { return Ui.Px(Icon == null && Picture == null ? 20 : 58); } }
         int TextWidth(int width) { return Math.Max(Ui.Px(120), width - TextLeft - (RightControl != null ? RightControl.Width + Ui.Px(40) : Ui.Px(20))); }
 
         public int HeightFor(int width)
@@ -605,7 +636,13 @@ namespace VrOptimizer
         {
             var g = e.Graphics;
             Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
-            if (Icon != null)
+            if (Picture != null)
+            {
+                int s = Ui.Px(32);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(Picture, new Rectangle(Ui.Px(14), (Height - s) / 2, s, s));
+            }
+            else if (Icon != null)
                 TextRenderer.DrawText(g, Icon, Theme.Icons, new Rectangle(Ui.Px(14), 0, Ui.Px(32), Height), Theme.Text, Theme.Card,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             int tw = TextWidth(Width);

@@ -15,6 +15,10 @@ namespace VrOptimizer
     class GameInfo
     {
         public string Name, Dir, Source;
+        public string AppId;       // Steam: номер игры (для steam://rungameid)
+        public string AppName;     // Epic: внутреннее имя (для запуска через лаунчер)
+        public string LaunchExe;   // Epic: главный файл игры, относительно папки игры
+        public string IconFile;    // Steam: значок из кэша Steam
         public bool IsVr;
         public string Kind;      // quality / fps / vr — подобрано автоматически
         public string Profile;   // auto / quality / fps / vr / off — выбор человека
@@ -183,6 +187,7 @@ namespace VrOptimizer
                             string t = File.ReadAllText(acf, Encoding.UTF8);
                             string name = Regex.Match(t, "\"name\"\\s+\"([^\"]+)\"").Groups[1].Value;
                             string inst = Regex.Match(t, "\"installdir\"\\s+\"([^\"]+)\"").Groups[1].Value;
+                            string appid = Regex.Match(t, "\"appid\"\\s+\"(\\d+)\"").Groups[1].Value;
                             // Steam иногда не пишет название («appid_730») — берём известное название или имя папки игры
                             var idm = Regex.Match(name, @"^appid_(\d+)$");
                             if (idm.Success)
@@ -194,7 +199,8 @@ namespace VrOptimizer
                             if (name.Length == 0 || inst.Length == 0 || NotGames.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase) || instName.StartsWith(n, StringComparison.OrdinalIgnoreCase))) continue;
                             string dir = Path.Combine(apps, "common", inst);
                             if (!Directory.Exists(dir) || !seen.Add(dir)) continue;
-                            games.Add(new GameInfo { Name = name, Dir = dir, Source = "Steam" });
+                            games.Add(new GameInfo { Name = name, Dir = dir, Source = "Steam", AppId = appid,
+                                IconFile = Path.Combine(steam, "appcache", "librarycache", appid + "_icon.jpg") });
                         }
                         catch { }
                     }
@@ -216,7 +222,10 @@ namespace VrOptimizer
                             string dir = d.TryGetValue("InstallLocation", out l) ? l as string : null;
                             if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(dir) || !Directory.Exists(dir) || !seen.Add(dir)) continue;
                             if (NotGames.Any(x => name.StartsWith(x, StringComparison.OrdinalIgnoreCase))) continue;
-                            games.Add(new GameInfo { Name = name, Dir = dir, Source = "Epic" });
+                            object an, le;
+                            games.Add(new GameInfo { Name = name, Dir = dir, Source = "Epic",
+                                AppName = d.TryGetValue("AppName", out an) ? an as string : null,
+                                LaunchExe = d.TryGetValue("LaunchExecutable", out le) ? le as string : null });
                         }
                         catch { }
                     }
@@ -232,6 +241,72 @@ namespace VrOptimizer
             }
             SaveSettings();   // кэш VR-проверки
             return games.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        // Главный файл игры: у Epic он записан в манифесте, у Steam — самый большой exe в папке игры (до 3 уровней вложенности).
+        // Поиск ограничен по времени и числу папок: он идёт в окне программы, зависнуть из-за огромной игры нельзя.
+        // Файлы, которые главным не бывают: установщики, античиты, инструменты разработчиков (vconsole2.exe у CS2 — крупнее самой игры)
+        static readonly string[] NotMainExe = { "unins", "crash", "redist", "setup", "launcher", "prereq", "dxsetup", "vc_", "eac", "battleye", "helper",
+            "updater", "benchmark", "install", "console", "editor", "tool", "config", "server", "dedicated", "viewer", "replay", "dotnet", "vcredist", "directx" };
+        public static bool LooksLikeMainExe(string fileName)
+        {
+            string n = (fileName ?? "").ToLowerInvariant();
+            return n.EndsWith(".exe") && !NotMainExe.Any(x => n.Contains(x));
+        }
+        public static string GameExe(GameInfo g)
+        {
+            if (!string.IsNullOrEmpty(g.LaunchExe))
+            {
+                string p = Path.Combine(g.Dir, g.LaunchExe);
+                return File.Exists(p) ? p : null;
+            }
+            FileInfo best = null;
+            var sw = Stopwatch.StartNew();
+            var dirs = new List<KeyValuePair<string, int>> { new KeyValuePair<string, int>(g.Dir, 0) };
+            for (int i = 0; i < dirs.Count && sw.ElapsedMilliseconds < 1000; i++)
+            {
+                try
+                {
+                    foreach (var f in new DirectoryInfo(dirs[i].Key).GetFiles("*.exe"))
+                    {
+                        if (!LooksLikeMainExe(f.Name)) continue;
+                        if (best == null || f.Length > best.Length) best = f;
+                    }
+                    if (dirs[i].Value < 3 && dirs.Count < 400)
+                        foreach (var sub in Directory.GetDirectories(dirs[i].Key)) dirs.Add(new KeyValuePair<string, int>(sub, dirs[i].Value + 1));
+                }
+                catch { }
+            }
+            return best == null ? null : best.FullName;
+        }
+
+        // Значок игры: из кэша Steam, а если его нет — значок главного файла игры
+        public static Image LoadIcon(GameInfo g)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(g.IconFile) && File.Exists(g.IconFile))
+                    using (var s = File.OpenRead(g.IconFile))
+                    using (var img = Image.FromStream(s)) return new Bitmap(img);
+            }
+            catch { }
+            try
+            {
+                string exe = GameExe(g);
+                if (exe != null)
+                    using (var ic = System.Drawing.Icon.ExtractAssociatedIcon(exe))
+                        if (ic != null) return ic.ToBitmap();
+            }
+            catch { }
+            return null;
+        }
+
+        // Адрес для запуска игры через Steam или Epic (тот же, что в их кнопке «Играть»)
+        public static string LaunchUrl(GameInfo g)
+        {
+            if (g.Source == "Steam" && !string.IsNullOrEmpty(g.AppId)) return "steam://rungameid/" + g.AppId;
+            if (g.Source == "Epic" && !string.IsNullOrEmpty(g.AppName)) return "com.epicgames.launcher://apps/" + Uri.EscapeDataString(g.AppName) + "?action=launch&silent=true";
+            return null;
         }
 
         // ---------- советы под железо
@@ -279,7 +354,7 @@ namespace VrOptimizer
                     };
                     return new[] {
                         "Пресет «Средние» или «Низкие». DLSS/FSR «Производительность». Разрешение 1080p.",
-                        "Закрывай браузер и лишние программы перед игрой — раздел «Перед игрой»."
+                        "Закрывай браузер и лишние программы перед игрой — блок «Перед игрой» в «Профилях игр»."
                     };
             }
         }

@@ -315,22 +315,65 @@ namespace VrOptimizer
             return m.Success && Regex.IsMatch(m.Groups[1].Value, "^(U|H|HS|HX|HK|P|V|Y|M|G7|G4|G1)$", RegexOptions.IgnoreCase);
         }
 
-        public static string OcNote(string n)
+        static string board;
+
+        // Материнская плата: производитель и модель (например «Acer H810M41»)
+        public static string Board
+        {
+            get
+            {
+                if (board == null)
+                {
+                    try
+                    {
+                        var b = Util.Wmi("SELECT Manufacturer, Product FROM Win32_BaseBoard").FirstOrDefault();
+                        board = (Util.S(Util.P(b, "Manufacturer")) + " " + Util.S(Util.P(b, "Product"))).Trim();
+                    }
+                    catch { board = ""; }
+                }
+                return board;
+            }
+        }
+
+        // Чипсет платы по её названию: Intel — Z790, H810, B760…; AMD — X670E, B650…
+        public static string Chipset(string b)
+        {
+            var m = Regex.Match(b ?? "", @"(?<![A-Z0-9])([ZHBQ]\d{3}|[XBA]\d{3})", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value.ToUpperInvariant() : null;
+        }
+
+        // Склеить предложения через пробел, пропуская пустые (например, если плату не удалось определить)
+        static string Sentences(params string[] parts) { return string.Join(" ", parts.Where(p => !string.IsNullOrEmpty(p))); }
+
+        public static string OcNote(string n) { return OcNote(n, Board); }
+
+        // Разгон процессора: Intel — только модели с буквой K и только на платах Z-серии; AMD (PBO) — на платах X и B
+        public static string OcNote(string n, string boardName)
         {
             n = n ?? "";
             if (IsMobile(n))
                 return "Процессор ноутбука: разгон закрыт производителем (и в BIOS ноутбука его обычно нет). Режим работы меняет турбобуст и лимиты — так ноутбук тише или быстрее.";
+            string chip = Chipset(boardName);
+            string plate = string.IsNullOrEmpty(boardName) ? null : chip != null ? Lang.F("Плата: {0} (чипсет {1}).", boardName, chip) : Lang.F("Плата: {0}.", boardName);
+            const string mode = "Режим работы меняет только турбобуст.";
             if (n.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 var m = Regex.Match(n, @"(\d{3,5})([A-Z]{0,3})\b");
                 bool k = m.Success && m.Groups[2].Value.Contains("K");
-                if (!k) return "Множитель заблокирован (разгоняются только модели Intel с буквой K) — частоты не поднять. " +
-                               "Режим работы меняет турбобуст: «Тихий» выключает, «Турбо» делает агрессивным.";
-                return "Разблокированная модель (K): настоящий разгон — в BIOS или официальной Intel XTU, программа его не трогает (для автоматики это рискованно). " +
-                       "Режим работы меняет только турбобуст.";
+                if (!k) return Sentences("Процессор не разблокирован: разгоняются только модели Intel с буквой K — частоты не поднять.", plate,
+                                         "Режим работы меняет турбобуст: «Тихий» выключает, «Турбо» делает агрессивным.");
+                if (chip == null) return Sentences("Разблокированная модель (K). Разгон — в BIOS или Intel XTU, программа его не трогает.",
+                                                   "Плату не удалось определить: для разгона нужна плата на чипсете Z-серии (Z790, Z890).", plate);
+                if (chip[0] != 'Z') return Sentences("Разблокированная модель (K), но плата для разгона не подходит: нужен чипсет Z-серии.", plate,
+                                                     "Множитель на ней не поднять. " + mode);
+                return Sentences("Разблокированная модель (K) на плате Z-серии: разгон — в BIOS или Intel XTU, программа его не трогает (для автоматики это рискованно).", mode);
             }
             if (n.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "Ryzen лучше всего ускоряется функцией Precision Boost Overdrive (PBO) в BIOS или в AMD Ryzen Master. Режим работы меняет только турбобуст.";
+            {
+                if (chip == null) return Sentences("Ryzen лучше всего ускоряется функцией Precision Boost Overdrive (PBO) в BIOS или в AMD Ryzen Master — нужна плата на чипсете X или B.", mode);
+                if (chip[0] == 'X' || chip[0] == 'B') return Sentences("Плата подходит для PBO. Ryzen разгоняется функцией PBO в BIOS или в AMD Ryzen Master.", plate, mode);
+                return Sentences("Плата не подходит для PBO: Ryzen разгоняется только на чипсетах X или B.", plate, mode);
+            }
             return "Режим работы меняет турбобуст процессора.";
         }
     }
@@ -382,6 +425,7 @@ namespace VrOptimizer
         static bool starting;                                                   // режим включается заново при запуске программы
         public static string ManFan = "auto", ManCpu = "keep";   // ManCpu: «keep» или режим турбобуста 0…6
         public static int OcCore, OcMem;
+        public static string OcAt;                                  // когда последний раз ставили разгон (UTC, «o»)
         public static bool FanTaken, PowerChanged;
         public static string CpuScheme;
         public static int CpuAc = -1, CpuDc = -1;
@@ -394,7 +438,7 @@ namespace VrOptimizer
 
         static string FilePath { get { return Path.Combine(Backup.DirPath, "tuning.json"); } }
 
-        public static bool HasChanges { get { return Mode != "balance" || OcCore != 0 || OcMem != 0 || PowerChanged || CpuScheme != null || FreqScheme != null || PlanScheme != null || FanTaken; } }
+        public static bool HasChanges { get { return Mode != "balance" || OcCore != 0 || OcMem != 0 || OcAt != null || PowerChanged || CpuScheme != null || FreqScheme != null || PlanScheme != null || FanTaken; } }
 
         // Есть ли что возвращать (по файлу в текущей папке настроек — самопроверка подменяет папку)
         public static bool FileHasChanges() { return File.Exists(FilePath); }
@@ -402,7 +446,7 @@ namespace VrOptimizer
         public static void Load()
         {
             Mode = "balance"; ManPowerW = 0; ManFanPct = 60; ManFan = "auto"; ManCpu = "keep"; ManCpuMHz = 0;
-            OcCore = OcMem = 0; FanTaken = PowerChanged = false; CpuScheme = null; CpuAc = CpuDc = -1;
+            OcCore = OcMem = 0; OcAt = null; FanTaken = PowerChanged = false; CpuScheme = null; CpuAc = CpuDc = -1;
             FreqScheme = null; FreqAc = FreqDc = Freq1Ac = Freq1Dc = -1;
             ManPowerMode = -1; ManCurve = new[] { 30, 35, 45, 55, 65, 80, 95, 100 }; PlanScheme = PlanOverlay = PlanSet = null;
             try
@@ -416,6 +460,7 @@ namespace VrOptimizer
                 ManPowerW = i("ManPowerW", 0); ManFanPct = i("ManFanPct", 60);
                 ManFan = g("ManFan") as string ?? "auto"; ManCpu = g("ManCpu") as string ?? "keep";
                 OcCore = i("OcCore", 0); OcMem = i("OcMem", 0);
+                OcAt = g("OcAt") as string;
                 FanTaken = g("FanTaken") is bool && (bool)g("FanTaken");
                 PowerChanged = g("PowerChanged") is bool && (bool)g("PowerChanged");
                 CpuScheme = Util.Guid(g("CpuScheme") as string);   // только настоящий GUID схемы и значения 0…6
@@ -424,6 +469,7 @@ namespace VrOptimizer
                 if (ManPowerW < 0 || ManPowerW > 2000) ManPowerW = 0;
                 if (ManFanPct < 0 || ManFanPct > 100) ManFanPct = 60;
                 if (Math.Abs(OcCore) > 1000 || Math.Abs(OcMem) > 6000) OcCore = OcMem = 0;
+                if (OcCore == 0 && OcMem == 0) OcAt = null;
                 if (ManCpu == "quiet") ManCpu = "0";        // так было в версии 1.5
                 if (ManCpu == "turbo") ManCpu = "2";
                 if (CpuVal(ManCpu) < 0) ManCpu = "keep";
@@ -463,7 +509,7 @@ namespace VrOptimizer
                 Directory.CreateDirectory(Backup.DirPath);
                 var d = new Dictionary<string, object> {
                     { "Mode", Mode }, { "ManPowerW", ManPowerW }, { "ManFanPct", ManFanPct }, { "ManFan", ManFan }, { "ManCpu", ManCpu },
-                    { "OcCore", OcCore }, { "OcMem", OcMem }, { "FanTaken", FanTaken }, { "PowerChanged", PowerChanged },
+                    { "OcCore", OcCore }, { "OcMem", OcMem }, { "OcAt", OcAt }, { "FanTaken", FanTaken }, { "PowerChanged", PowerChanged },
                     { "CpuScheme", CpuScheme }, { "CpuAc", CpuAc }, { "CpuDc", CpuDc }, { "ManCpuMHz", ManCpuMHz },
                     { "FreqScheme", FreqScheme }, { "FreqAc", FreqAc }, { "FreqDc", FreqDc }, { "Freq1Ac", Freq1Ac }, { "Freq1Dc", Freq1Dc },
                     { "ManPowerMode", ManPowerMode }, { "ManCurve", ManCurve }, { "PlanScheme", PlanScheme }, { "PlanOverlay", PlanOverlay }, { "PlanSet", PlanSet }
@@ -680,8 +726,80 @@ namespace VrOptimizer
         public static string SetOc(int core, int mem)
         {
             string err = Overclock.SetOffsets(core, mem);
-            if (err == null) { OcCore = core; OcMem = mem; Save(); }
+            if (err == null) { OcCore = core; OcMem = mem; OcAt = core != 0 || mem != 0 ? DateTime.UtcNow.ToString("o") : null; Save(); }
             return err;
+        }
+
+        static string Signed(int v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.Abs(v); }
+
+        // Возвращаем, только если драйвер сбросил частоты к заводским (после перезагрузки). Если уже стоит что-то другое —
+        // это поставил кто-то другой (например, NVIDIA App), и программа его не трогает.
+        public static bool NeedsRestore(double coreNow, double memNow, int core, int mem)
+        {
+            if (core == 0 && mem == 0) return false;
+            if (Math.Abs(coreNow) > 1 || Math.Abs(memNow) > 1) return false;
+            return true;
+        }
+
+        // Драйвер NVIDIA сбрасывает разгон после перезагрузки — вернуть сохранённый (при запуске программы).
+        // Не возвращаем, если после разгона был сбой: аварийное выключение, синий экран или перезапуск драйвера видеокарты.
+        public static void RestoreOc(Action<string, string> say)
+        {
+            if (OcCore == 0 && OcMem == 0) return;
+            if (!Util.IsAdmin() || GpuVendor.IsAmd) return;
+            var r = Overclock.Read();
+            if (!r.Ok) { say(Lang.T("Разгон видеокарты не вернулся: драйвер пока не отвечает. Перезапусти программу — она попробует снова."), "warn"); return; }
+            if (!NeedsRestore(r.CoreMHz, r.MemMHz, OcCore, OcMem)) return;
+            if (AfterburnerRunning)
+            {
+                say("Разгон видеокарты не вернул: работает MSI Afterburner, он ставит свои частоты. Закрой его — и программа вернёт разгон при следующем запуске.", "warn");
+                return;
+            }
+            DateTime at;
+            if (!DateTime.TryParse(OcAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out at))
+                at = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.UtcNow;
+            string crash = CrashSince(at);
+            if (crash != null)
+            {
+                say(Lang.F("Разгон видеокарты не вернул: после него {0}. Так бывает, когда разгон слишком сильный. Попробуй «Разогнать автоматически» → «Осторожно».", Lang.T(crash)), "warn");
+                OcCore = OcMem = 0; OcAt = null; Save();
+                return;
+            }
+            string err = Overclock.SetOffsets(OcCore, OcMem);
+            if (err == null)
+            {
+                OcAt = DateTime.UtcNow.ToString("o"); Save();
+                say(Lang.F("Разгон видеокарты вернул: ядро {0} МГц, память {1} МГц. Драйвер сбрасывает его после перезагрузки.", Signed(OcCore), Signed(OcMem)), "ok");
+            }
+            else say(Lang.F("Разгон видеокарты не вернулся: {0}.", err), "warn");
+        }
+
+        // Был ли сбой после разгона: журнал «Система» — аварийное выключение (Kernel-Power 41), синий экран (1001),
+        // перезапуск драйвера видеокарты (Display 4101, nvlddmkm 153)
+        public static string CrashSince(DateTime sinceUtc)
+        {
+            try
+            {
+                string t = sinceUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+                string q = "*[System[TimeCreated[@SystemTime>='" + t + "'] and (" +
+                           "(Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41) or " +
+                           "(Provider[@Name='Microsoft-Windows-WER-SystemErrorReporting'] and EventID=1001) or " +
+                           "(Provider[@Name='Display'] and EventID=4101) or " +
+                           "(Provider[@Name='nvlddmkm'] and EventID=153))]]";
+                using (var reader = new System.Diagnostics.Eventing.Reader.EventLogReader(
+                    new System.Diagnostics.Eventing.Reader.EventLogQuery("System", System.Diagnostics.Eventing.Reader.PathType.LogName, q)))
+                using (var e = reader.ReadEvent())
+                {
+                    if (e == null) return null;
+                    switch (e.Id)
+                    {
+                        case 41: return "компьютер выключился аварийно";
+                        case 1001: return "был синий экран";
+                        default: return "драйвер видеокарты перезапускался";
+                    }
+                }
+            }
+            catch { return null; }
         }
 
         // Вернуть заводское. anyOc — сбросить разгон, даже если его включала другая программа
@@ -696,7 +814,7 @@ namespace VrOptimizer
                 if (err == null) say("Разгон видеокарты сброшен — заводские частоты.", "ok");
                 else say("Разгон не сбросился: " + err + ". Перезагрузка компьютера тоже его сбросит.", "warn");
             }
-            OcCore = OcMem = 0;
+            OcCore = OcMem = 0; OcAt = null;
             ApplyMode("balance", say);
         }
 
@@ -706,12 +824,15 @@ namespace VrOptimizer
             Load();
             if (!Util.IsAdmin()) return null;
             if (FanTaken) { Nvml.FansAuto(); FanTaken = false; Save(); }
-            if (Mode == "balance") return null;
+            var notes = new List<string>();
+            try { RestoreOc(delegate(string t, string k) { notes.Add(t); }); } catch { }
+            if (Mode == "balance") return notes.Count > 0 ? string.Join(" ", notes) : null;
             var warn = new List<string>();
             starting = true;
             try { ApplyMode(Mode, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); }); }
             finally { starting = false; }
-            return "Режим «" + ModeName(Mode) + "» включён, как в прошлый раз." + (warn.Count > 0 ? " " + string.Join(" ", warn) : "");
+            notes.Add("Режим «" + ModeName(Mode) + "» включён, как в прошлый раз." + (warn.Count > 0 ? " " + string.Join(" ", warn) : ""));
+            return string.Join(" ", notes);
         }
 
         // При закрытии программы: вентиляторы — обратно автоматике производителя
@@ -1045,6 +1166,7 @@ namespace VrOptimizer
             var hdr = new Label { Text = Lang.T("Вентиляторы видеокарты (Fan Control)"), Font = new Font(Theme.FontSemi, 11f), ForeColor = Theme.Text, AutoSize = true, BackColor = Theme.Bg };
             cPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(260) };
             Native.DarkControl(cPreset, "DarkMode_CFD");
+            ComboFit.Attach(cPreset);
             cPreset.Items.AddRange(new object[] { Lang.T("Auto — автоматика производителя"), "Silent", "Turbo", "Custom" });
             var snap = new CheckBox { Text = Lang.T("К сетке"), Checked = true, ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = true, Font = Theme.Body };
             chart = new FanCurveChart { MinPct = hasFan ? Nvml.FanMin() : 30, Enabled = hasFan };
@@ -1232,6 +1354,7 @@ namespace VrOptimizer
         {
             var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = w, Margin = new Padding(0, Ui.Px(6), 0, Ui.Px(2)) };
             Native.DarkControl(cb, "DarkMode_CFD");
+            ComboFit.Attach(cb);
             cb.Items.AddRange(items.Select(x => (object)Lang.T(x)).ToArray());
             cb.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, index));
             parent.Controls.Add(cb);

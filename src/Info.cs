@@ -57,6 +57,7 @@ namespace VrOptimizer
         }).ToArray();
 
         public const string GpuPrefKey = @"HKCU:\Software\Microsoft\DirectX\UserGpuPreferences";
+        public const string GpuSchedKey = @"HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers";   // аппаратное планирование: HwSchMode 2 = вкл
 
         // ---------- Видеокарты
         public static bool IsBasicName(string name)

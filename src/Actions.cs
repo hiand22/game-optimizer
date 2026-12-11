@@ -17,7 +17,7 @@ namespace VrOptimizer
             catch (Exception ex) { Log.Bad(okText.TrimEnd('.') + " — не получилось: " + ex.Message); }
         }
 
-        public static void Optimize(bool power, bool gameMode, bool dvr, bool gpu)
+        public static void Optimize(bool power, bool gameMode, bool dvr, bool gpu, bool hags = false)
         {
             var b = Backup.Load();
             Log.Head("Ускорение ПК");
@@ -58,6 +58,11 @@ namespace VrOptimizer
                     b.SetReg(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", 0, RegistryValueKind.DWord, "dvr", "");
                 });
 
+            if (hags)
+                Step("Аппаратное планирование видеокарты включено. Заработает после перезагрузки.", delegate {
+                    b.SetReg(Info.GpuSchedKey, "HwSchMode", 2, RegistryValueKind.DWord, "hags", "");
+                });
+
             if (gpu)
             {
                 try
@@ -77,7 +82,7 @@ namespace VrOptimizer
             b.Save();
             Log.Head("Готово!");
             Log.Tip("Перезапусти игры и VR-программы, чтобы всё подхватилось (а лучше перезагрузи компьютер).");
-            Log.Tip("Перед игрой загляни в раздел «Перед игрой» — закроет лишнее и освободит память.");
+            Log.Tip("Перед игрой загляни в «Профили игр» — блок «Перед игрой» закроет лишнее и освободит память.");
             Log.Tip("Отменить всё можно в «Настройках» → «Вернуть как было».");
         }
 

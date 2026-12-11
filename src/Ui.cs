@@ -594,7 +594,7 @@ namespace VrOptimizer
     {
         RichTextBox rtb;
         Font fontBody, fontHead;
-        ToggleSwitch tgPower, tgGameMode, tgDvr;
+        ToggleSwitch tgPower, tgGameMode, tgDvr, tgHags;
         readonly List<Control> buttons = new List<Control>();      // блокируются, пока идёт работа
         readonly List<NavItem> nav = new List<NavItem>();
         readonly Dictionary<string, Control[]> pages = new Dictionary<string, Control[]>();
@@ -1406,12 +1406,13 @@ namespace VrOptimizer
             pageTitles["profiles"] = "Профили игр";
             pages["profiles"] = ProfilesPage();
 
-            tgPower = Toggle(); tgGameMode = Toggle(); tgDvr = Toggle();
+            tgPower = Toggle(); tgGameMode = Toggle(); tgDvr = Toggle(); tgHags = Toggle();
             pageTitles["boost"] = "Ускорение ПК";
             pages["boost"] = new Control[] {
                 new SettingRow(Glyph.Power, "Питание на максимум", "Без экономии энергии для процессора, USB, Wi-Fi и PCIe — без просадок частот в играх", tgPower),
                 new SettingRow(Glyph.Game, "Игровой режим Windows", "Windows отдаёт игре приоритет и не мешает обновлениями", tgGameMode),
                 new SettingRow(Glyph.Video, "Выключить запись Xbox Game Bar", "Меньше фоновой нагрузки. Win+Alt+R перестанет записывать видео", tgDvr),
+                new SettingRow(Glyph.Speed, "Аппаратное планирование видеокарты", "Видеокарта сама распределяет очередь кадров — меньше задержка. Нужно для Frame Generation на RTX 40/50. Вступит после перезагрузки.", tgHags),
                 new SettingRow(null, "Применить включённое", "Всё можно вернуть в «Настройках» → «Вернуть как было»", Btn("Ускорить", true, StartOptimize)),
                 new SettingRow(Glyph.Refresh, "Очистить кэш шейдеров",
                     "Старый кэш шейдеров видеокарты (NVIDIA, AMD, Intel, DirectX, Steam) бывает причиной фризов после обновления драйвера или игры. Плюс временные файлы. Игры создадут кэш заново.",
@@ -1428,8 +1429,17 @@ namespace VrOptimizer
                 Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); GameReady.Run(foundGames); }); RefreshInputRow(); }));
             inputRow = new SettingRow(Glyph.Game, InputTweaks.Title, "…", Btn("Настроить", false, StartInputTweaks));
 
+            // бета: VR одной кнопкой и живая проверка Wi-Fi — видны, только если включены «Бета-функции»
+            vrModeBetaRow = new SettingRow(Glyph.Speed, "Режим VR одной кнопкой (бета)",
+                "Нажми, когда VR уже запущен: VR-программам — высокий приоритет, и сразу проверка VR и Wi-Fi. Ничего не меняется навсегда.",
+                Btn("Запустить", true, StartVrMode)) { Visible = BetaFeatures.On };
+            vrWifiBetaRow = new SettingRow(Glyph.Chart, "Живая проверка Wi-Fi для VR (бета)",
+                "30 секунд измеряю связь ПК с роутером: пропадают ли пакеты и скачет ли задержка. Связь шлема по Wi-Fi этим не измерить.",
+                Btn("Проверить", false, delegate { Busy(delegate { ClearOut(); WifiLive.Run(); }); })) { Visible = BetaFeatures.On };
             pageTitles["vr"] = "VR";
             pages["vr"] = BuildVrRows().Concat(new Control[] {
+                vrModeBetaRow,
+                vrWifiBetaRow,
                 new SettingRow(Glyph.View, "Проверка VR",
                     "VR-программы, сеть для беспроводного VR и советы для Quest Link, Virtual Desktop и SteamVR. Ничего не меняет.",
                     Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); Checks.RunVr(); }); })),
@@ -1570,7 +1580,13 @@ namespace VrOptimizer
         }
 
         // ---------- бета-функции
-        SettingRow dlssBetaRow;
+        SettingRow dlssBetaRow, vrModeBetaRow, vrWifiBetaRow;
+
+        // «Режим VR одной кнопкой»: высокий приоритет VR-программам и проверка VR (Wi-Fi, советы)
+        void StartVrMode()
+        {
+            Busy(delegate { ClearOut(); Actions.GamePrep(new List<AppUsage>()); Checks.RunVr(); });
+        }
 
         SettingRow BetaRow()
         {
@@ -1581,10 +1597,12 @@ namespace VrOptimizer
                 if (noSideEffects) return;
                 BetaFeatures.On = tg.Checked;
                 if (dlssBetaRow != null) dlssBetaRow.Visible = tg.Checked;
+                if (vrModeBetaRow != null) vrModeBetaRow.Visible = tg.Checked;
+                if (vrWifiBetaRow != null) vrWifiBetaRow.Visible = tg.Checked;
                 content.PerformLayout();
             };
             return new SettingRow(Glyph.Chip, "Бета-функции",
-                "Новые функции, которые ещё проверяются. Сейчас в бете: «Проверка DLSS в игре» (раздел NVIDIA). Могут работать не идеально — пиши, если что-то не так.", tg);
+                "Новые функции, которые ещё проверяются. Сейчас в бете: «Проверка DLSS в игре» (NVIDIA), «Режим VR одной кнопкой» и «Живая проверка Wi-Fi» (VR). Могут работать не идеально — пиши, если что-то не так.", tg);
         }
 
         void StartDlssCheck()
@@ -1679,6 +1697,7 @@ namespace VrOptimizer
                     if (groups.Contains("power")) on.Add("питание на максимум");
                     if (groups.Contains("gamemode")) on.Add("игровой режим");
                     if (groups.Contains("dvr")) on.Add("запись Xbox выключена");
+                    if (groups.Contains("hags")) on.Add("аппаратное планирование");
                     if (on.Count > 0) put("boost", "Включено: " + string.Join(", ", on), Good);
                     else put("boost", "Ещё не включено: питание на максимум, игровой режим, запись Xbox", Theme.TextDim);
                     int memCount = groups.Count(x => x.StartsWith("run:") || x.StartsWith("store:") || x.StartsWith("svc:") || x == "copilot");
@@ -1833,17 +1852,27 @@ namespace VrOptimizer
         SettingRow GameRow(GameInfo g)
         {
             var panel = new Panel { Size = new Size(Ui.Px(300), Ui.Px(34)), BackColor = Theme.Card };
-            var cb = new NoWheelCombo { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(250) };
+            var cb = new NoWheelCombo { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(170) };
             Native.DarkControl(cb, "DarkMode_CFD");
             cb.Items.Add(Lang.T("Авто — " + Profiles.KindNames[g.Kind]));
             cb.Items.Add(Lang.T("Качество")); cb.Items.Add(Lang.T("Максимум FPS")); cb.Items.Add("VR"); cb.Items.Add(Lang.T("Выключен"));
             int idx = Array.IndexOf(Profiles.ChoiceKeys, g.Profile ?? "auto");
             cb.SelectedIndex = idx < 0 ? 0 : idx;
             cb.Location = new Point(0, Math.Max(0, (panel.Height - cb.Height) / 2));
+            var play = new RoundButton { Accent = true, Text = Lang.T("Играть"), Size = new Size(Ui.Px(74), Ui.Px(34)), Location = new Point(Ui.Px(178), 0), Visible = Profiles.LaunchUrl(g) != null };
             var help = new RoundButton { Accent = false, Text = "?", Size = new Size(Ui.Px(40), Ui.Px(34)), Location = new Point(Ui.Px(260), 0) };
             panel.Controls.Add(cb);
+            panel.Controls.Add(play);
             panel.Controls.Add(help);
             var row = new SettingRow(g.IsVr ? Glyph.View : Glyph.Game, g.Name, GameDesc(g), panel);
+            row.Picture = Profiles.LoadIcon(g);
+            play.Click += delegate
+            {
+                string url = Profiles.LaunchUrl(g);
+                if (url == null) return;
+                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                catch (Exception ex) { ShowMsg(Lang.F("Не получилось запустить игру: {0}", ex.Message)); }
+            };
             cb.SelectedIndexChanged += delegate
             {
                 g.Profile = Profiles.ChoiceKeys[cb.SelectedIndex];
@@ -2416,10 +2445,11 @@ namespace VrOptimizer
             if (tgPower.Checked) items.Add("•  схема питания «Игровой оптимизатор» — максимальная производительность");
             if (tgGameMode.Checked) items.Add("•  игровой режим Windows — включить");
             if (tgDvr.Checked) items.Add("•  запись игр Xbox Game Bar — выключить");
+            if (tgHags.Checked) items.Add("•  аппаратное планирование видеокарты — включить (после перезагрузки)");
             if (items.Count == 0) { ShowMsg("Включи хотя бы один пункт."); return; }
             if (!AskYesNo("Будет изменено:\n\n" + string.Join("\n", items) + "\n\nВсё можно вернуть в «Настройках» → «Вернуть как было».\n\nПродолжить?")) return;
-            bool p = tgPower.Checked, g = tgGameMode.Checked, d = tgDvr.Checked;
-            Busy(delegate { ClearOut(); Actions.Optimize(p, g, d, false); });
+            bool p = tgPower.Checked, g = tgGameMode.Checked, d = tgDvr.Checked, h = tgHags.Checked;
+            Busy(delegate { ClearOut(); Actions.Optimize(p, g, d, false, h); });
         }
 
         void StartRebootToBios()

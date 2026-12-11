@@ -93,7 +93,7 @@ namespace VrOptimizer
             if (!double.IsNaN(st.MaxVramMB) && !double.IsNaN(st.VramTotalMB) && st.VramTotalMB > 0 && st.MaxVramMB >= st.VramTotalMB * 0.95)
                 r.Add("warn", string.Format("Видеопамяти не хватало — занято до {0:0.0} ГБ из {1:0.0}. Снизь качество текстур" + (vr ? " или разрешение в SteamVR" : "") + " — пропадут подтормаживания.", st.MaxVramMB / 1024, st.VramTotalMB / 1024));
             if (!double.IsNaN(st.MaxRamPct) && st.MaxRamPct >= 90)
-                r.Add("warn", string.Format("Оперативная память почти закончилась — до {0:0}%. Перед игрой закрой лишние программы («Перед игрой»).", st.MaxRamPct));
+                r.Add("warn", string.Format("Оперативная память почти закончилась — до {0:0}%. Перед игрой закрой лишние программы (блок «Перед игрой» в «Профилях игр»).", st.MaxRamPct));
 
             // Во что упиралось
             if (st.Samples >= 30)

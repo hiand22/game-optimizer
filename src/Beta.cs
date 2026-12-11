@@ -14,6 +14,77 @@ namespace VrOptimizer
         public static bool On { get { return AppSettings.GetBool("Beta", false); } set { AppSettings.SetBool("Beta", value); } }
     }
 
+    // Живая проверка Wi-Fi для VR (бета): 30 секунд пингуем роутер — пропадают ли пакеты и скачет ли задержка.
+    // Измеряется связь ПК с роутером. Связь шлема с роутером по Wi-Fi этим тестом не измерить — это честно пишем в отчёте.
+    static class WifiLive
+    {
+        public static string Gateway()
+        {
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback ||
+                    ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                foreach (var gw in ni.GetIPProperties().GatewayAddresses)
+                    if (gw.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !gw.Address.Equals(System.Net.IPAddress.Any))
+                        return gw.Address.ToString();
+            }
+            return null;
+        }
+
+        public static void Run()
+        {
+            Log.Head("Живая проверка Wi-Fi для VR (30 секунд)");
+            string gw = Gateway();
+            if (gw == null) { Log.Bad("Не нашёл роутер. Проверь, что ПК подключён к сети, и повтори."); return; }
+            string band = Info.WifiBand();
+            Log.Dim(Lang.F("Измеряю связь ПК с роутером ({0}). Шлем — отдельная связь, её этим тестом не измерить.", gw));
+
+            int sent = 0, lost = 0;
+            var times = new List<double>();
+            var ip = System.Net.IPAddress.Parse(gw);
+            using (var ping = new System.Net.NetworkInformation.Ping())
+            {
+                var sw = Stopwatch.StartNew();
+                for (int i = 0; i < 30; i++)
+                {
+                    try
+                    {
+                        var r = ping.Send(ip, 1000);
+                        sent++;
+                        if (r.Status == System.Net.NetworkInformation.IPStatus.Success) times.Add(r.RoundtripTime);
+                        else lost++;
+                    }
+                    catch { sent++; lost++; }
+                    // ждать до конца секунды, но не замирать: окно программы продолжает отвечать
+                    while (sw.ElapsedMilliseconds < (i + 1) * 1000L)
+                    {
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(20);
+                    }
+                }
+            }
+
+            if (times.Count > 0)
+            {
+                double avg = times.Average(), max = times.Max(), jump = 0;
+                for (int i = 1; i < times.Count; i++) jump += Math.Abs(times[i] - times[i - 1]);
+                jump = times.Count > 1 ? jump / (times.Count - 1) : 0;
+                Log.Info(Lang.F("Задержка до роутера: в среднем {0} мс, максимум {1} мс, скачки около {2} мс.",
+                    avg.ToString("0"), max.ToString("0"), jump.ToString("0")));
+                if (lost > 0) Log.Bad(Lang.F("Потеряно пакетов: {0} из {1}. В VR это даёт подёргивания и рывки картинки.", lost, sent));
+                else if (jump <= 3 && avg <= 5) Log.Ok("Связь стабильная — для беспроводного VR хорошо.");
+                else if (jump <= 10 && avg <= 10) Log.Warn("Связь терпимая: мелкие скачки задержки могут давать подёргивания в VR.");
+                else Log.Bad("Связь нестабильная: беспроводной VR будет дёргаться. Поставь роутер ближе к ПК, отключи тяжёлые загрузки в сети.");
+            }
+            else Log.Bad("Роутер не ответил ни на один пакет. Некоторые роутеры не отвечают на эту проверку — тогда тест ничего не говорит о Wi-Fi.");
+
+            if (band != null && band.StartsWith("2")) Log.Bad("ПК на Wi-Fi 2,4 ГГц — для VR это слишком медленно. Переключи на 5 или 6 ГГц.");
+            else if (band == null) Log.Dim("ПК подключён кабелем — это лучший вариант для Air Link и Virtual Desktop.");
+            Log.Tip("Шлем по Wi-Fi: держи роутер в одной комнате с местом игры, без стен между ними, и используй 5 или 6 ГГц.");
+        }
+    }
+
     // Список игр с официальным DLSS 5: встроенный + свежий с GitHub (docs/dlss5-games.json), чтобы новые игры
     // появлялись без обновления программы. Только список названий — ничего не скачивается в игры.
     static class Dlss5List
