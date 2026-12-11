@@ -1,5 +1,5 @@
-You can show the Quest 2 with your own model: put quest2.fbx into the models folder next to the app.
-The model's colours come from a texture: put the «Quest2 Textures» folder next to quest2.fbx.
-The model is lighter now; without the file the app shows the built-in headset, as before.
-The same headset appears in the «PC and headset» scene on the VR page.
-The 3D models can still be turned off in «Settings».
+New «Headset models» section in «Settings»: a button opens the models folder, and each headset shows whether its file is found.
+You can turn your own model on or off for each headset; when it is off, the built-in model is shown.
+A broken or very large texture no longer removes the model: it is shown in one colour.
+Too large or damaged model files are not loaded, and the app shows the built-in headset.
+Model files are read at start-up; switching one model restarts the app.

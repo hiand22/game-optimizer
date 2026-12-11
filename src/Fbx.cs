@@ -13,8 +13,13 @@ namespace VrOptimizer
     // Любой повреждённый или неизвестный файл — просто нет модели, и показывается встроенная.
     static class FbxReader
     {
+        // Пределы: чужой файл не должен замедлять или ронять программу
         const long MaxFile = 60L * 1024 * 1024;
-        const long MaxRaw = 200L * 1024 * 1024;
+        const long MaxRaw = 64L * 1024 * 1024;
+        const int MaxVerts = 300000;
+        const int MaxFaces = 30000;          // больше — окно начнёт тормозить при повороте
+        const long MaxTexFile = 40L * 1024 * 1024;
+        const long MaxTexPixels = 4096L * 4096L;
 
         class Node
         {
@@ -41,16 +46,35 @@ namespace VrOptimizer
                 Node geo = null;
                 foreach (var n in top) { geo = FindGeometry(n); if (geo != null) break; }
                 if (geo == null) return null;
-                Bitmap tex = null;
+                // текстура необязательна: битая или огромная картинка — модель всё равно покажется, в один цвет
+                Bitmap tex = LoadTexture(texturePath);
                 try
                 {
-                    if (texturePath != null && File.Exists(texturePath)) tex = new Bitmap(texturePath);
                     return Build(geo, color, tex);
                 }
                 finally
                 {
                     if (tex != null) tex.Dispose();
                 }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        static Bitmap LoadTexture(string path)
+        {
+            try
+            {
+                if (path == null || !File.Exists(path) || new FileInfo(path).Length > MaxTexFile) return null;
+                var bmp = new Bitmap(path);
+                if ((long)bmp.Width * bmp.Height > MaxTexPixels)
+                {
+                    bmp.Dispose();
+                    return null;
+                }
+                return bmp;
             }
             catch (Exception)
             {
@@ -103,6 +127,7 @@ namespace VrOptimizer
             }
 
             int nv = va.Count / 3;
+            if (nv > MaxVerts) return null;
             var p = new double[nv][];
             for (int i = 0; i < nv; i++)
             {
@@ -128,6 +153,9 @@ namespace VrOptimizer
             var m = new Mesh3D();
             foreach (var v in p)
                 m.V.Add(new[] { (v[0] - cx) * k, (v[1] - cy) * k, (v[2] - cz) * k });
+            foreach (var v in m.V)
+                foreach (double c in v)
+                    if (double.IsNaN(c) || double.IsInfinity(c)) return null;   // испорченные координаты — модели нет
 
             // полигоны: отрицательный индекс — последняя вершина полигона (индекс = ~значение)
             int nuv = uv == null ? 0 : uv.Count / 2;
@@ -147,6 +175,7 @@ namespace VrOptimizer
                 {
                     if (poly.Count >= 3 && poly.All(x => x >= 0 && x < nv))
                     {
+                        if (m.F.Count >= MaxFaces) return null;
                         m.F.Add(poly.ToArray());
                         m.C.Add(uvs.Count == poly.Count ? FaceColor(tex, uvs, color) : color);
                     }

@@ -1509,6 +1509,13 @@ namespace VrOptimizer
             new[] { "3D-модели", "3D-моделі", "3D models", "3D-Modelle" },
             new[] { "Объёмные модели шлема, системного блока и видеокарты: тащи мышкой, чтобы повернуть. Выключи — останутся плоские картинки, и программа станет легче. После переключения программа перезапустится.", "Об'ємні моделі шолома, системного блока і відеокарти: потягни мишкою, щоб повернути. Вимкни — залишаться плоскі картинки, і програма стане легшою. Після перемикання програма перезапуститься.", "3D models of the headset, PC tower and graphics card: drag with the mouse to rotate. Turn it off to keep the flat pictures; the app gets lighter. The app restarts after switching.", "3D-Modelle von Headset, PC-Gehäuse und Grafikkarte: mit der Maus ziehen, um zu drehen. Ausschalten, dann bleiben die flachen Bilder; die App wird leichter. Nach dem Umschalten startet die App neu." },
             new[] { "ПК и шлем", "ПК і шолом", "PC and headset", "PC und Headset" },
+            new[] { "Модели шлемов", "Моделі шоломів", "Headset models", "Headset-Modelle" },
+            new[] { "Папка моделей", "Папка моделей", "Models folder", "Modellordner" },
+            new[] { "Сюда кладутся файлы quest2.fbx, quest3.fbx и так далее — и картинки рядом. Программа подхватит их при следующем запуске.", "Сюди кладуться файли quest2.fbx, quest3.fbx і так далі — і картинки поруч. Програма підхопить їх під час наступного запуску.", "Put files such as quest2.fbx, quest3.fbx and so on here, with their textures next to them. The app picks them up on the next start.", "Hier kommen Dateien wie quest2.fbx, quest3.fbx usw. hinein, mit ihren Texturen daneben. Das Programm übernimmt sie beim nächsten Start." },
+            new[] { "Открыть папку", "Відкрити папку", "Open folder", "Ordner öffnen" },
+            new[] { "Файл найден: {0}.fbx", "Файл знайдено: {0}.fbx", "File found: {0}.fbx", "Datei gefunden: {0}.fbx" },
+            new[] { "Файла нет — показывается встроенная модель: {0}.fbx", "Файлу немає — показується вбудована модель: {0}.fbx", "No file — the built-in model is shown: {0}.fbx", "Keine Datei — das eingebaute Modell wird gezeigt: {0}.fbx" },
+            new[] { "Не получилось открыть папку: {0}", "Не вдалося відкрити папку: {0}", "Couldn't open the folder: {0}", "Der Ordner konnte nicht geöffnet werden: {0}" },
         };
     }
 }

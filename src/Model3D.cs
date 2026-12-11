@@ -279,10 +279,11 @@ namespace VrOptimizer
         // Шлем по семейству из Vr.cs: Meta Quest (белый или двухцветный), Pico, Valve Index, HTC Vive, Reverb, Beyond
         public static Mesh3D Headset(string family)
         {
-            // свою модель Quest 2 берём из models\quest2.fbx рядом с программой, если пользователь её туда положил
-            if ((family ?? "") == "quest2")
+            // своя модель из папки models (включается и выключается в «Настройках»)
+            string key = KeyFor(family);
+            if (key != null)
             {
-                var own = Quest2Fbx();
+                var own = ModelFiles.Load(key);
                 if (own != null) return own;
             }
             switch (family ?? "")
@@ -309,21 +310,24 @@ namespace VrOptimizer
             }
         }
 
-        static Mesh3D quest2Own;
-        static bool quest2Tried;
-
-        // Модель из файла читается один раз за запуск программы
-        static Mesh3D Quest2Fbx()
+        // Какой файл из папки models относится к семейству шлема (null — своей модели для него нет)
+        static string KeyFor(string family)
         {
-            if (!quest2Tried)
+            switch (family ?? "")
             {
-                quest2Tried = true;
-                string dir = System.IO.Path.Combine(Updater.Dir, "models");
-                // цвет граней — из основной текстуры, если папка «Quest2 Textures» лежит рядом с моделью
-                quest2Own = FbxReader.Load(System.IO.Path.Combine(dir, "quest2.fbx"), Color.FromArgb(230, 230, 232),
-                    System.IO.Path.Combine(dir, "Quest2 Textures", "Quest2_Base_Color.png"));
+                case "quest2": return "quest2";
+                case "quest3":
+                case "quest3s": return "quest3";
+                case "questpro": return "questpro";
+                case "pico4": return "pico4";
+                case "index": return "index";
+                case "vive":
+                case "vivepro":
+                case "vivepro2": return "vive";
+                case "reverb": return "reverb";
+                case "beyond": return "beyond";
+                default: return null;
             }
-            return quest2Own;
         }
 
         // Шлем Meta: белый скруглённый корпус, лицевая панель, две линзы, камеры по углам, ремень (верхняя дуга и задняя)

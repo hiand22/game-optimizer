@@ -1594,7 +1594,8 @@ namespace VrOptimizer
                     Btn("Выбрать, что вернуть…", true, StartRestore)),
                 new SectionLabel("Оформление")
             }).Concat(BuildStyleRows()).Concat(new Control[] {
-                Model3DRow(),
+                Model3DRow()
+            }).Concat(ModelRows()).Concat(new Control[] {
                 new SectionLabel("Бета"),
                 BetaRow(),
                 new SectionLabel("Язык и помощь"),
@@ -1619,6 +1620,46 @@ namespace VrOptimizer
         void StartVrMode()
         {
             Busy(delegate { ClearOut(); Actions.GamePrep(new List<AppUsage>()); Checks.RunVr(); });
+        }
+
+        // Свои модели шлемов: папка models и переключатель по каждой модели. Переключение перезапускает программу
+        Control[] ModelRows()
+        {
+            var list = new List<Control>();
+            list.Add(new SectionLabel("Модели шлемов"));
+            list.Add(new SettingRow(Glyph.Apps, "Папка моделей",
+                "Сюда кладутся файлы quest2.fbx, quest3.fbx и так далее — и картинки рядом. Программа подхватит их при следующем запуске.",
+                Btn("Открыть папку", false, OpenModelsFolder)));
+            foreach (var key in ModelFiles.Keys)
+            {
+                var k = key;
+                var tg = Toggle();
+                tg.Checked = ModelFiles.Enabled(k);
+                tg.CheckedChanged += delegate
+                {
+                    if (noSideEffects) return;
+                    ModelFiles.SetEnabled(k, tg.Checked);
+                    RestartApp("модели");
+                };
+                string state = ModelFiles.Found(k)
+                    ? Lang.F("Файл найден: {0}.fbx", k)
+                    : Lang.F("Файла нет — показывается встроенная модель: {0}.fbx", k);
+                list.Add(new SettingRow(Glyph.View, ModelFiles.Names[k], state, tg));
+            }
+            return list.ToArray();
+        }
+
+        void OpenModelsFolder()
+        {
+            try
+            {
+                Directory.CreateDirectory(ModelFiles.Dir);
+                Process.Start("explorer.exe", "\"" + ModelFiles.Dir + "\"");
+            }
+            catch (Exception ex)
+            {
+                ShowMsg(Lang.F("Не получилось открыть папку: {0}", ex.Message));
+            }
         }
 
         // «3D-модели»: объёмные модели или плоские картинки. Переключение перезапускает программу (как смена языка)

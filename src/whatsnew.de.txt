@@ -1,5 +1,5 @@
-Die Quest 2 kannst du mit einem eigenen Modell zeigen: Lege quest2.fbx in den Ordner models neben dem Programm.
-Die Farben des Modells kommen aus einer Textur: Lege den Ordner »Quest2 Textures« neben quest2.fbx.
-Das Modell ist jetzt heller; ohne Datei zeigt das Programm wie bisher das eingebaute Headset.
-Dasselbe Headset ist in der Szene »PC und Headset« auf der VR-Seite zu sehen.
-Die 3D-Modelle lassen sich weiterhin in den »Einstellungen« ausschalten.
+Neuer Bereich »Headset-Modelle« in den »Einstellungen«: Ein Knopf öffnet den Modellordner, bei jedem Headset ist zu sehen, ob seine Datei gefunden wurde.
+Für jedes Headset lässt sich das eigene Modell ein- oder ausschalten; ausgeschaltet wird das eingebaute Modell gezeigt.
+Eine beschädigte oder sehr große Textur entfernt das Modell nicht mehr: Es wird in einer Farbe gezeigt.
+Zu große oder beschädigte Modelldateien werden nicht geladen, und die App zeigt das eingebaute Headset.
+Modelldateien werden beim Start eingelesen; wenn du eine umschaltest, startet die App neu.
