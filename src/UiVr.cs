@@ -9,7 +9,7 @@ namespace VrOptimizer
     // Карточка «Твой шлем»: рисунок, характеристики, подключение и кнопки
     class HeadsetCard : Card, IMeasured
     {
-        readonly PictureBox pic;
+        readonly Model3DView pic;   // шлем в 3D: тащи мышкой, чтобы повернуть
         readonly Label title;
         readonly TextLabel info;
         readonly Control buttons;
@@ -19,7 +19,7 @@ namespace VrOptimizer
         public HeadsetCard(Control buttons)
         {
             this.buttons = buttons;
-            pic = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Card, Size = new Size(Ui.Px(176), Ui.Px(112)) };
+            pic = new Model3DView { Mesh = Model3DFactory.Headset(""), Yaw = -0.2, Pitch = -0.2, Size = new Size(Ui.Px(176), Ui.Px(112)) };
             title = new Label { Font = new Font(Theme.FontSemi, 13.5f), ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = true };
             info = new TextLabel { Font = Theme.Body, ForeColor = Theme.TextSecondary, BackColor = Theme.Card, AutoSize = false };
             Controls.Add(pic); Controls.Add(title); Controls.Add(info); Controls.Add(buttons);
@@ -52,9 +52,10 @@ namespace VrOptimizer
                 info.Text = Lang.T("Подключи шлем и запусти SteamVR или Meta Horizon Link — программа узнает модель, покажет её характеристики и подберёт настройки.");
                 family = "";
             }
-            var old = pic.Image;
-            pic.Image = HeadsetArt.Draw(family, pic.Width, pic.Height, !found);
-            if (old != null) old.Dispose();
+            var oldFlat = pic.Flat;
+            pic.Flat = HeadsetArt.Draw(family, pic.Width, pic.Height, !found);   // плоская картинка — если 3D выключено
+            if (oldFlat != null) oldFlat.Dispose();
+            pic.Mesh = Model3DFactory.Headset(family);   // модель — по семейству найденного шлема
             PerformLayout();
             Invalidate(true);
         }
@@ -87,6 +88,8 @@ namespace VrOptimizer
         Headset vrHs;
         double vrR = 1.0;
 
+        Model3DView vrScene;   // 3D-сцена: ПК и шлем рядом
+
         Control[] BuildVrRows()
         {
             hsCard = new HeadsetCard(Pair(Btn("Подобрать настройки", true, OnVrRecommend),
@@ -101,7 +104,8 @@ namespace VrOptimizer
             oxrBox.SelectedIndexChanged += delegate { OnOpenXrChosen(); };
             oxrRow = new SettingRow(Glyph.Apps, "Через что запускаются VR-игры (OpenXR)",
                 "Если игра не видит шлем или запускается не там — обычно дело в этом. SteamVR — для Steam Link и шлемов SteamVR, Meta Horizon Link — для Link и Air Link, Virtual Desktop — для его режима VDXR.", oxrBox);
-            return new Control[] { hsCard, svrRow, oxrRow };
+            vrScene = new Model3DView { Mesh = Model3DFactory.VrScene(""), Fill = 0.62, Height = Ui.Px(230), Visible = ThreeD.On, Yaw = -0.4, Pitch = -0.18 };
+            return new Control[] { new SectionLabel("ПК и шлем"), vrScene, new SectionLabel("Шлем и SteamVR"), hsCard, svrRow, oxrRow };
         }
 
         // Шлем и настройки — в фоне (файлы SteamVR и Meta, список USB-устройств)
@@ -128,6 +132,7 @@ namespace VrOptimizer
             vrHs = hs;
             if (tier != null) foundTier = tier;
             hsCard.SetData(hs);
+            if (vrScene != null) { vrScene.Mesh = Model3DFactory.VrScene(hs != null && hs.Found ? hs.Family : ""); vrScene.Invalidate(); }
 
             // SteamVR
             bool hasSvr = Vr.SteamVrDir() != null && all != null;

@@ -274,18 +274,75 @@ namespace VrOptimizer
         }
     }
 
+    // Вверху окна «Что нового»: какая версия стоит сейчас, есть ли новее — и кнопка «Обновить» рядом
+    class CurrentCard : Control, IMeasured
+    {
+        readonly Label title, meta, status;
+        readonly RoundButton update;
+        static readonly Color GoodColor = ColorTranslator.FromHtml("#6CCB5F");
+
+        public CurrentCard(string newerVersion, Action onUpdate)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Card;
+            title = new Label { Text = Lang.F("Твоя версия {0}", BuildInfo.Version), Font = Theme.Semibold, ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = true };
+            meta = new Label { Text = Lang.F("Сборка от {0}", Updater.BuildDate ?? "—"), Font = Theme.Small, ForeColor = Theme.TextDim, BackColor = Theme.Card, AutoSize = true };
+            status = new Label { Font = Theme.Small, BackColor = Theme.Card, AutoSize = true };
+            if (newerVersion != null)
+            {
+                status.Text = Lang.F("Доступна новая версия {0}", newerVersion);
+                status.ForeColor = Theme.Accent;
+                if (onUpdate != null)
+                {
+                    update = new RoundButton { Accent = true, Text = Lang.F("Обновить до {0}", newerVersion), Height = Ui.Px(34) };
+                    update.FitWidth(150);
+                    update.Click += delegate { onUpdate(); };
+                }
+            }
+            else
+            {
+                status.Text = Lang.T("Новых версий пока не найдено");
+                status.ForeColor = GoodColor;
+            }
+            Controls.Add(title);
+            Controls.Add(meta);
+            Controls.Add(status);
+            if (update != null) Controls.Add(update);
+        }
+
+        int Pad { get { return Ui.Px(18); } }
+        public int HeightFor(int width) { return Ui.Px(104); }
+
+        void Arrange()
+        {
+            title.Location = new Point(Pad, Ui.Px(14));
+            meta.Location = new Point(Pad, title.Bottom + Ui.Px(2));
+            int reserve = update != null ? update.Width + Ui.Px(12) : 0;
+            status.MaximumSize = new Size(Math.Max(Ui.Px(120), Width - Pad * 2 - reserve), 0);
+            status.Location = new Point(Pad, meta.Bottom + Ui.Px(8));
+            if (update != null) update.Location = new Point(Width - Pad - update.Width, (Height - update.Height) / 2);
+        }
+
+        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); Arrange(); }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+        protected override void OnPaint(PaintEventArgs e) { Theme.FillCard(e.Graphics, this, Theme.Card, Ui.Px(6)); }
+    }
+
     // Окно «Что нового»: новости и все обновления подробно. Открывается из «Настроек» и само — после обновления.
     class NewsWindow : Form
     {
         readonly StackPanel stack;
         readonly string newer;
         readonly Action onUpdate;
+        readonly CurrentCard current;
         public bool Loaded;   // список с GitHub загружен (или не получилось) — для снимков окна
 
         public NewsWindow(string newerVersion, Action onUpdate)
         {
             newer = newerVersion;
             this.onUpdate = onUpdate;
+            Action updateAndClose = onUpdate == null ? null : new Action(delegate { Close(); onUpdate(); });
+            current = new CurrentCard(newer, updateAndClose);
             Text = Lang.T("Что нового");
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
@@ -302,7 +359,7 @@ namespace VrOptimizer
             head.Controls.Add(new Label { Text = Lang.T("Новости и все обновления программы"), Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(24), Ui.Px(52)), BackColor = Theme.Bg });
 
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(64), BackColor = Theme.Bg };
-            var close = new RoundButton { Accent = onUpdate == null, Text = "Закрыть", Height = Ui.Px(34) };
+            var close = new RoundButton { Accent = true, Text = "Закрыть", Height = Ui.Px(34) };
             close.FitWidth(110);
             close.Click += delegate { Close(); };
             var all = new RoundButton { Accent = false, Text = "Все выпуски на GitHub", Height = Ui.Px(34) };
@@ -310,19 +367,10 @@ namespace VrOptimizer
             all.Click += delegate { Util.OpenUrl("https://github.com/" + Updater.Repo + "/releases"); };
             bottom.Controls.Add(close);
             bottom.Controls.Add(all);
-            RoundButton upd = null;
-            if (onUpdate != null && newer != null)
-            {
-                upd = new RoundButton { Accent = true, Text = Lang.F("Обновить до {0}", newer), Height = Ui.Px(34) };
-                upd.FitWidth(130);
-                upd.Click += delegate { Close(); onUpdate(); };
-                bottom.Controls.Add(upd);
-            }
             bottom.Layout += delegate
             {
                 int y = Ui.Px(12), r = bottom.Width - Ui.Px(22);
                 close.Location = new Point(r - close.Width, y);
-                if (upd != null) upd.Location = new Point(close.Left - Ui.Px(8) - upd.Width, y);
                 all.Location = new Point(Ui.Px(22), y);
             };
             CancelButton = close;
@@ -349,6 +397,7 @@ namespace VrOptimizer
         {
             stack.SuspendLayout();
             stack.Controls.Clear();
+            stack.Controls.Add(current);
             if (posts != null && posts.Count > 0)
             {
                 stack.Controls.Add(new SectionLabel("Новости"));

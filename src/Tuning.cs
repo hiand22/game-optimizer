@@ -1197,20 +1197,20 @@ namespace VrOptimizer
 
             // ---- слева: вкладки CPU / GPU
             var left = new Panel { Dock = DockStyle.Left, Width = LW + Ui.Px(52), BackColor = Theme.Bg };
-            var tabCpu = new RoundButton { Accent = true, Text = "CPU", Bounds = new Rectangle(Ui.Px(20), Ui.Px(16), Ui.Px(170), Ui.Px(34)) };
-            var tabGpu = new RoundButton { Accent = false, Text = "GPU", Bounds = new Rectangle(Ui.Px(198), Ui.Px(16), Ui.Px(170), Ui.Px(34)) };
+            // переключатель CPU / GPU — в том же стиле, что режимы работы на «Главном»
+            var tabs = new Segmented(new[] { "CPU", "GPU" });
+            tabs.SetBounds(Ui.Px(20), Ui.Px(16), left.Width - Ui.Px(40), Ui.Px(36));
             var cpuPage = Page();
             var gpuPage = Page();
-            left.Controls.AddRange(new Control[] { tabCpu, tabGpu, cpuPage, gpuPage });
-            left.Layout += delegate { foreach (var pg in new[] { cpuPage, gpuPage }) pg.SetBounds(Ui.Px(8), Ui.Px(58), left.Width - Ui.Px(8), Math.Max(Ui.Px(100), left.Height - Ui.Px(58))); };
+            left.Controls.AddRange(new Control[] { tabs, cpuPage, gpuPage });
+            left.Layout += delegate { foreach (var pg in new[] { cpuPage, gpuPage }) pg.SetBounds(Ui.Px(8), Ui.Px(64), left.Width - Ui.Px(8), Math.Max(Ui.Px(100), left.Height - Ui.Px(64))); };
             Action<bool> showCpu = delegate(bool c)
             {
                 cpuPage.Visible = c; gpuPage.Visible = !c;
-                tabCpu.Accent = c; tabGpu.Accent = !c;
-                tabCpu.Invalidate(); tabGpu.Invalidate();
+                tabs.Selected = c ? 0 : 1;
+                tabs.Invalidate();
             };
-            tabCpu.Click += delegate { showCpu(true); };
-            tabGpu.Click += delegate { showCpu(false); };
+            tabs.ItemClicked += delegate { showCpu(tabs.Clicked == 0); };
             ShowCpuTab = showCpu;
 
             // CPU
@@ -1232,7 +1232,8 @@ namespace VrOptimizer
                 v => v >= NoCap ? "без ограничения" : v + " МГц", LW);
             Note(cpuPage, CpuInfo.Name + ". " + CpuInfo.OcNote(CpuInfo.Name), LW);
 
-            // GPU
+            // GPU: видеокарта в 3D — тащи мышкой, чтобы повернуть
+            if (ThreeD.On) gpuPage.Controls.Add(new Model3DView { Mesh = Model3DFactory.Gpu(), Size = new Size(LW, Ui.Px(150)), Margin = new Padding(0, 0, 0, Ui.Px(2)) });
             Head(gpuPage, gpuName ?? "Видеокарта", LW);
             Note(gpuPage, preset.Family + " обычно держит " + preset.Typical + " (по отзывам владельцев). Напряжение не трогается, разгон сбрасывается перезагрузкой.", LW);
             sCore = SliderRow(gpuPage, "Core Clock Offset", hasOc ? (int)Math.Max(oc.CoreMinMHz, -300) : 0, hasOc ? (int)Math.Min(oc.CoreMaxMHz, 600) : 0, 5,

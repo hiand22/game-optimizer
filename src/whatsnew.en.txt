@@ -1,5 +1,5 @@
-«PC boost» — new switch «Hardware-accelerated GPU scheduling»: needed for Frame Generation on RTX 40/50. Takes effect after a restart.
-«Game profiles» — each game has its own icon and a «Play» button (Steam and Epic).
-The GPU overclock comes back by itself after a restart. If the driver crashed before that, it doesn't come back, and the app says why.
-CPU overclock check: the app looks at the board. Intel with a K suffix needs a Z-series board, Ryzen (PBO) needs X or B. If it doesn't fit, the app says so.
-Beta (in «Settings»): «VR mode with one button» and «Live Wi-Fi check for VR». Drop-down lists no longer cut off text.
+«Home» — the computer check is at the top, the PC tower is shown in 3D next to its specs.
+VR — a «PC and headset» scene and the headset in 3D: drag with the mouse to rotate. Quest 2 can use your own model (models\quest2.fbx next to the app).
+New «3D models» setting in «Settings»: turn the 3D models off and the flat pictures stay.
+Sections: the side menu, «Boost», «Game profiles», VR and «Settings» are grouped with captions. The «What's new» window has a «Your version» card with an update button.
+Overclock window: CPU/GPU switch in the same style as the operating modes; the graphics card is shown in 3D.

@@ -1,5 +1,5 @@
-»Leistung des PCs« — neuer Schalter »Hardwarebeschleunigte GPU-Zeitplanung«: nötig für Frame Generation bei RTX 40/50. Wirkt nach einem Neustart.
-»Spielprofile« — jedes Spiel hat ein eigenes Symbol und eine Schaltfläche »Spielen« (Steam und Epic).
-Das GPU-Übertakten kehrt nach einem Neustart von selbst zurück. Gab es vorher einen Treiberabsturz, kehrt es nicht zurück, und das Programm sagt, warum.
-Prüfung des CPU-Übertaktens: Das Programm prüft das Mainboard. Intel mit K braucht ein Z-Board, Ryzen (PBO) braucht X oder B. Passt es nicht, sagt das Programm das.
-Beta (in den »Einstellungen«): »VR-Modus mit einem Knopf« und »Live-WLAN-Prüfung für VR«. Auswahllisten schneiden keinen Text mehr ab.
+»Start« — die Computerprüfung steht oben, das PC-Gehäuse ist neben den Daten in 3D zu sehen.
+VR — eine Szene »PC und Headset« und das Headset in 3D: mit der Maus ziehen, um zu drehen. Quest 2 kann ein eigenes Modell verwenden (models\quest2.fbx neben dem Programm).
+Neue Einstellung »3D-Modelle« in den »Einstellungen«: ausschalten, dann bleiben die flachen Bilder.
+Bereiche: Seitenmenü, »Beschleunigung«, »Spielprofile«, VR und »Einstellungen« sind mit Überschriften gruppiert. Das Fenster »Was ist neu« hat eine Karte »Deine Version« mit Update-Schaltfläche.
+Übertakten-Fenster: CPU/GPU-Umschalter im Stil der Betriebsmodi; die Grafikkarte wird in 3D gezeigt.

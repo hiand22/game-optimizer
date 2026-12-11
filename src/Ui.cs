@@ -128,6 +128,10 @@ namespace VrOptimizer
                 return 0;
             }
 
+            // для проверки: картинки всех моделей шлемов (окно не открывается, другие копии не мешают)
+            int s3 = Array.IndexOf(args, "--3d-shots");
+            if (s3 >= 0 && s3 + 1 < args.Length) { Model3DFactory.SaveShots(args[s3 + 1]); return 0; }
+
             // Программа уже открыта — просто показываем её окно (и не спрашиваем права администратора ещё раз)
             if (!testMode && !elevated && !updated && waitPid == 0 && OtherInstanceRunning())
             {
@@ -753,8 +757,10 @@ namespace VrOptimizer
             head.Controls.Add(t2);
             side.Controls.Add(head);
 
+            AddCaption(side, "Обзор");
             AddNav(side, Glyph.Home, "Главное", "home");
             AddNav(side, Glyph.Chart, "Мониторинг", "monitor");
+            AddCaption(side, "Производительность");
             AddNav(side, Glyph.Speed, "Ускорение", "boost");
             AddNav(side, Glyph.List, "Профили игр", "profiles");
             AddNav(side, Glyph.Memory, "Память", "memory");
@@ -762,7 +768,9 @@ namespace VrOptimizer
             if (GpuVendor.IsAmd) AddNav(side, Glyph.Display, "AMD", "amd");
             AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");
             if (Laptop.IsLaptop) AddNav(side, Glyph.Laptop, "Ноутбук", "laptop");
+            AddCaption(side, "Устройства");
             AddNav(side, Glyph.View, "VR", "vr");
+            AddCaption(side, "Программа");
             AddNav(side, "", "Настройки", "settings");
 
             bool admin = Util.IsAdmin();
@@ -1313,6 +1321,20 @@ namespace VrOptimizer
             RefreshMonitorExtras();
         }
 
+        // Короткая подпись над группой пунктов в боковом меню
+        void AddCaption(Control parent, string text)
+        {
+            parent.Controls.Add(new Label
+            {
+                Text = Lang.T(text),
+                Font = Theme.Small,
+                ForeColor = Theme.TextDim,
+                BackColor = Theme.Bg,
+                AutoSize = true,
+                Margin = new Padding(Ui.Px(14), Ui.Px(12), 0, Ui.Px(2))
+            });
+        }
+
         void AddNav(Control parent, string icon, string text, string key)
         {
             var n = new NavItem(icon, text);
@@ -1362,7 +1384,7 @@ namespace VrOptimizer
             checkMoreBtn.Enabled = false;
             checkRow = new SettingRow(Glyph.Refresh, "Проверка компьютера", CheckIdleText,
                 Pair(checkMoreBtn, Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); RunHomeCheck(true); }); })));
-            pages["home"] = BuildOverview().Concat(new Control[] { hub, checkRow }).ToArray();
+            pages["home"] = new Control[] { new SectionLabel("Состояние"), checkRow }.Concat(BuildOverview()).Concat(new Control[] { new SectionLabel("Разделы"), hub }).ToArray();
 
             // Мониторинг
             gpuCard = new MetricCard(Glyph.Display, "Видеокарта");
@@ -1409,11 +1431,13 @@ namespace VrOptimizer
             tgPower = Toggle(); tgGameMode = Toggle(); tgDvr = Toggle(); tgHags = Toggle();
             pageTitles["boost"] = "Ускорение ПК";
             pages["boost"] = new Control[] {
+                new SectionLabel("Питание и игры"),
                 new SettingRow(Glyph.Power, "Питание на максимум", "Без экономии энергии для процессора, USB, Wi-Fi и PCIe — без просадок частот в играх", tgPower),
                 new SettingRow(Glyph.Game, "Игровой режим Windows", "Windows отдаёт игре приоритет и не мешает обновлениями", tgGameMode),
                 new SettingRow(Glyph.Video, "Выключить запись Xbox Game Bar", "Меньше фоновой нагрузки. Win+Alt+R перестанет записывать видео", tgDvr),
                 new SettingRow(Glyph.Speed, "Аппаратное планирование видеокарты", "Видеокарта сама распределяет очередь кадров — меньше задержка. Нужно для Frame Generation на RTX 40/50. Вступит после перезагрузки.", tgHags),
                 new SettingRow(null, "Применить включённое", "Всё можно вернуть в «Настройках» → «Вернуть как было»", Btn("Ускорить", true, StartOptimize)),
+                new SectionLabel("Обслуживание"),
                 new SettingRow(Glyph.Refresh, "Очистить кэш шейдеров",
                     "Старый кэш шейдеров видеокарты (NVIDIA, AMD, Intel, DirectX, Steam) бывает причиной фризов после обновления драйвера или игры. Плюс временные файлы. Игры создадут кэш заново.",
                     Btn("Выбрать, что очистить…", false, StartCleanup))
@@ -1438,8 +1462,7 @@ namespace VrOptimizer
                 Btn("Проверить", false, delegate { Busy(delegate { ClearOut(); WifiLive.Run(); }); })) { Visible = BetaFeatures.On };
             pageTitles["vr"] = "VR";
             pages["vr"] = BuildVrRows().Concat(new Control[] {
-                vrModeBetaRow,
-                vrWifiBetaRow,
+                new SectionLabel("Запуск VR"),
                 new SettingRow(Glyph.View, "Проверка VR",
                     "VR-программы, сеть для беспроводного VR и советы для Quest Link, Virtual Desktop и SteamVR. Ничего не меняет.",
                     Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); Checks.RunVr(); }); })),
@@ -1448,7 +1471,10 @@ namespace VrOptimizer
                     Btn("Включить", true, StartVrGpu)),
                 new SettingRow(Glyph.Speed, "Высокий приоритет для VR",
                     "Поднимает приоритет SteamVR, Quest Link и Virtual Desktop. Нажимай, когда VR уже запущен.",
-                    Btn("Поднять", true, delegate { Busy(delegate { ClearOut(); Actions.GamePrep(new List<AppUsage>()); }); }))
+                    Btn("Поднять", true, delegate { Busy(delegate { ClearOut(); Actions.GamePrep(new List<AppUsage>()); }); })),
+                new SectionLabel("Бета"),
+                vrModeBetaRow,
+                vrWifiBetaRow
             }).ToArray();
 
             // Разгон и охлаждение: режимы как в G-Helper, разгон автоматически или ползунками
@@ -1536,13 +1562,15 @@ namespace VrOptimizer
             updPair = Pair(Btn("Что нового", false, ShowNews), updBtn);
             updRow = new SettingRow(Glyph.Download, "Обновления", UpdBase, updPair);
             pageTitles["settings"] = "Настройки";
-            var settingsRows = new List<Control> { updRow };
+            // Настройки разбиты на разделы: обновления, запуск и работа, оформление, возврат, бета, язык и помощь
+            var settingsRows = new List<Control> { new SectionLabel("Обновления"), updRow };
             // Программа лежит там, куда может писать любая программа, — кнопка переезда в Program Files (пока не перенесена)
             if (Install.UsersCanWrite(Updater.Dir))
                 settingsRows.Add(new SettingRow(Glyph.Shield, "Перенести в Program Files",
                     "Сейчас программа лежит в папке, куда может писать любая программа, — её файл можно незаметно подменить, а запускается она с правами администратора. В Program Files так нельзя. Ярлыки и настройки сохранятся.",
                     Btn("Перенести", true, delegate { if (TuneAllowed()) OfferMove(); })));
             // Значок у часов, запуск вместе с Windows, отчёт после игры
+            settingsRows.Add(new SectionLabel("Запуск и работа"));
             tgTray = Toggle(); tgTray.Checked = AppSettings.Tray;
             tgAutostart = Toggle(); tgAutostart.Checked = false;
             tgReport = Toggle(); tgReport.Checked = AppSettings.GameReport;
@@ -1560,11 +1588,16 @@ namespace VrOptimizer
                 "Всё ли на месте: ярлыки, запись в «Установленных приложениях», автозапуск, файлы настроек, нужные службы Windows. Что сломано — исправит.",
                 Btn("Проверить", false, delegate { Busy(delegate { ClearOut(); SelfCheck.Show(); }); RefreshAutostartRow(); })));
             pages["settings"] = settingsRows.Concat(new Control[] {
+                new SectionLabel("Возврат"),
                 new SettingRow(Glyph.History, "Вернуть как было",
                     "Всё, что меняла программа, можно вернуть целиком или по отдельным пунктам.",
-                    Btn("Выбрать, что вернуть…", true, StartRestore))
+                    Btn("Выбрать, что вернуть…", true, StartRestore)),
+                new SectionLabel("Оформление")
             }).Concat(BuildStyleRows()).Concat(new Control[] {
+                Model3DRow(),
+                new SectionLabel("Бета"),
                 BetaRow(),
+                new SectionLabel("Язык и помощь"),
                 new SettingRow("", "Язык", "Язык интерфейса программы. После выбора программа перезапустится.", langBox),
                 new SettingRow(Glyph.Bug, "Сообщить о проблеме",
                     "Что-то не работает или выдаёт ошибку? Отправь отчёт разработчику — перед отправкой покажу, что в нём. Личных данных там нет.",
@@ -1586,6 +1619,21 @@ namespace VrOptimizer
         void StartVrMode()
         {
             Busy(delegate { ClearOut(); Actions.GamePrep(new List<AppUsage>()); Checks.RunVr(); });
+        }
+
+        // «3D-модели»: объёмные модели или плоские картинки. Переключение перезапускает программу (как смена языка)
+        SettingRow Model3DRow()
+        {
+            var tg = Toggle();
+            tg.Checked = ThreeD.On;
+            tg.CheckedChanged += delegate
+            {
+                if (noSideEffects) return;
+                ThreeD.On = tg.Checked;
+                RestartApp("3D-модели");
+            };
+            return new SettingRow(Glyph.View, "3D-модели",
+                "Объёмные модели шлема, системного блока и видеокарты: тащи мышкой, чтобы повернуть. Выключи — останутся плоские картинки, и программа станет легче. После переключения программа перезапустится.", tg);
         }
 
         SettingRow BetaRow()
@@ -1819,7 +1867,7 @@ namespace VrOptimizer
         Control[] ProfilesPage()
         {
             RefreshInputRow();
-            var list = new List<Control> { pcRow, autoRow, sessionRow, histRow, prepLabel, prepRow, readyRow, inputRow, gamesRow };
+            var list = new List<Control> { pcRow, new SectionLabel("Автоматика"), autoRow, sessionRow, histRow, prepLabel, prepRow, readyRow, inputRow, new SectionLabel("Твои игры"), gamesRow };
             if (foundGames == null) return list.ToArray();
             if (shownGames != foundGames)
             {

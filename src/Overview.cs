@@ -270,22 +270,32 @@ namespace VrOptimizer
         int Pad { get { return Ui.Px(18); } }
         int RowH { get { return Ui.Px(27); } }
         int TitleH { get { return Ui.Px(30); } }
-        int Cols(int width) { return width >= Ui.Px(640) ? 2 : 1; }
+        int Cols(int width) { return width >= Ui.Px(520) ? 2 : 1; }
+
+        // 3D-модель справа (если задана): текст занимает оставшуюся ширину
+        public Control Side;
+        int SideW { get { return Side == null || !Side.Visible ? 0 : Ui.Px(130); } }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (Side != null) Side.Bounds = new Rectangle(Width - SideW + Ui.Px(4), Ui.Px(10), SideW - Ui.Px(14), Height - Ui.Px(20));
+        }
 
         public int HeightFor(int width)
         {
-            int c = Cols(width), rows = (keys.Count + c - 1) / c;
-            return Pad + TitleH + rows * RowH + Pad - Ui.Px(6);
+            int c = Cols(width - SideW), rows = (keys.Count + c - 1) / c;
+            return Math.Max(Pad + TitleH + rows * RowH + Pad - Ui.Px(6), SideW > 0 ? Ui.Px(200) : 0);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
-            TextRenderer.DrawText(g, Lang.T(title), Theme.Semibold, new Rectangle(Pad, Pad - Ui.Px(4), Width - Pad * 2, TitleH), Theme.Text, Theme.Card,
+            TextRenderer.DrawText(g, Lang.T(title), Theme.Semibold, new Rectangle(Pad, Pad - Ui.Px(4), Width - SideW - Pad * 2, TitleH), Theme.Text, Theme.Card,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine);
-            int c = Cols(Width), rows = (keys.Count + c - 1) / c;
-            int colW = (Width - Pad * 2 - (c - 1) * Ui.Px(24)) / c;
+            int c = Cols(Width - SideW), rows = (keys.Count + c - 1) / c;
+            int colW = (Width - SideW - Pad * 2 - (c - 1) * Ui.Px(24)) / c;
             for (int col = 0; col < c; col++)
             {
                 // названия по столбцу — одной ширины, чтобы значения стояли ровно (столбец сверху вниз)
