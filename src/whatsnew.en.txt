@@ -1,5 +1,5 @@
-﻿«Before gaming» moved into «Game profiles» — one item fewer in the menu.
-«Ready to play?» — a check in a couple of seconds: battery, free memory and space on the drives with games, downloads and Windows updates, GPU temperature. Changes nothing.
-«Keyboard and mouse for games» — the «Sticky Keys» window from 5 Shift presses no longer throws you out of the game, and mouse acceleration is turned off. Undo with «Restore».
-The app's power plan is now called «Game Optimizer» (in the app's language) instead of «VR Optimizer»; extra copies left by old versions are removed automatically.
-Beta features (switch on in «Settings»): «DLSS check for a game» — whether it has DLSS 5 officially or only through fan mods, and which DLSS files it has; can turn on the newest DLSS model through the NVIDIA driver.
+«PC boost» — new switch «Hardware-accelerated GPU scheduling»: needed for Frame Generation on RTX 40/50. Takes effect after a restart.
+«Game profiles» — each game has its own icon and a «Play» button (Steam and Epic).
+The GPU overclock comes back by itself after a restart. If the driver crashed before that, it doesn't come back, and the app says why.
+CPU overclock check: the app looks at the board. Intel with a K suffix needs a Z-series board, Ryzen (PBO) needs X or B. If it doesn't fit, the app says so.
+Beta (in «Settings»): «VR mode with one button» and «Live Wi-Fi check for VR». Drop-down lists no longer cut off text.
