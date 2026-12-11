@@ -1,6 +1,21 @@
 {
   "news": [
     {
+      "date": "2026-12-11",
+      "title": {
+        "ru": "Версия 1.8.15: значки игр, «Играть» и бета-функции VR",
+        "uk": "Версія 1.8.15: значки ігор, «Грати» і бета-функції VR",
+        "en": "Version 1.8.15: game icons, «Play» and VR beta features",
+        "de": "Version 1.8.15: Spiel-Symbole, „Spielen“ und VR-Beta-Funktionen"
+      },
+      "text": {
+        "ru": "Профили игр: у каждой игры свой значок и кнопка «Играть» — запускает игру через Steam или Epic.\nУскорение ПК: переключатель «Аппаратное планирование видеокарты» (вступит после перезагрузки).\nБета (в «Настройках»): «Режим VR одной кнопкой» и «Живая проверка Wi-Fi для VR».",
+        "uk": "Профілі ігор: у кожної гри свій значок і кнопка «Грати» — запускає гру через Steam або Epic.\nПрискорення ПК: перемикач «Апаратне планування відеокарти» (набуде чинності після перезавантаження).\nБета (у «Налаштуваннях»): «Режим VR однією кнопкою» і «Жива перевірка Wi-Fi для VR».",
+        "en": "Game profiles: each game has its own icon and a «Play» button — it starts the game through Steam or Epic.\nPC boost: the «Hardware-accelerated GPU scheduling» switch (takes effect after a restart).\nBeta (in «Settings»): «VR mode with one button» and «Live Wi-Fi check for VR».",
+        "de": "Spielprofile: jedes Spiel hat ein eigenes Symbol und eine Schaltfläche „Spielen“ — sie startet das Spiel über Steam oder Epic.\nLeistung des PCs: der Schalter „Hardwarebeschleunigte GPU-Zeitplanung“ (wirkt nach einem Neustart).\nBeta (in den „Einstellungen“): „VR-Modus mit einem Knopf“ und „Live-WLAN-Prüfung für VR“."
+      }
+    },
+    {
       "date": "2026-12-08",
       "title": {
         "ru": "Почему не было версий 1.8.11 и 1.8.13",
