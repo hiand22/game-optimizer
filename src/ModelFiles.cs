@@ -10,12 +10,13 @@ namespace VrOptimizer
     // показывается встроенная.
     static class ModelFiles
     {
-        public static readonly string[] Keys = { "quest2", "quest3", "questpro", "pico4", "index", "vive", "reverb", "beyond" };
+        public static readonly string[] Keys = { "quest2", "quest3", "questpro", "pico4", "index", "vive", "reverb", "beyond", "tower", "gpu" };
 
         public static readonly Dictionary<string, string> Names = new Dictionary<string, string>
         {
             { "quest2", "Meta Quest 2" }, { "quest3", "Meta Quest 3" }, { "questpro", "Meta Quest Pro" }, { "pico4", "Pico 4" },
-            { "index", "Valve Index" }, { "vive", "HTC Vive" }, { "reverb", "HP Reverb G2" }, { "beyond", "Bigscreen Beyond" }
+            { "index", "Valve Index" }, { "vive", "HTC Vive" }, { "reverb", "HP Reverb G2" }, { "beyond", "Bigscreen Beyond" },
+            { "tower", "Системный блок (tower)" }, { "gpu", "Видеокарта (gpu)" }
         };
 
         static readonly Dictionary<string, Mesh3D> cache = new Dictionary<string, Mesh3D>();

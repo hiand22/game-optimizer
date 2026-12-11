@@ -14,10 +14,10 @@ namespace VrOptimizer
     static class FbxReader
     {
         // Пределы: чужой файл не должен замедлять или ронять программу
-        const long MaxFile = 60L * 1024 * 1024;
+        const long MaxFile = 25L * 1024 * 1024;   // модель шлема — сотни килобайт; большой файл подвесил бы окно при чтении
         const long MaxRaw = 64L * 1024 * 1024;
         const int MaxVerts = 300000;
-        const int MaxFaces = 30000;          // больше — окно начнёт тормозить при повороте
+        const int MaxFaces = 15000;          // больше — окно начнёт тормозить при повороте (у Quest 2 около 2800)
         const long MaxTexFile = 40L * 1024 * 1024;
         const long MaxTexPixels = 4096L * 4096L;
 
@@ -46,16 +46,21 @@ namespace VrOptimizer
                 Node geo = null;
                 foreach (var n in top) { geo = FindGeometry(n); if (geo != null) break; }
                 if (geo == null) return null;
+                double[] rot, scale;
+                ReadTransform(top, out rot, out scale);
                 // текстура необязательна: битая или огромная картинка — модель всё равно покажется, в один цвет
                 Bitmap tex = LoadTexture(texturePath);
+                Mesh3D built = null;
                 try
                 {
-                    return Build(geo, color, tex);
+                    built = Build(geo, color, tex, rot, scale);
                 }
                 finally
                 {
-                    if (tex != null) tex.Dispose();
+                    // картинка нужна, пока жива модель (она рисуется по граням); если модели нет — освобождаем
+                    if (built == null && tex != null) tex.Dispose();
                 }
+                return built;
             }
             catch (Exception)
             {
@@ -111,7 +116,63 @@ namespace VrOptimizer
             return null;
         }
 
-        static Mesh3D Build(Node geo, Color color, Bitmap tex)
+        // Поворот и масштаб узла модели (Lcl Rotation, Lcl Scaling): Blender записывает их отдельно от вершин.
+        // Берём первый узел Model, где они заданы, иначе — без поворота и масштаба
+        static void ReadTransform(List<Node> top, out double[] rot, out double[] scale)
+        {
+            rot = new double[] { 0, 0, 0 };
+            scale = new double[] { 1, 1, 1 };
+            foreach (var n in top)
+                if (FindTransform(n, rot, scale)) return;
+        }
+
+        static bool FindTransform(Node n, double[] rot, double[] scale)
+        {
+            if (n.Name == "Model")
+            {
+                foreach (var props in n.Children.Where(c => c.Name == "Properties70"))
+                    foreach (var p in props.Children)
+                    {
+                        if (p.Name != "P" || p.Props.Count < 7) continue;
+                        string name = p.Props[0] as string;
+                        if (name == "Lcl Rotation") Vec(p, rot);
+                        if (name == "Lcl Scaling") Vec(p, scale);
+                    }
+                if (rot[0] != 0 || rot[1] != 0 || rot[2] != 0 || scale[0] != 1 || scale[1] != 1 || scale[2] != 1) return true;
+            }
+            foreach (var c in n.Children)
+                if (FindTransform(c, rot, scale)) return true;
+            return false;
+        }
+
+        static void Vec(Node p, double[] into)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                if (p.Props[4 + i] is double) into[i] = (double)p.Props[4 + i];
+                else if (p.Props[4 + i] is float) into[i] = (float)p.Props[4 + i];
+            }
+        }
+
+        // Масштаб, затем поворот: X, потом Y, потом Z (градусы)
+        static double[] Transform(double[] v, double[] rot, double[] scale)
+        {
+            double x = v[0] * scale[0], y = v[1] * scale[1], z = v[2] * scale[2];
+            double a = rot[0] * Math.PI / 180, c = Math.Cos(a), s = Math.Sin(a);
+            double y1 = y * c - z * s, z1 = y * s + z * c;
+            y = y1; z = z1;
+            a = rot[1] * Math.PI / 180; c = Math.Cos(a); s = Math.Sin(a);
+            double x1 = x * c + z * s;
+            z1 = -x * s + z * c;
+            x = x1; z = z1;
+            a = rot[2] * Math.PI / 180; c = Math.Cos(a); s = Math.Sin(a);
+            x1 = x * c - y * s;
+            y1 = x * s + y * c;
+            x = x1; y = y1;
+            return new[] { x, y, z };
+        }
+
+        static Mesh3D Build(Node geo, Color color, Bitmap tex, double[] rot, double[] scale)
         {
             var va = geo.Children.First(c => c.Name == "Vertices").Props.FirstOrDefault() as Arr;
             var ia = geo.Children.First(c => c.Name == "PolygonVertexIndex").Props.FirstOrDefault() as Arr;
@@ -131,7 +192,7 @@ namespace VrOptimizer
             var p = new double[nv][];
             for (int i = 0; i < nv; i++)
             {
-                p[i] = new[] { Num(va, i * 3), Num(va, i * 3 + 1), Num(va, i * 3 + 2) };
+                p[i] = Transform(new[] { Num(va, i * 3), Num(va, i * 3 + 1), Num(va, i * 3 + 2) }, rot, scale);
             }
 
             // центр по габаритам и масштаб до радиуса 0.7
@@ -175,9 +236,18 @@ namespace VrOptimizer
                 {
                     if (poly.Count >= 3 && poly.All(x => x >= 0 && x < nv))
                     {
-                        if (m.F.Count >= MaxFaces) return null;
-                        m.F.Add(poly.ToArray());
-                        m.C.Add(uvs.Count == poly.Count ? FaceColor(tex, uvs, color) : color);
+                        bool hasUv = uvs.Count == poly.Count;
+                        // полигон делим на треугольники: так картинка ложится на каждую грань точно
+                        for (int t = 1; t + 1 < poly.Count; t++)
+                        {
+                            if (m.F.Count >= MaxFaces) return null;
+                            var tuv = hasUv ? new[] { uvs[0], uvs[t], uvs[t + 1] } : null;
+                            Color c = hasUv ? FaceColor(tex, new List<double[]> { uvs[0], uvs[t], uvs[t + 1] }, color) : color;
+                            m.F.Add(new[] { poly[0], poly[t], poly[t + 1] });
+                            m.C.Add(c);
+                            m.UV.Add(tuv);
+                            m.Tex.Add(hasUv ? tex : null);
+                        }
                     }
                     poly.Clear();
                     uvs.Clear();

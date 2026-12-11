@@ -330,7 +330,7 @@ namespace VrOptimizer
                       !Profiles.LooksLikeMainExe("UnityCrashHandler64.exe") && !Profiles.LooksLikeMainExe("readme.txt"), "game main exe skips tools");
                 // 3D-модели: есть грани и все номера вершин в них существуют
                 var models = new[] { Model3DFactory.Headset("quest2"), Model3DFactory.Headset("index"), Model3DFactory.Headset("beyond"), Model3DFactory.Tower(), Model3DFactory.Gpu() };
-                check(models.All(md => md.F.Count > 10 && md.C.Count == md.F.Count && md.F.All(f => f.All(vi => vi >= 0 && vi < md.V.Count))), "3D models: faces point at real vertices");
+                check(models.All(md => md.F.Count > 10 && md.C.Count == md.F.Count && md.UV.Count == md.F.Count && md.Tex.Count == md.F.Count && md.F.All(f => f.All(vi => vi >= 0 && vi < md.V.Count))), "3D models: faces point at real vertices");
                 check(FbxReader.Load(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "no-such-model-xyz.fbx"), System.Drawing.Color.White) == null, "FBX reader: missing file gives no model");
                 // память: LPDDR, половинная частота от BIOS, ноутбук — без ложного «XMP выключен»
                 check(Ram.TypeName(35) == "LPDDR5" && Ram.TypeName(30) == "LPDDR4" && Ram.TypeName(34) == "DDR5" && Ram.TypeName(26) == "DDR4" && Ram.TypeName(0) == "", "memory types incl. LPDDR4/5");

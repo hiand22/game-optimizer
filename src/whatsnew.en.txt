@@ -1,5 +1,5 @@
-New «Headset models» section in «Settings»: a button opens the models folder, and each headset shows whether its file is found.
-You can turn your own model on or off for each headset; when it is off, the built-in model is shown.
-A broken or very large texture no longer removes the model: it is shown in one colour.
-Too large or damaged model files are not loaded, and the app shows the built-in headset.
-Model files are read at start-up; switching one model restarts the app.
+The Quest 2 model from a file now has its texture: the picture is laid on the model by UV coordinates.
+The headset model from a file stands as intended: the node rotation is applied, and in the scene the headset sits on the floor by its lowest point.
+Your own PC tower and graphics card models: tower.fbx and gpu.fbx in the models folder replace the built-in ones.
+New «Own models» section in «Settings»: the folder and a switch for each model.
+Damaged or very large models no longer crash the app — the built-in version is shown instead.

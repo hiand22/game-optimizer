@@ -1626,9 +1626,9 @@ namespace VrOptimizer
         Control[] ModelRows()
         {
             var list = new List<Control>();
-            list.Add(new SectionLabel("Модели шлемов"));
+            list.Add(new SectionLabel("Свои модели"));
             list.Add(new SettingRow(Glyph.Apps, "Папка моделей",
-                "Сюда кладутся файлы quest2.fbx, quest3.fbx и так далее — и картинки рядом. Программа подхватит их при следующем запуске.",
+                "Сюда кладутся файлы quest2.fbx, quest3.fbx и так далее, а также tower.fbx (системный блок) и gpu.fbx (видеокарта). Картинки — рядом. Программа подхватит их при следующем запуске.",
                 Btn("Открыть папку", false, OpenModelsFolder)));
             foreach (var key in ModelFiles.Keys)
             {

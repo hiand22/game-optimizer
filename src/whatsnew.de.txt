@@ -1,5 +1,5 @@
-Neuer Bereich »Headset-Modelle« in den »Einstellungen«: Ein Knopf öffnet den Modellordner, bei jedem Headset ist zu sehen, ob seine Datei gefunden wurde.
-Für jedes Headset lässt sich das eigene Modell ein- oder ausschalten; ausgeschaltet wird das eingebaute Modell gezeigt.
-Eine beschädigte oder sehr große Textur entfernt das Modell nicht mehr: Es wird in einer Farbe gezeigt.
-Zu große oder beschädigte Modelldateien werden nicht geladen, und die App zeigt das eingebaute Headset.
-Modelldateien werden beim Start eingelesen; wenn du eine umschaltest, startet die App neu.
+Das Quest-2-Modell aus einer Datei hat jetzt seine Textur: das Bild wird anhand der UV-Koordinaten auf das Modell gelegt.
+Das Headset-Modell aus einer Datei steht wie vorgesehen: die Knotendrehung wird angewendet, und in der Szene steht das Headset am Boden nach seinem tiefsten Punkt.
+Eigene Modelle für PC-Gehäuse und Grafikkarte: tower.fbx und gpu.fbx im Ordner models ersetzen die eingebauten.
+Neuer Bereich »Eigene Modelle« in den »Einstellungen«: Ordner und Schalter für jedes Modell.
+Beschädigte oder sehr große Modelle bringen das Programm nicht mehr zum Absturz — stattdessen wird die eingebaute Version gezeigt.

@@ -14,11 +14,13 @@ namespace VrOptimizer
         public readonly List<double[]> V = new List<double[]>();   // вершины: x, y, z
         public readonly List<int[]> F = new List<int[]>();          // грани: номера вершин
         public readonly List<Color> C = new List<Color>();          // цвет каждой грани
+        public readonly List<double[][]> UV = new List<double[][]>();   // координаты текстуры вершин грани (null — без текстуры)
+        public readonly List<Bitmap> Tex = new List<Bitmap>();          // текстура грани (null — грань одного цвета C)
         public double Ambient = 0.42;                               // минимальная яркость граней в тени (светлые модели — больше)
 
         int Add(double x, double y, double z) { V.Add(new[] { x, y, z }); return V.Count - 1; }
 
-        void Face(int[] idx, Color c) { F.Add(idx); C.Add(c); }
+        void Face(int[] idx, Color c) { F.Add(idx); C.Add(c); UV.Add(null); Tex.Add(null); }
 
         // Прямоугольный брусок: центр (cx, cy, cz) и размеры по осям
         public void Box(double cx, double cy, double cz, double sx, double sy, double sz, Color c)
@@ -77,6 +79,8 @@ namespace VrOptimizer
                 var nf = new int[f.Length];
                 for (int k = 0; k < f.Length; k++) nf[k] = b + f[k];
                 Face(nf, o.C[i]);
+                UV[UV.Count - 1] = o.UV[i];
+                Tex[Tex.Count - 1] = o.Tex[i];
             }
         }
 
@@ -148,6 +152,18 @@ namespace VrOptimizer
                     pts.Add(new[] { cx + x, cy + y, 0.0 });
                 }
             return pts;
+        }
+
+        // Самая нижняя точка модели: по ней ставят модель на пол
+        public double MinY
+        {
+            get
+            {
+                double y = 0;
+                bool any = false;
+                foreach (var p in V) { if (!any || p[1] < y) y = p[1]; any = true; }
+                return y;
+            }
         }
 
         // Радиус описанной сферы: по нему подбирается масштаб, чтобы модель помещалась в окне и не менялась при повороте
@@ -225,6 +241,44 @@ namespace VrOptimizer
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            try { DrawModel(e); }
+            catch (Exception) { }   // испорченная модель не должна ронять окно — просто не рисуется
+        }
+
+        // Углы треугольника чуть раздвигаем от его центра на px пикселей
+        static PointF[] Grow(PointF[] p, float px)
+        {
+            float cx = (p[0].X + p[1].X + p[2].X) / 3, cy = (p[0].Y + p[1].Y + p[2].Y) / 3;
+            var r = new PointF[p.Length];
+            for (int i = 0; i < p.Length; i++)
+            {
+                float dx = p[i].X - cx, dy = p[i].Y - cy;
+                float len = (float)Math.Sqrt(dx * dx + dy * dy);
+                r[i] = len < 1e-3f ? p[i] : new PointF(p[i].X + dx / len * px, p[i].Y + dy / len * px);
+            }
+            return r;
+        }
+
+        // Матрица, которая переводит картинку на треугольник: точки картинки (пиксели) → точки треугольника на экране.
+        // null — треугольник вырожденный, тогда грань рисуется одним цветом
+        static Matrix TextureMatrix(PointF[] p, double[][] uv, Bitmap tex)
+        {
+            if (p.Length != 3 || uv.Length != 3 || uv[0] == null || uv[1] == null || uv[2] == null) return null;
+            double w = tex.Width - 1, h = tex.Height - 1;
+            double t0x = uv[0][0] * w, t0y = (1 - uv[0][1]) * h;
+            double d1x = uv[1][0] * w - t0x, d1y = (1 - uv[1][1]) * h - t0y;
+            double d2x = uv[2][0] * w - t0x, d2y = (1 - uv[2][1]) * h - t0y;
+            double det = d1x * d2y - d2x * d1y;
+            if (Math.Abs(det) < 1e-9) return null;
+            double e1x = p[1].X - p[0].X, e1y = p[1].Y - p[0].Y, e2x = p[2].X - p[0].X, e2y = p[2].Y - p[0].Y;
+            double a00 = (e1x * d2y - e2x * d1y) / det, a01 = (e2x * d1x - e1x * d2x) / det;
+            double a10 = (e1y * d2y - e2y * d1y) / det, a11 = (e2y * d1x - e1y * d2x) / det;
+            double tx = p[0].X - (a00 * t0x + a01 * t0y), ty = p[0].Y - (a10 * t0x + a11 * t0y);
+            return new Matrix((float)a00, (float)a10, (float)a01, (float)a11, (float)tx, (float)ty);
+        }
+
+        void DrawModel(PaintEventArgs e)
+        {
             var g = e.Graphics;
             g.Clear(BackColor);
             if (!ThreeD.On)
@@ -257,6 +311,7 @@ namespace VrOptimizer
             var order = Enumerable.Range(0, Mesh.F.Count)
                 .OrderBy(fi => Mesh.F[fi].Average(vi => r[vi][2]))
                 .ToList();
+            var brushes = new Dictionary<Bitmap, TextureBrush>();
             foreach (int fi in order)
             {
                 int[] f = Mesh.F[fi];
@@ -266,10 +321,30 @@ namespace VrOptimizer
                     new[] { r[f[1]][0] - r[f[0]][0], r[f[1]][1] - r[f[0]][1], r[f[1]][2] - r[f[0]][2] },
                     new[] { r[f[2]][0] - r[f[0]][0], r[f[2]][1] - r[f[0]][1], r[f[2]][2] - r[f[0]][2] }));
                 double lit = Math.Abs(nrm[0] * Light[0] + nrm[1] * Light[1] + nrm[2] * Light[2]);   // обе стороны граней
-                Color col = Shade(Mesh.C[fi], Mesh.Ambient + (1 - Mesh.Ambient) * lit);
+                double shade = Mesh.Ambient + (1 - Mesh.Ambient) * lit;
+                Color col = Shade(Mesh.C[fi], shade);
+                Matrix tm = Mesh.UV[fi] != null && Mesh.Tex[fi] != null ? TextureMatrix(poly, Mesh.UV[fi], Mesh.Tex[fi]) : null;
+                if (tm != null)
+                {
+                    // грань с картинкой: треугольник заливается кусочком текстуры, сверху — затенение
+                    TextureBrush tb;
+                    if (!brushes.TryGetValue(Mesh.Tex[fi], out tb))
+                    {
+                        tb = new TextureBrush(Mesh.Tex[fi], WrapMode.Clamp);
+                        brushes[Mesh.Tex[fi]] = tb;
+                    }
+                    tb.Transform = tm;
+                    PointF[] grown = Grow(poly, 0.8f);   // чуть шире — чтобы между треугольниками не просвечивали швы
+                    g.FillPolygon(tb, grown);
+                    tm.Dispose();
+                    int dark = (int)((1 - shade) * 255);
+                    if (dark > 0) using (var sh = new SolidBrush(Color.FromArgb(Math.Min(255, dark), 0, 0, 0))) g.FillPolygon(sh, grown);
+                    continue;
+                }
                 using (var b = new SolidBrush(col)) g.FillPolygon(b, poly);
                 using (var pen = new Pen(col, 1f)) g.DrawPolygon(pen, poly);   // без щелей между гранями
             }
+            foreach (var tb in brushes.Values) tb.Dispose();
         }
     }
 
@@ -397,8 +472,13 @@ namespace VrOptimizer
         {
             var m = new Mesh3D();
             m.Box(0, -0.6, 0, 2.7, 0.04, 1.3, Color.FromArgb(38, 42, 50));   // пол, на котором всё стоит
-            m.Merge(Tower(), 0.7, -0.95, -0.06, 0.0);
-            m.Merge(Headset(family), 0.8, 0.85, -0.36, 0.1);
+            // системный блок ставится на пол по самой нижней точке; масштаб — чтобы его размер совпадал с встроенным
+            var tw = Tower();
+            double ts = 0.7 * (0.97 / Math.Max(0.3, tw.Radius));
+            m.Merge(tw, ts, -0.95, -0.58 - ts * tw.MinY, 0.0);
+            // шлем ставится на пол по самой нижней точке модели (у своей модели она может быть в другом месте)
+            var hs = Headset(family);
+            m.Merge(hs, 0.8, 0.85, -0.58 - 0.8 * hs.MinY, 0.1);
             return m;
         }
 
@@ -426,6 +506,8 @@ namespace VrOptimizer
         // Системный блок: корпус, передняя панель с тремя вентиляторами, стеклянная боковина
         public static Mesh3D Tower()
         {
+            var own = ModelFiles.Load("tower");   // свой системный блок из models\tower.fbx, если он там есть и включён
+            if (own != null) return own;
             var m = new Mesh3D();
             Color body = Color.FromArgb(34, 36, 42), front = Color.FromArgb(48, 51, 60), glass = Color.FromArgb(78, 96, 120);
             Color fan = Color.FromArgb(24, 24, 28), fanCap = Color.FromArgb(62, 64, 72), led = Theme.Accent;
@@ -442,6 +524,8 @@ namespace VrOptimizer
         // Видеокарта: кожух, два вентилятора, металлическая планка с портами, подсветка
         public static Mesh3D Gpu()
         {
+            var own = ModelFiles.Load("gpu");   // своя видеокарта из models\gpu.fbx, если она там есть и включена
+            if (own != null) return own;
             var m = new Mesh3D();
             Color shroud = Color.FromArgb(28, 28, 32), fan = Color.FromArgb(22, 22, 26), fanCap = Color.FromArgb(58, 60, 68);
             Color bracket = Color.FromArgb(150, 156, 166), led = Theme.Accent;

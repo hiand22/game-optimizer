@@ -1516,6 +1516,10 @@ namespace VrOptimizer
             new[] { "Файл найден: {0}.fbx", "Файл знайдено: {0}.fbx", "File found: {0}.fbx", "Datei gefunden: {0}.fbx" },
             new[] { "Файла нет — показывается встроенная модель: {0}.fbx", "Файлу немає — показується вбудована модель: {0}.fbx", "No file — the built-in model is shown: {0}.fbx", "Keine Datei — das eingebaute Modell wird gezeigt: {0}.fbx" },
             new[] { "Не получилось открыть папку: {0}", "Не вдалося відкрити папку: {0}", "Couldn't open the folder: {0}", "Der Ordner konnte nicht geöffnet werden: {0}" },
+            new[] { "Свои модели", "Власні моделі", "Own models", "Eigene Modelle" },
+            new[] { "Системный блок (tower)", "Системний блок (tower)", "PC tower (tower)", "PC-Gehäuse (tower)" },
+            new[] { "Видеокарта (gpu)", "Відеокарта (gpu)", "Graphics card (gpu)", "Grafikkarte (gpu)" },
+            new[] { "Сюда кладутся файлы quest2.fbx, quest3.fbx и так далее, а также tower.fbx (системный блок) и gpu.fbx (видеокарта). Картинки — рядом. Программа подхватит их при следующем запуске.", "Сюди кладуться файли quest2.fbx, quest3.fbx і так далі, а також tower.fbx (системний блок) і gpu.fbx (відеокарта). Картинки — поруч. Програма підхопить їх під час наступного запуску.", "Put files such as quest2.fbx, quest3.fbx and so on here, plus tower.fbx (PC tower) and gpu.fbx (graphics card). Textures go next to them. The app picks them up on the next start.", "Hier kommen Dateien wie quest2.fbx, quest3.fbx usw. hinein, außerdem tower.fbx (PC-Gehäuse) und gpu.fbx (Grafikkarte). Texturen daneben. Das Programm übernimmt sie beim nächsten Start." },
         };
     }
 }
