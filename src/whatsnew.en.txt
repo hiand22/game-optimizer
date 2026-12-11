@@ -1,5 +1,5 @@
-The Quest 2 model from a file now has its texture: the picture is laid on the model by UV coordinates.
-The headset model from a file stands as intended: the node rotation is applied, and in the scene the headset sits on the floor by its lowest point.
-Your own PC tower and graphics card models: tower.fbx and gpu.fbx in the models folder replace the built-in ones.
-New «Own models» section in «Settings»: the folder and a switch for each model.
-Damaged or very large models no longer crash the app — the built-in version is shown instead.
+Fixed artifacts on the headset models: faces no longer mix up when you rotate them.
+Models are drawn with a depth test: every pixel shows the nearest face.
+The Quest 2 texture from a file now lies on the model exactly, without seams.
+Your own PC tower and graphics card models (tower.fbx and gpu.fbx) and the «Own models» section in «Settings».
+A damaged or too large model is replaced by the built-in version.

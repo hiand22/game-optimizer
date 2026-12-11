@@ -1,5 +1,5 @@
-Das Quest-2-Modell aus einer Datei hat jetzt seine Textur: das Bild wird anhand der UV-Koordinaten auf das Modell gelegt.
-Das Headset-Modell aus einer Datei steht wie vorgesehen: die Knotendrehung wird angewendet, und in der Szene steht das Headset am Boden nach seinem tiefsten Punkt.
-Eigene Modelle für PC-Gehäuse und Grafikkarte: tower.fbx und gpu.fbx im Ordner models ersetzen die eingebauten.
-Neuer Bereich »Eigene Modelle« in den »Einstellungen«: Ordner und Schalter für jedes Modell.
-Beschädigte oder sehr große Modelle bringen das Programm nicht mehr zum Absturz — stattdessen wird die eingebaute Version gezeigt.
+Artefakte an den Headset-Modellen behoben: Flächen vertauschen sich beim Drehen nicht mehr.
+Modelle werden mit Tiefenprüfung gezeichnet: Jeder Pixel zeigt die nächste Fläche.
+Die Textur der Quest 2 aus einer Datei liegt jetzt genau auf dem Modell, ohne Nähte.
+Eigene Modelle für PC-Gehäuse und Grafikkarte (tower.fbx und gpu.fbx) und der Bereich »Eigene Modelle« in den »Einstellungen«.
+Ein beschädigtes oder zu großes Modell wird durch die eingebaute Version ersetzt.

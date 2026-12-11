@@ -245,38 +245,6 @@ namespace VrOptimizer
             catch (Exception) { }   // испорченная модель не должна ронять окно — просто не рисуется
         }
 
-        // Углы треугольника чуть раздвигаем от его центра на px пикселей
-        static PointF[] Grow(PointF[] p, float px)
-        {
-            float cx = (p[0].X + p[1].X + p[2].X) / 3, cy = (p[0].Y + p[1].Y + p[2].Y) / 3;
-            var r = new PointF[p.Length];
-            for (int i = 0; i < p.Length; i++)
-            {
-                float dx = p[i].X - cx, dy = p[i].Y - cy;
-                float len = (float)Math.Sqrt(dx * dx + dy * dy);
-                r[i] = len < 1e-3f ? p[i] : new PointF(p[i].X + dx / len * px, p[i].Y + dy / len * px);
-            }
-            return r;
-        }
-
-        // Матрица, которая переводит картинку на треугольник: точки картинки (пиксели) → точки треугольника на экране.
-        // null — треугольник вырожденный, тогда грань рисуется одним цветом
-        static Matrix TextureMatrix(PointF[] p, double[][] uv, Bitmap tex)
-        {
-            if (p.Length != 3 || uv.Length != 3 || uv[0] == null || uv[1] == null || uv[2] == null) return null;
-            double w = tex.Width - 1, h = tex.Height - 1;
-            double t0x = uv[0][0] * w, t0y = (1 - uv[0][1]) * h;
-            double d1x = uv[1][0] * w - t0x, d1y = (1 - uv[1][1]) * h - t0y;
-            double d2x = uv[2][0] * w - t0x, d2y = (1 - uv[2][1]) * h - t0y;
-            double det = d1x * d2y - d2x * d1y;
-            if (Math.Abs(det) < 1e-9) return null;
-            double e1x = p[1].X - p[0].X, e1y = p[1].Y - p[0].Y, e2x = p[2].X - p[0].X, e2y = p[2].Y - p[0].Y;
-            double a00 = (e1x * d2y - e2x * d1y) / det, a01 = (e2x * d1x - e1x * d2x) / det;
-            double a10 = (e1y * d2y - e2y * d1y) / det, a11 = (e2y * d1x - e1y * d2x) / det;
-            double tx = p[0].X - (a00 * t0x + a01 * t0y), ty = p[0].Y - (a10 * t0x + a11 * t0y);
-            return new Matrix((float)a00, (float)a10, (float)a01, (float)a11, (float)tx, (float)ty);
-        }
-
         void DrawModel(PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -286,8 +254,7 @@ namespace VrOptimizer
                 if (Flat != null) g.DrawImage(Flat, 0, 0, Width, Height);
                 return;
             }
-            if (Mesh == null || Mesh.V.Count == 0 || Mesh.F.Count == 0) return;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (Mesh == null || Mesh.V.Count == 0 || Mesh.F.Count == 0 || Width < 2 || Height < 2) return;
 
             // поворот: сначала вокруг горизонтальной оси, потом вокруг вертикальной
             double cp = Math.Cos(Pitch), sp = Math.Sin(Pitch), cy = Math.Cos(Yaw), sy = Math.Sin(Yaw);
@@ -299,7 +266,7 @@ namespace VrOptimizer
                 r[i] = new[] { p[0] * cy + z1 * sy, y1, -p[0] * sy + z1 * cy };
             }
 
-            double scale = Math.Min(Width, Height) * Fill / Math.Max(0.3, Mesh.Radius), d = 7.0;   // d — дальность камеры: больше — меньше перспективы
+            double scale = Math.Min(Width, Height) * Fill / Math.Max(0.3, Mesh.Radius), d = 7.0;
             var pts = new PointF[r.Length];
             for (int i = 0; i < r.Length; i++)
             {
@@ -307,44 +274,44 @@ namespace VrOptimizer
                 pts[i] = new PointF((float)(Width / 2.0 + r[i][0] * s), (float)(Height / 2.0 - r[i][1] * s));
             }
 
-            // дальние грани рисуем первыми, ближние — поверх
-            var order = Enumerable.Range(0, Mesh.F.Count)
-                .OrderBy(fi => Mesh.F[fi].Average(vi => r[vi][2]))
-                .ToList();
-            var brushes = new Dictionary<Bitmap, TextureBrush>();
-            foreach (int fi in order)
+            var tris = new List<Raster3D.Tri>(Mesh.F.Count * 2);
+            for (int fi = 0; fi < Mesh.F.Count; fi++)
             {
                 int[] f = Mesh.F[fi];
-                var poly = new PointF[f.Length];
-                for (int k = 0; k < f.Length; k++) poly[k] = pts[f[k]];
+                if (f.Length < 3) continue;
                 double[] nrm = Mesh3D.Norm(Mesh3D.Cross(
                     new[] { r[f[1]][0] - r[f[0]][0], r[f[1]][1] - r[f[0]][1], r[f[1]][2] - r[f[0]][2] },
                     new[] { r[f[2]][0] - r[f[0]][0], r[f[2]][1] - r[f[0]][1], r[f[2]][2] - r[f[0]][2] }));
                 double lit = Math.Abs(nrm[0] * Light[0] + nrm[1] * Light[1] + nrm[2] * Light[2]);   // обе стороны граней
                 double shade = Mesh.Ambient + (1 - Mesh.Ambient) * lit;
-                Color col = Shade(Mesh.C[fi], shade);
-                Matrix tm = Mesh.UV[fi] != null && Mesh.Tex[fi] != null ? TextureMatrix(poly, Mesh.UV[fi], Mesh.Tex[fi]) : null;
-                if (tm != null)
+                int argb = Shade(Mesh.C[fi], shade).ToArgb();
+                double[][] uv = Mesh.UV[fi];
+                Bitmap tex = Mesh.Tex[fi];
+                bool textured = uv != null && uv.Length == f.Length && tex != null;
+                int[] texPx = textured ? Raster3D.PixelsOf(tex) : null;
+                for (int k = 1; k + 1 < f.Length; k++)
                 {
-                    // грань с картинкой: треугольник заливается кусочком текстуры, сверху — затенение
-                    TextureBrush tb;
-                    if (!brushes.TryGetValue(Mesh.Tex[fi], out tb))
+                    int a = f[0], b = f[k], c = f[k + 1];
+                    var t = new Raster3D.Tri
                     {
-                        tb = new TextureBrush(Mesh.Tex[fi], WrapMode.Clamp);
-                        brushes[Mesh.Tex[fi]] = tb;
+                        X0 = pts[a].X, Y0 = pts[a].Y, Z0 = (float)r[a][2],
+                        X1 = pts[b].X, Y1 = pts[b].Y, Z1 = (float)r[b][2],
+                        X2 = pts[c].X, Y2 = pts[c].Y, Z2 = (float)r[c][2],
+                        Argb = argb, Tex = texPx,
+                        TexW = textured ? tex.Width : 0, TexH = textured ? tex.Height : 0,
+                        Shade = (float)shade
+                    };
+                    if (textured)
+                    {
+                        t.U0 = (float)uv[0][0]; t.V0 = (float)uv[0][1];
+                        t.U1 = (float)uv[k][0]; t.V1 = (float)uv[k][1];
+                        t.U2 = (float)uv[k + 1][0]; t.V2 = (float)uv[k + 1][1];
                     }
-                    tb.Transform = tm;
-                    PointF[] grown = Grow(poly, 0.8f);   // чуть шире — чтобы между треугольниками не просвечивали швы
-                    g.FillPolygon(tb, grown);
-                    tm.Dispose();
-                    int dark = (int)((1 - shade) * 255);
-                    if (dark > 0) using (var sh = new SolidBrush(Color.FromArgb(Math.Min(255, dark), 0, 0, 0))) g.FillPolygon(sh, grown);
-                    continue;
+                    tris.Add(t);
                 }
-                using (var b = new SolidBrush(col)) g.FillPolygon(b, poly);
-                using (var pen = new Pen(col, 1f)) g.DrawPolygon(pen, poly);   // без щелей между гранями
             }
-            foreach (var tb in brushes.Values) tb.Dispose();
+            using (var bmp = Raster3D.Render(tris, Width, Height, BackColor.ToArgb()))
+                g.DrawImage(bmp, 0, 0);
         }
     }
 
