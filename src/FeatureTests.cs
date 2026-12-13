@@ -357,6 +357,90 @@ namespace VrOptimizer
                 }
                 finally { Ui.Scale = keepScale; }
                 check(layoutOk && SensorTable.MakeCols(Ui.Px(570)).GraphW == 0 && SensorTable.MakeCols(Ui.Px(1400)).GraphW > 0, "sensors: table fits at every width 480-2600 px and 100-200 % scale");
+                // счётчики процессора и диска (PDH): базовая частота как у WMI, один замер — миллисекунды (WMI — сотни)
+                PerfCounters.Sample();                       // первый замер только запоминает счётчики
+                System.Threading.Thread.Sleep(1100);
+                var pfTimer = System.Diagnostics.Stopwatch.StartNew();
+                var pf1 = PerfCounters.Sample();
+                long pfMs = pfTimer.ElapsedMilliseconds;
+                double wmiBase = Util.L(Util.P(Util.Wmi("SELECT ProcessorFrequency FROM Win32_PerfFormattedData_Counters_ProcessorInformation WHERE Name='_Total'").FirstOrDefault(), "ProcessorFrequency"));
+                check(pf1 != null && pf1.Cores.Length > 0 && pf1.DiskPct >= 0 && pf1.DiskPct <= 100 && pf1.ReadMBs >= 0 && Math.Abs(pf1.BaseMHz - wmiBase) < 1 && pfMs < 100,
+                    "perf counters: same base clock as WMI, one read in " + pfMs + " ms");
+                check(pf1 != null && pf1.Cores.All(tC => tC >= 0 && tC <= 100), "perf counters: core loads are within 0-100 %");
+
+                // --- железо разных классов: ноутбуки, портативные приставки, гибриды, AMD/Intel без NVIDIA
+                check(Laptop.VendorOf("ASUSTeK COMPUTER INC.", "ROG Ally RC71L") == "asus" && Laptop.VendorOf("LENOVO", "Legion Go 83E1") == "lenovo" &&
+                      Laptop.VendorOf("Micro-Star International Co., Ltd.", "Katana") == "msi" && Laptop.VendorOf("Acer", "Predator PO3-665") == "acer" &&
+                      Laptop.VendorOf("Valve", "Jupiter") == "other",
+                      "makers: ASUS ROG Ally, Lenovo Legion Go, MSI, Acer; unknown handheld is not guessed");
+                check(GpuVendor.Of("AMD Radeon(TM) 780M Graphics") == "amd" && GpuVendor.Of("Intel(R) Iris(R) Xe Graphics") == "intel" &&
+                      GpuVendor.Of("NVIDIA GeForce RTX 4060 Laptop GPU") == "nvidia" && GpuVendor.Of("Microsoft Basic Display Adapter") == "",
+                      "GPU names: AMD APU, Intel, NVIDIA laptop, basic adapter");
+                check(AmdGpu.Generation("AMD Radeon(TM) 780M Graphics") == 3 && AmdGpu.Generation("AMD Radeon RX 7800 XT") == 3 &&
+                      AmdGpu.Generation("AMD Radeon RX 9070 XT") == 4 && AmdGpu.Generation("AMD Radeon RX 580") == 0,
+                      "AMD generations: 780M (handheld APU), RX 7800 XT, RX 9070 XT, RX 580");
+                var tHyb = new List<GpuInfo> { new GpuInfo { Name = "Intel(R) UHD Graphics", Integrated = true }, new GpuInfo { Name = "NVIDIA GeForce RTX 4060 Laptop GPU", VramGB = 8 } };
+                var tHand = new List<GpuInfo> { new GpuInfo { Name = "AMD Radeon(TM) 780M Graphics", Integrated = true } };
+                var tBasic = new List<GpuInfo> { new GpuInfo { Name = "Microsoft Basic Display Adapter", Basic = true } };
+                check(GpuVendor.Pick(tHyb).Name.StartsWith("NVIDIA") && GpuVendor.Pick(tHand).Name.StartsWith("AMD") && GpuVendor.Pick(tBasic) == null && GpuVendor.Pick(null) == null,
+                      "main GPU: discrete beats integrated (laptop), APU alone (handheld), basic adapter ignored");
+
+                // --- датчики на разных наборах данных: без исключений, у каждой строки есть название, пустых строк нет
+                var tV = new List<MonSnapshot>();
+                tV.Add(new MonSnapshot());   // данных ещё нет
+                tV.Add(new MonSnapshot { RamTotalGB = 16, RamUsedGB = 6, RamPct = 37, CpuUsage = 20, CpuMHz = 3000, CpuBaseMHz = 2600, CpuTemp = double.NaN,
+                    Cores = new[] { 10.0, 90, 5 }, Gpu = new GpuSample { Ok = true, Name = "NVIDIA GeForce RTX 4060 Laptop GPU", Temp = 80, Util = 99, CoreMHz = 1500, MemMHz = 8000,
+                    MaxCoreMHz = 2400, VramUsedMB = 3000, VramTotalMB = 8192, PowerW = 90, PowerLimitW = 115, FanPct = 60, TempHeadroom = 7, PcieGen = 4, PcieWidth = 16,
+                    PState = "P0", Throttle = new List<string> { "лимит мощности" }, Source = "nvidia-smi" } });   // NVIDIA-ноутбук со снижением частоты
+                tV.Add(new MonSnapshot { RamTotalGB = 16, RamUsedGB = 9, RamPct = 56, CpuUsage = 60, CpuMHz = 2800, CpuBaseMHz = 3300, CpuTemp = double.NaN,
+                    Cores = new double[8], Gpu = new GpuSample { Ok = true, Name = "AMD Radeon(TM) 780M Graphics", Temp = double.NaN, Util = 40, MemMHz = 5600,
+                    VramUsedMB = 512, VramTotalMB = 4096, FanRpm = 3200, Source = "windows" } });   // портативная приставка: только данные Windows
+                tV.Add(new MonSnapshot { RamTotalGB = 8, RamUsedGB = 3, Gpu = new GpuSample { Ok = true, Name = "Intel(R) UHD Graphics", Util = 10, Source = "windows" } });   // Intel без датчиков
+                tV.Add(new MonSnapshot { RamTotalGB = 8, RamUsedGB = 3, Gpu = new GpuSample { Ok = false } });   // видеокарта не отвечает
+                bool tBad = false;
+                var tLabels = new List<string>();
+                foreach (var tSnap in tV)
+                {
+                    var tKeys = new HashSet<string>();   // ключи должны быть уникальны внутри одного набора данных
+                    foreach (var grp in Sensors.Build(tSnap, 4))
+                    {
+                        if (string.IsNullOrEmpty(grp.Title)) tBad = true;
+                        tLabels.Add(grp.Title);
+                        foreach (var itm in grp.Items)
+                        {
+                            if (string.IsNullOrEmpty(itm.Name)) tBad = true;
+                            if (itm.Text != null) { if (itm.Text.Length == 0 || itm.Key != null) tBad = true; tLabels.Add(itm.Text); }
+                            else { if (itm.Key == null || !tKeys.Add(itm.Key)) tBad = true; }
+                            tLabels.Add(itm.Name);
+                        }
+                    }
+                }
+                check(!tBad, "sensors: no empty rows or titles, unique keys, on five hardware sets");
+                // каждая подпись переведена (на английском и немецком не осталось русского)
+                string tOldLang = Lang.Code;
+                var tUntr = new List<string>();
+                try
+                {
+                    foreach (var code in new[] { "en", "de" })
+                    {
+                        Lang.UseForTest(code);
+                        foreach (var lbl in tLabels.Where(x => !string.IsNullOrEmpty(x)).Distinct())
+                            if (System.Text.RegularExpressions.Regex.IsMatch(Lang.T(lbl), "[А-Яа-яЁёІіЇїЄєҐґ]")) tUntr.Add(code + ": " + lbl);
+                    }
+                }
+                finally { Lang.UseForTest(tOldLang); }
+                check(tUntr.Count == 0, "sensors: every label is translated" + (tUntr.Count > 0 ? " — missing: " + string.Join(" | ", tUntr.Take(6)) : ""));
+                // таблица датчиков принимает эти наборы и не падает при разной высоте
+                var tTable = new SensorTable();
+                foreach (var tSnap in tV) { tTable.Feed(Sensors.Build(tSnap, 4), true); }
+                tTable.ResetMinMax();
+                check(tTable.HeightFor(Ui.Px(800)) > 0, "sensors: table accepts all data sets and resets min/max");
+                // история одного датчика: минута, без роста; сброс минимума и максимума не трогает историю
+                var tSt = new SensorStat();
+                for (int i = 0; i < 100; i++) tSt.Add(i);
+                check(tSt.Hist.Count == SysMonitor.HistoryLen && tSt.Min == 0 && tSt.Max == 99, "sensor history keeps one minute");
+                tSt.ResetMinMax(); tSt.Add(7);
+                check(tSt.Min == 7 && tSt.Max == 7 && tSt.Avg == 7 && tSt.Hist.Count == SysMonitor.HistoryLen, "reset restarts min, max and average, history stays");
                 // память: LPDDR, половинная частота от BIOS, ноутбук — без ложного «XMP выключен»
                 check(Ram.TypeName(35) == "LPDDR5" && Ram.TypeName(30) == "LPDDR4" && Ram.TypeName(34) == "DDR5" && Ram.TypeName(26) == "DDR4" && Ram.TypeName(0) == "", "memory types incl. LPDDR4/5");
                 check(Ram.Effective(1600, 3200) == 3200 && Ram.Effective(4800, 6000) == 4800 && Ram.Effective(0, 3200) == 0, "half clock from BIOS corrected");

@@ -72,7 +72,7 @@ TX = {
     "subtitle": ("Ускорение ПК для игр · Linux", "Прискорення ПК для ігор · Linux", "PC speed-up for games · Linux", "PC-Boost für Spiele · Linux"),
     # разделы
     "p_home": ("Главное", "Головне", "Home", "Start"),
-    "p_mon": ("Мониторинг", "Моніторинг", "Monitoring", "Überwachung"),
+    "p_mon": ("Датчики", "Датчики", "Sensors", "Sensoren"),
     "p_modes": ("Режимы", "Режими", "Modes", "Modi"),
     "p_gpu": ("Видеокарта", "Відеокарта", "GPU", "Grafikkarte"),
     "p_laptop": ("Ноутбук", "Ноутбук", "Laptop", "Laptop"),
@@ -227,10 +227,10 @@ TX = {
                  "Відеокарту NVIDIA або AMD не знайдено (або не встановлено її драйвер).",
                  "No NVIDIA or AMD GPU found (or its driver isn't installed).",
                  "Keine NVIDIA- oder AMD-Grafikkarte gefunden (oder ihr Treiber ist nicht installiert)."),
-    "gpu_other": ("Мощность этой видеокарты Linux менять не даёт (так у Intel и встроенной графики). Мониторинг и советы работают.",
-                  "Потужність цієї відеокарти Linux змінювати не дає (так в Intel і вбудованої графіки). Моніторинг і поради працюють.",
-                  "Linux doesn't allow changing this GPU's power (Intel and integrated graphics). Monitoring and tips still work.",
-                  "Linux erlaubt nicht, die Leistung dieser Grafikkarte zu ändern (Intel und integrierte Grafik). Überwachung und Tipps funktionieren trotzdem."),
+    "gpu_other": ("Мощность этой видеокарты Linux менять не даёт (так у Intel и встроенной графики). Датчики и советы работают.",
+                  "Потужність цієї відеокарти Linux змінювати не дає (так в Intel і вбудованої графіки). Датчики і поради працюють.",
+                  "Linux doesn't allow changing this GPU's power (Intel and integrated graphics). Sensors and tips still work.",
+                  "Linux erlaubt nicht, die Leistung dieser Grafikkarte zu ändern (Intel und integrierte Grafik). Sensoren und Tipps funktionieren trotzdem."),
     "gpu_sleep_d": ("Дискретная NVIDIA спит, чтобы беречь батарею. Она проснётся, когда игра её позовёт; настройки мощности — когда проснётся.",
                     "Дискретна NVIDIA спить, щоб берегти батарею. Вона прокинеться, коли гра її покличе; налаштування потужності — коли прокинеться.",
                     "The dedicated NVIDIA GPU is asleep to save battery. It wakes when a game needs it; power settings are available then.",
@@ -1320,7 +1320,7 @@ def run_gui(shots_dir=None):
                 GLib.idle_add(lambda: [self.info[k].set_label(v) for k, v in d.items()] and False)
             threading.Thread(target=work, daemon=True).start()
 
-        # ---------- «Мониторинг»
+        # ---------- «Датчики»
         def page_mon(self):
             pg = box(Gtk.Orientation.VERTICAL, 10)
             self.mon = {}
@@ -1745,7 +1745,7 @@ def run_gui(shots_dir=None):
             else:
                 self.tiles["t_svcs"].set(str(s["svcs"]) if s.get("svcs") is not None else "—", t("running"))
             self.tiles["i_up"].set(s["uptime"], t("since_boot"))
-            # «Мониторинг»
+            # «Датчики»
             head, big, det, g = self.mon["cpu"]
             head.set_label(cpu_name_short())
             big.set_label(pct(s["cpu"]) + ("   ·   " + fmt(s["freq"], 2) + (" GHz" if LANG in ("en", "de") else " ГГц") if s["freq"] else "") +

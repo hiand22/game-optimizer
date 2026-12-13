@@ -1,5 +1,5 @@
-«Monitoring» is now «Sensors», like GPU-Z and HWiNFO: a table grouped by device.
-Each sensor shows: now, minimum, maximum, average and a one-minute graph.
-The table fits the narrowest window and any screen resolution; on narrow windows the graph is hidden.
-Empty rows are gone; until the first reading the app shows «Collecting data…».
-Temperatures are highlighted: from 85 °C yellow, from 95 °C red.
+Processor and disk on «Sensors» are now read through Windows counters: polling barely loads the computer.
+The hint line under the title is gone; «Reset» (minimum and maximum) moved to the table header.
+In the Linux version «Monitoring» is renamed to «Sensors», like on Windows.
+Added checks for laptops, handhelds, hybrid graphics and different screen sizes.
+If the Windows counters are unavailable, the data is read the old way.

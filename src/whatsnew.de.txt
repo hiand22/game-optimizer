@@ -1,5 +1,5 @@
-»Überwachung« heißt jetzt »Sensoren« — wie GPU-Z und HWiNFO: eine nach Geräten gegliederte Tabelle.
-Bei jedem Sensor sieht man: aktuell, Minimum, Maximum, Mittelwert und ein Diagramm der letzten Minute.
-Die Tabelle passt in das schmalste Fenster und auf jede Bildschirmauflösung; bei schmalen Fenstern wird das Diagramm ausgeblendet.
-Leere Zeilen sind weg; bis zur ersten Messung zeigt das Programm »Sammle Daten…«.
-Temperaturen werden hervorgehoben: ab 85 °C gelb, ab 95 °C rot.
+Prozessor und Laufwerk auf »Sensoren« werden jetzt über Windows-Zähler gelesen: die Abfrage belastet den Computer kaum.
+Die Hinweiszeile unter dem Titel ist weg; »Zurücksetzen« (Minimum und Maximum) ist in die Kopfzeile der Tabelle gewandert.
+In der Linux-Version wurde »Überwachung« in »Sensoren« umbenannt, wie unter Windows.
+Prüfungen für Laptops, Handhelds, Hybrid-Grafik und verschiedene Bildschirmgrößen ergänzt.
+Wenn die Windows-Zähler nicht verfügbar sind, werden die Daten wie bisher gelesen.

@@ -1331,12 +1331,10 @@ namespace VrOptimizer
             procTable = new ProcessTable();
             pageTitles["monitor"] = "Датчики";
             var monExtra = BuildMonitorExtras();
-            pages["monitor"] = new Control[] {
-                monExtra[0], sensorTable, monExtra[1], procTable,
-                new SettingRow(Glyph.Refresh, "Минимум и максимум",
-                    "Считаются с момента открытия этого раздела.",
-                    Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); sensorTable.ResetMinMax(); RefreshMonitor(); }))
-            };
+            // «Сбросить» — в шапке таблицы датчиков: минимум и максимум считаются с момента открытия раздела
+            sensorTable.Action = Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); sensorTable.ResetMinMax(); RefreshMonitor(); });
+            sensorTable.Controls.Add(sensorTable.Action);
+            pages["monitor"] = new Control[] { monExtra[0], sensorTable, monExtra[1], procTable };
 
             // Профили игр — список игр прямо в окне
             tgAuto = Toggle();

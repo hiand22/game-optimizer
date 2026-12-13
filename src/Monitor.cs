@@ -371,7 +371,7 @@ namespace VrOptimizer
         public static Dictionary<string, double> VramByLuid = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
         // Значения счётчика по всем экземплярам: имя → значение
-        static List<KeyValuePair<string, double>> ReadArray(IntPtr c)
+        internal static List<KeyValuePair<string, double>> ReadArray(IntPtr c)
         {
             var res = new List<KeyValuePair<string, double>>();
             int size = 0, count;
@@ -549,8 +549,13 @@ namespace VrOptimizer
                 }
                 catch { }
 
+                // Процессор и диск: счётчики PDH (быстро); если их нет — WMI, как раньше
+                PerfSample pf = null;
+                try { pf = PerfCounters.Sample(); } catch { }
+
                 // Частота и загрузка ядер
-                try
+                if (pf != null) { s.CpuBaseMHz = pf.BaseMHz; s.CpuMHz = pf.BaseMHz * pf.PerfPct / 100.0; s.Cores = pf.Cores; }
+                else try
                 {
                     var cores = new List<KeyValuePair<string, double>>();
                     foreach (var o in Util.Wmi("SELECT Name, ProcessorFrequency, PercentProcessorPerformance, PercentProcessorUtility FROM Win32_PerfFormattedData_Counters_ProcessorInformation"))
@@ -592,7 +597,8 @@ namespace VrOptimizer
                 catch { }
 
                 // Диск
-                try
+                if (pf != null) { s.DiskPct = pf.DiskPct; s.DiskReadMBs = pf.ReadMBs; s.DiskWriteMBs = pf.WriteMBs; }
+                else try
                 {
                     var d = Util.Wmi("SELECT PercentDiskTime, DiskReadBytesPersec, DiskWriteBytesPersec FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk WHERE Name='_Total'").FirstOrDefault();
                     if (d != null)

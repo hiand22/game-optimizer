@@ -173,7 +173,7 @@ namespace VrOptimizer
     // Таблица датчиков: заголовки групп; в строке — название, сейчас, минимум, максимум, среднее и график
     class SensorTable : Control, IMeasured
     {
-        public string Sub = "Как GPU-Z и HWiNFO: сейчас, минимум, максимум, среднее и график за минуту.";
+        public Control Action;   // кнопка в шапке справа (сейчас — «Сбросить»)
         List<SensorGroup> groups = new List<SensorGroup>();
         readonly Dictionary<string, SensorStat> stats = new Dictionary<string, SensorStat>();
 
@@ -183,7 +183,7 @@ namespace VrOptimizer
             BackColor = Theme.Card;
         }
 
-        int HeadTop { get { return Ui.Px(72); } }
+        int HeadTop { get { return Ui.Px(48); } }
         int ColH { get { return Ui.Px(22); } }
         int RowsTop { get { return HeadTop + ColH + Ui.Px(8); } }
         int GroupH { get { return Ui.Px(30); } }
@@ -247,6 +247,14 @@ namespace VrOptimizer
             return normal;
         }
 
+        // Кнопка в шапке стоит справа, на одной линии с названием
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (Action == null) return;
+            Action.SetBounds(Width - Ui.Px(18) - Action.Width, Ui.Px(12), Action.Width, Action.Height);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -254,7 +262,6 @@ namespace VrOptimizer
             int pad = Ui.Px(18);
             TextRenderer.DrawText(g, Glyph.Chart, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             TextRenderer.DrawText(g, Lang.T("Датчики"), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
-            TextRenderer.DrawText(g, Lang.T(Sub), Theme.Small, new Rectangle(pad, Ui.Px(46), Width - pad * 2, Ui.Px(18)), Theme.TextDim, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
 
             var c = MakeCols(Width);
             var head = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextWrap.Flags;
