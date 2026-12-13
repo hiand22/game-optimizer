@@ -1,5 +1,5 @@
-Die Fenstertransparenz wird jetzt mit einem Schieberegler von 70 % bis 100 % eingestellt, statt mit drei Knöpfen.
-»Sensoren« öffnen sich in einem eigenen Fenster wie bei GPU-Z und können über anderen Programmen bleiben.
-Aussehen: Paletten »Graphit«, »Nacht« und »Ozean«, eigene Farben für Hintergrund, Karten und Text sowie ein Schieberegler für die Eckenrundung.
-»Wiederherstellen«: Punkte, für die Administratorrechte nötig sind, sind markiert und werden separat zurückgeholt; der Rest kommt sofort zurück.
-Während eines Spiels gibt das Programm dem Prozessor Vorrang und fragt die Sensoren seltener ab; Dell- und MSI-Laptops ergänzt, die Lüfterwarnung nach einem Absturz korrigiert.
+Das Fenster »Sensoren« öffnet sich mit Registerkarten: »Grafikkarte« (Name, Treiber, BIOS, Bus, Speicher, Shader, CUDA), »Sensoren« und »Erweitert« (Leistungslimit).
+Speichertyp und Hersteller der NVIDIA-Grafikkarte kommen jetzt direkt vom Treiber, wie bei GPU-Z.
+Die Schaltfläche »In Datei schreiben« speichert die Messwerte jede Sekunde als CSV: Dateien liegen unter Dokumente → »Игровой оптимизатор«.
+Die Prozessortemperatur von Intel wird mit dem Treiber PawnIO gelesen, wenn das Programm mit Administratorrechten startet; ohne Treiber sagt das Programm ehrlich, dass sie nicht verfügbar ist.
+Behoben: Online-Updates werden nicht mehr aus einem Ordner angeboten, in den alle schreiben können, die Lüfterwarnung nach einem Absturz und der Platinensensor wird nicht mehr als Prozessortemperatur angezeigt.

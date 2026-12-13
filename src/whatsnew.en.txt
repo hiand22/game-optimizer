@@ -1,5 +1,5 @@
-Window transparency is set with a slider from 70 % to 100 %, instead of three buttons.
-«Sensors» opens in its own window, like GPU-Z, and can stay on top of other programs.
-Look: «Graphite», «Night» and «Ocean» palettes, your own colors for the background, cards and text, and a corner-rounding slider.
-«Restore»: items that need administrator rights are marked and restored separately; the rest come back right away.
-During a game the app gives up the processor and polls sensors less often; Dell and MSI laptops added, the fan warning after a crash is fixed.
+The «Sensors» window opens with tabs: «Graphics card» (name, driver, BIOS, bus, memory, shaders, CUDA), «Sensors» and «Advanced» (power limit).
+The NVIDIA graphics card's memory type and maker now come straight from the driver, like in GPU-Z.
+The «Write to file» button saves sensor readings to a CSV once a second: files go to Documents → «Игровой оптимизатор».
+Intel CPU temperature is read through the PawnIO driver when started with administrator rights; without the driver the app honestly says it is unavailable.
+Fixed: online updates are no longer offered from a folder anyone can write to, the fan warning after a crash, and the board sensor is no longer shown as the CPU temperature.
