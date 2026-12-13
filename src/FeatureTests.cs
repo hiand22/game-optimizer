@@ -432,6 +432,55 @@ namespace VrOptimizer
                 // датчики в отдельном окне создаются и не падают (окно не показываем)
                 try { using (var sensorsTest = new SensorsWindow(() => 4)) check(sensorsTest.Text.Length > 0, "sensors window: builds in its own form"); }
                 catch (Exception ex) { check(false, "sensors window: " + ex.Message); }
+                // сведения о видеокарте (вкладки как у GPU-Z): строка nvidia-smi, старый драйвер, ошибка вместо данных
+                var gcFull = new GpuCardData();
+                check(GpuCard.ParseNvidia("NVIDIA GeForce RTX 5070, 621.47, 98.05.36.40.18, 0x2F0410DE, 0xA7631025, 4, 4, 16, 16, 3090, 14001, 175.00, 250.00, 250.00, 12227, 12.0", gcFull) &&
+                      gcFull.Name == "NVIDIA GeForce RTX 5070" && gcFull.Vbios == "98.05.36.40.18" && gcFull.PciId == "10DE 2F04 - 1025 A763" &&
+                      gcFull.PcieNow == "PCIe x16 4.0" && gcFull.MaxCoreMHz == 3090 && gcFull.PowerMin == 175 && gcFull.PowerDefault == 250 &&
+                      gcFull.ComputeCap == "12.0" && gcFull.VramMB == 12227,
+                      "gpu card: nvidia-smi line parsed (name, BIOS, PCI-ID, bus, clocks, power, CUDA)");
+                var gcBasic = new GpuCardData();
+                check(GpuCard.ParseNvidia("NVIDIA GeForce RTX 3060, 566.36, 94.06.2C.00.1F, 0x252310DE, 0x14D01043, 100.00, 170.00, 170.00, 12288", gcBasic) &&
+                      gcBasic.PowerDefault == 170 && gcBasic.PciId == "10DE 2523 - 1043 14D0" && gcBasic.VramMB == 12288,
+                      "gpu card: short nvidia-smi line (older driver) still parsed");
+                check(!GpuCard.ParseNvidia("Field \"x\" is not a valid field", new GpuCardData()) && !GpuCard.ParseNvidia("", new GpuCardData()),
+                      "gpu card: error text or empty output is not read as data");
+                check(GpuCard.AdjustText(175, 250, 250).Contains("30 %") && GpuCard.AdjustText(175, 250, 250).Contains("+0 %") && GpuCard.AdjustText(double.NaN, 250, 250) == null,
+                      "gpu card: power adjustment range as in GPU-Z (-30 % ... +0 %)");
+                check(GpuCard.RamTypeName(16) == "GDDR7" && GpuCard.RamTypeName(3) == null && GpuCard.RamMakerName(6) == "Hynix" && GpuCard.RamMakerName(0) == null,
+                      "gpu card: memory type and maker from NvAPI codes (GDDR7, Hynix); unknown codes give nothing");
+                var gcTable = new InfoTable();
+                gcTable.Groups = GpuCard.AdvancedPage(gcFull);
+                check(gcTable.HeightFor(Ui.Px(500)) > Ui.Px(100), "gpu card: info table is tall enough for its rows");
+                // температура процессора Intel из регистров PawnIO: значения с реального ПК (TjMax 105 °C, пакет — 41 ниже максимума)
+                double pawnT1, pawnT2, pawnT3;
+                check(PawnIoCpu.Decode(0x08691400UL, 0x88290800UL, out pawnT1) && Math.Abs(pawnT1 - 64) < 0.001 &&
+                      !PawnIoCpu.Decode(0x08691400UL, 0x08290800UL, out pawnT2) && !PawnIoCpu.Decode(0x0UL, 0x88290800UL, out pawnT3),
+                      "cpu temp via PawnIO: TjMax 105 minus readout gives 64; invalid bit or missing TjMax gives nothing");
+                // запись датчиков в CSV: заголовок, две строки, значения с точкой и без пустых ячеек
+                SensorLog.FolderOverride = Path.Combine(Path.GetTempPath(), "go-sensorlog-test-" + Guid.NewGuid().ToString("N"));
+                var slGroups = new List<SensorGroup>();
+                var slG = new SensorGroup { Title = "GPU test" };
+                slG.Add("log.temp", "Температура ядра", "°C", 40.5, 0);
+                slG.Add("log.util", "Загрузка ядра", "%", 18, 0);
+                slGroups.Add(slG);
+                string slPath = null;
+                try
+                {
+                    using (var sl = new SensorLog())
+                    {
+                        sl.Begin();
+                        sl.Write(slGroups);
+                        slG.Items[0].Value = 41.25;
+                        sl.Write(slGroups);
+                        slPath = sl.FilePath;
+                    }
+                    var slLines = File.ReadAllLines(slPath, Encoding.UTF8);
+                    check(slLines.Length == 3 && slLines[0].Split(';').Length == 3 && slLines[1].EndsWith(";40.5;18") && slLines[2].EndsWith(";41.25;18"),
+                          "sensor log: CSV has a header and one row per second, dot decimals, no empty cells");
+                }
+                catch (Exception ex) { check(false, "sensor log: " + ex.Message); }
+                finally { try { if (Directory.Exists(SensorLog.FolderOverride)) Directory.Delete(SensorLog.FolderOverride, true); } catch { } SensorLog.FolderOverride = null; }
                 check(Laptop.VendorOf("Dell Inc.", "G15 5530") == "dell" && Laptop.VendorOf("Alienware", "m18 R2") == "dell" && PcSummary.ShortMaker("Dell Inc.") == "Dell",
                       "makers: Dell and Alienware laptops");
                 check(GpuVendor.Of("AMD Radeon(TM) 780M Graphics") == "amd" && GpuVendor.Of("Intel(R) Iris(R) Xe Graphics") == "intel" &&

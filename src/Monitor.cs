@@ -474,7 +474,7 @@ namespace VrOptimizer
         static MonSnapshot latest = new MonSnapshot();
         static Thread worker;
         static volatile int users;
-        static bool cpuTempTried; static string cpuTempNote;
+        static string cpuTempNote;
 
         public static volatile bool WantProcs;      // собирать таблицу процессов (открыт «Мониторинг»)
         public static volatile int Interval = 1000; // как часто обновлять, мс
@@ -579,14 +579,11 @@ namespace VrOptimizer
 
                 try { s.CpuWatts = CpuPower.Watts(); } catch { }
 
-                // Температура процессора: Windows отдаёт только датчик ACPI (и то не везде, нужны права администратора)
-                if (!cpuTempTried || !double.IsNaN(latest.CpuTemp))
-                {
-                    cpuTempTried = true;
-                    var z = Util.Wmi(@"root\wmi", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
-                    if (z.Count > 0) s.CpuTemp = z.Max(o => Util.L(Util.P(o, "CurrentTemperature"))) / 10.0 - 273.15;
-                    else cpuTempNote = "Температура процессора без драйвера недоступна (смотри в HWiNFO)";
-                }
+                // Температура процессора Intel: через драйвер PawnIO (если он установлен и программа с правами администратора).
+                // Датчик ACPI Windows здесь не используем: это датчик платы, а не процессора.
+                double pawnTemp = PawnIoCpu.Sample();
+                if (!double.IsNaN(pawnTemp)) { s.CpuTemp = pawnTemp; cpuTempNote = null; }
+                else cpuTempNote = "Температура процессора без драйвера недоступна (нужен PawnIO и права администратора; смотри в HWiNFO)";
 
                 // Память
                 try

@@ -2848,7 +2848,19 @@ namespace VrOptimizer
                     OpenSensorsWindow();
                     Util.Wait(1.5);
                     Application.DoEvents();
-                    if (sensorsWin != null) { Snap(sensorsWin, Path.Combine(dir, "sensors-window.png")); sensorsWin.Close(); }
+                    if (sensorsWin != null)
+                    {
+                        Snap(sensorsWin, Path.Combine(dir, "sensors-window.png"));
+                        sensorsWin.ShowTabForTest(0);   // «Видеокарта»: данные читаются в фоне — ждём
+                        Util.Wait(2.5);
+                        Application.DoEvents();
+                        Snap(sensorsWin, Path.Combine(dir, "sensors-window-card.png"));
+                        sensorsWin.ShowTabForTest(2);   // «Расширенно»
+                        Application.DoEvents();
+                        Snap(sensorsWin, Path.Combine(dir, "sensors-window-adv.png"));
+                        sensorsWin.ShowTabForTest(1);   // обратно на «Датчики», чтобы проверка не запомнила вкладку
+                        sensorsWin.Close();
+                    }
                 }
             }
             // бета: строка «Проверка DLSS в игре» в разделе NVIDIA

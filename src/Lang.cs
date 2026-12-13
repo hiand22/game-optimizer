@@ -1380,6 +1380,40 @@ namespace VrOptimizer
                     "Ohne Administratorrechte lassen sich diese Punkte nicht wiederherstellen. Drücke „Wiederherstellen“ erneut und antworte in der Windows-Abfrage mit „Ja“." },
             new[] { "Без прав администратора эти пункты не вернуть.", "Без прав адміністратора ці пункти не повернути.", "Without administrator rights these items can't be restored.", "Ohne Administratorrechte lassen sich diese Punkte nicht wiederherstellen." },
 
+            // ---------- окно «Датчики»: вкладки как у GPU-Z («Видеокарта», «Расширенно») и сведения о видеокарте
+            new[] { "Расширенно", "Розширено", "Advanced", "Erweitert" },
+            new[] { "Читаю данные видеокарты…", "Читаю дані відеокарти…", "Reading graphics card data…", "Grafikkarten-Daten werden gelesen…" },
+            new[] { "Название", "Назва", "Name", "Name" },
+            new[] { "Драйвер", "Драйвер", "Driver", "Treiber" },
+            new[] { "Дата драйвера", "Дата драйвера", "Driver date", "Treiberdatum" },
+            new[] { "Версия BIOS", "Версія BIOS", "BIOS version", "BIOS-Version" },
+            new[] { "Шина", "Шина", "Bus", "Bus" },
+            new[] { "максимум", "максимум", "max", "max." },
+            new[] { "PCI-ID", "PCI-ID", "PCI-ID", "PCI-ID" },
+            new[] { "Вычисления CUDA", "Обчислення CUDA", "CUDA compute", "CUDA-Rechnen" },
+            new[] { "Частоты", "Частоти", "Clocks", "Takt" },
+            new[] { "Максимальная частота ядра", "Максимальна частота ядра", "Maximum core clock", "Maximaler Kerntakt" },
+            new[] { "Максимальная частота памяти", "Максимальна частота пам'яті", "Maximum memory clock", "Maximaler Speichertakt" },
+            new[] { "Версия", "Версія", "Version", "Version" },
+            new[] { "По умолчанию", "За замовчуванням", "Default", "Standard" },
+            new[] { "Всего", "Усього", "Total", "Gesamt" },
+            new[] { "Диапазон регулировки", "Діапазон регулювання", "Adjustment range", "Einstellbereich" },
+            // ---------- запись датчиков в файл (окно «Датчики»)
+            new[] { "Писать в файл", "Писати у файл", "Write to file", "In Datei schreiben" },
+            new[] { "Остановить запись", "Зупинити запис", "Stop recording", "Aufnahme beenden" },
+            new[] { "Записываю в файл:", "Записую у файл:", "Recording to file:", "Schreibe in Datei:" },
+            new[] { "Не получилось записать файл", "Не вдалося записати файл", "Could not write the file", "Datei konnte nicht geschrieben werden" },
+
+            // ---------- температура процессора без драйвера PawnIO
+            new[] { "Температура процессора без драйвера недоступна (нужен PawnIO и права администратора; смотри в HWiNFO)",
+                    "Температура процесора без драйвера недоступна (потрібні PawnIO і права адміністратора; дивись у HWiNFO)",
+                    "CPU temperature is unavailable without a driver (needs PawnIO and administrator rights; see HWiNFO)",
+                    "Die Prozessortemperatur ist ohne Treiber nicht verfügbar (benötigt PawnIO und Administratorrechte; siehe HWiNFO)" },
+
+            // ---------- сведения о видеокарте из NvAPI (драйвер NVIDIA), как у GPU-Z
+            new[] { "Шейдеры", "Шейдери", "Shaders", "Shader" },
+            new[] { "Тип памяти", "Тип пам'яті", "Memory type", "Speichertyp" },
+            new[] { "Производитель памяти", "Виробник пам'яті", "Memory maker", "Speicherhersteller" },
             // ---------- сводка о компьютере («Главное», «Мониторинг»)
             new[] { "Компьютер", "Комп'ютер", "Computer", "Computer" },
             new[] { "Накопители", "Накопичувачі", "Storage", "Speicherplatz" },
