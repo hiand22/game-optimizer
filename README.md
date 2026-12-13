@@ -49,7 +49,7 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 | Section | What's there |
 |---|---|
 | **Home** | «Your PC» in one card (model, CPU, GPU, memory, storage, Windows, uptime, PC class, battery on laptops), a mode switch (Silent / Balanced / Turbo), all sections as tiles with their status, and «PC check»: what slows games down, whether antivirus is on, whether a crypto miner is running. |
-| **Monitoring** | GPU, CPU, memory, disk and network in real time, uptime, processes, services, traffic, how full each drive is, and a process table like Task Manager. |
+| **Sensors** | Like GPU-Z and HWiNFO: GPU, CPU, memory, disk and network in real time, each with now, minimum, maximum, average and a one-minute graph. Also uptime, processes, services, traffic, how full each drive is, and a process table like Task Manager. |
 | **Boost** | «Maximum performance» power plan, Windows Game Mode, turning off Xbox Game Bar recording, clearing the shader cache (NVIDIA, AMD, Intel, DirectX, Steam) and temporary files. |
 | **Game profiles** | Before gaming: close chosen apps and free up memory, «Ready to play?» (a quick check: battery, memory, disk space, downloads, GPU temperature), «Keyboard and mouse for games» (no Sticky Keys pop-up, no mouse acceleration). Games from Steam and Epic: a profile for each and graphics tips for your hardware. After each game — a report: play time, temperatures, load and what held it back. |
 | **Memory** | Remove unneeded startup items (telemetry, launchers, Copilot). Nothing is uninstalled. |
