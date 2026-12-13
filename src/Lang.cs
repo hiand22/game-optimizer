@@ -257,7 +257,6 @@ namespace VrOptimizer
             new[] { "занятость ОЗУ за минуту", "зайнятість ОЗП за хвилину", "RAM use, last minute", "RAM-Belegung, letzte Minute" },
             new[] { "Загрузка · частота", "Навантаження · частота", "Load · clock", "Auslastung · Takt" },
             new[] { "Датчик ACPI (материнская плата): {0}", "Датчик ACPI (материнська плата): {0}", "ACPI sensor (motherboard): {0}", "ACPI-Sensor (Mainboard): {0}" },
-            new[] { "Температура процессора без драйвера недоступна (смотри в HWiNFO)", "Температура процесора без драйвера недоступна (дивись у HWiNFO)", "CPU temperature needs a driver (see HWiNFO)", "Für die CPU-Temperatur braucht es einen Treiber (siehe HWiNFO)" },
             new[] { "Ядер / потоков", "Ядер / потоків", "Cores / threads", "Kerne / Threads" },
             new[] { "Базовая частота", "Базова частота", "Base clock", "Basistakt" },
             new[] { "{0} (максимум {1})", "{0} (максимум {1})", "{0} (peak {1})", "{0} (Spitze {1})" },
@@ -1398,6 +1397,18 @@ namespace VrOptimizer
             new[] { "По умолчанию", "За замовчуванням", "Default", "Standard" },
             new[] { "Всего", "Усього", "Total", "Gesamt" },
             new[] { "Диапазон регулировки", "Діапазон регулювання", "Adjustment range", "Einstellbereich" },
+            // ---------- подсказка, как включить температуру процессора Intel (настройки)
+            new[] { "Температура процессора Intel", "Температура процесора Intel", "Intel CPU temperature", "Intel-Prozessortemperatur" },
+            new[] { "Читается через драйвер PawnIO при запуске с правами администратора. Почему её нет сейчас — написано в «Датчиках».",
+                    "Читається через драйвер PawnIO при запуску з правами адміністратора. Чому її зараз немає — написано в «Датчиках».",
+                    "Read through the PawnIO driver when started with administrator rights. Why it's missing right now is shown in «Sensors».",
+                    "Wird über den PawnIO-Treiber gelesen, wenn das Programm mit Administratorrechten läuft. Warum sie gerade fehlt, steht bei »Sensoren«." },
+            new[] { "Как включить", "Як увімкнути", "How to enable", "So aktivieren" },
+            new[] { "Температуру процессора Intel программа читает через драйвер PawnIO.\n\n1. Скачайте установщик PawnIO с pawnio.eu и установите его (нужны права администратора).\n2. Держите программу в папке Program Files: «Настройки» → «Перенести в Program Files».\n3. Перезапустите программу с правами администратора.\n\nМодуль для процессора Intel пока не входит в программу, поэтому без него температура не появится.\n\nОткрыть сайт pawnio.eu?",
+                    "Температуру процесора Intel програма читає через драйвер PawnIO.\n\n1. Завантажте інсталятор PawnIO з pawnio.eu і встановіть його (потрібні права адміністратора).\n2. Тримайте програму в папці Program Files: «Налаштування» → «Перенести в Program Files».\n3. Перезапустіть програму з правами адміністратора.\n\nМодуль для процесора Intel поки не входить у програму, тому без нього температура не з'явиться.\n\nВідкрити сайт pawnio.eu?",
+                    "The app reads the Intel CPU temperature through the PawnIO driver.\n\n1. Download the PawnIO installer from pawnio.eu and install it (administrator rights needed).\n2. Keep the app in Program Files: «Settings» → «Move to Program Files».\n3. Restart the app with administrator rights.\n\nThe module for Intel CPUs is not included in the app yet, so the temperature won't appear without it.\n\nOpen the pawnio.eu website?",
+                    "Die Intel-Prozessortemperatur liest das Programm über den PawnIO-Treiber.\n\n1. Lade das PawnIO-Installationsprogramm von pawnio.eu herunter und installiere es (Administratorrechte nötig).\n2. Lass das Programm in Program Files: »Einstellungen« → »In Program Files verschieben«.\n3. Starte das Programm mit Administratorrechten neu.\n\nDas Modul für Intel-Prozessoren ist noch nicht im Programm enthalten, daher erscheint die Temperatur ohne es nicht.\n\nWebsite pawnio.eu öffnen?" },
+
             // ---------- запись датчиков в файл (окно «Датчики»)
             new[] { "Писать в файл", "Писати у файл", "Write to file", "In Datei schreiben" },
             new[] { "Остановить запись", "Зупинити запис", "Stop recording", "Aufnahme beenden" },
@@ -1405,10 +1416,12 @@ namespace VrOptimizer
             new[] { "Не получилось записать файл", "Не вдалося записати файл", "Could not write the file", "Datei konnte nicht geschrieben werden" },
 
             // ---------- температура процессора без драйвера PawnIO
-            new[] { "Температура процессора без драйвера недоступна (нужен PawnIO и права администратора; смотри в HWiNFO)",
-                    "Температура процесора без драйвера недоступна (потрібні PawnIO і права адміністратора; дивись у HWiNFO)",
-                    "CPU temperature is unavailable without a driver (needs PawnIO and administrator rights; see HWiNFO)",
-                    "Die Prozessortemperatur ist ohne Treiber nicht verfügbar (benötigt PawnIO und Administratorrechte; siehe HWiNFO)" },
+            new[] { "не установлен драйвер PawnIO", "не встановлено драйвер PawnIO", "PawnIO driver is not installed", "PawnIO-Treiber ist nicht installiert" },
+            new[] { "программа в папке, куда пишут все", "програма в папці, куди пишуть усі", "the app is in a folder anyone can write to", "das Programm liegt in einem für alle beschreibbaren Ordner" },
+            new[] { "нет модуля IntelMSR.bin в папке pawnio", "немає модуля IntelMSR.bin у папці pawnio", "the IntelMSR.bin module is missing in the pawnio folder", "Modul IntelMSR.bin fehlt im Ordner pawnio" },
+            new[] { "модуль не прошёл проверку", "модуль не пройшов перевірку", "the module failed the check", "das Modul hat die Prüfung nicht bestanden" },
+            new[] { "драйвер PawnIO не отвечает", "драйвер PawnIO не відповідає", "the PawnIO driver does not respond", "der PawnIO-Treiber antwortet nicht" },
+            new[] { "процессор не Intel", "процесор не Intel", "the processor is not Intel", "der Prozessor ist kein Intel" },
 
             // ---------- сведения о видеокарте из NvAPI (драйвер NVIDIA), как у GPU-Z
             new[] { "Шейдеры", "Шейдери", "Shaders", "Shader" },

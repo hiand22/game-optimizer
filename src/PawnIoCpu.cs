@@ -22,6 +22,9 @@ namespace VrOptimizer
         static IntPtr handle = IntPtr.Zero;
         static DateTime nextTry = DateTime.MinValue;
 
+        // Почему температуры нет — показываем в «Датчиках» (текст на русском, переводится в окне). null — всё работает.
+        public static string Reason = "не установлен драйвер PawnIO";
+
         public static string ModulePath { get { return Path.Combine(Updater.Dir, "pawnio", "IntelMSR.bin"); } }
         public static string LibraryDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PawnIO"); } }
 
@@ -72,23 +75,26 @@ namespace VrOptimizer
         {
             if (DateTime.Now < nextTry) return false;
             nextTry = DateTime.Now.AddSeconds(30);
-            // Программа с правами администратора не должна брать модуль из папки, куда может писать любая программа
-            if (!Util.IsAdmin() || Install.UsersCanWrite(Updater.Dir)) return false;
-            if (!File.Exists(ModulePath) || !File.Exists(Path.Combine(LibraryDir, "PawnIOLib.dll"))) return false;
-            if (CpuInfo.Name == null || CpuInfo.Name.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) < 0) return false;
+            if (CpuInfo.Name == null || CpuInfo.Name.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) < 0) { Reason = "процессор не Intel"; return false; }
+            if (!File.Exists(Path.Combine(LibraryDir, "PawnIOLib.dll"))) { Reason = "не установлен драйвер PawnIO"; return false; }
+            if (!Util.IsAdmin()) { Reason = "нужны права администратора"; return false; }
+            // Программа с правами администратора не берёт модуль из папки, куда может писать любая программа
+            if (Install.UsersCanWrite(Updater.Dir)) { Reason = "программа в папке, куда пишут все"; return false; }
+            if (!File.Exists(ModulePath)) { Reason = "нет модуля IntelMSR.bin в папке pawnio"; return false; }
             try
             {
                 byte[] blob = File.ReadAllBytes(ModulePath);
                 using (var sha = System.Security.Cryptography.SHA256.Create())
-                    if (!string.Equals(BitConverter.ToString(sha.ComputeHash(blob)).Replace("-", ""), ModuleSha256, StringComparison.OrdinalIgnoreCase)) return false;
+                    if (!string.Equals(BitConverter.ToString(sha.ComputeHash(blob)).Replace("-", ""), ModuleSha256, StringComparison.OrdinalIgnoreCase)) { Reason = "модуль не прошёл проверку"; return false; }
                 SetDllDirectory(LibraryDir);
                 IntPtr h;
-                if (pawnio_open(out h) != 0) return false;
-                if (pawnio_load(h, blob, (UIntPtr)(uint)blob.Length) != 0) { pawnio_close(h); return false; }
+                if (pawnio_open(out h) != 0) { Reason = "драйвер PawnIO не отвечает"; return false; }
+                if (pawnio_load(h, blob, (UIntPtr)(uint)blob.Length) != 0) { pawnio_close(h); Reason = "драйвер PawnIO не отвечает"; return false; }
                 handle = h;
+                Reason = null;
                 return true;
             }
-            catch { return false; }
+            catch { Reason = "драйвер PawnIO не отвечает"; return false; }
             finally { SetDllDirectory(null); }
         }
 

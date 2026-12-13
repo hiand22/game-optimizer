@@ -1,5 +1,5 @@
-The «Sensors» window opens with tabs: «Graphics card» (name, driver, BIOS, bus, memory, shaders, CUDA), «Sensors» and «Advanced» (power limit).
-The NVIDIA graphics card's memory type and maker now come straight from the driver, like in GPU-Z.
-The «Write to file» button saves sensor readings to a CSV once a second: files go to Documents → «Игровой оптимизатор».
-Intel CPU temperature is read through the PawnIO driver when started with administrator rights; without the driver the app honestly says it is unavailable.
-Fixed: online updates are no longer offered from a folder anyone can write to, the fan warning after a crash, and the board sensor is no longer shown as the CPU temperature.
+«Sensors» now says why the CPU temperature is missing: PawnIO is not installed, administrator rights are missing, or the app is in a folder anyone can write to.
+Settings now has a «How to enable» hint for the Intel CPU temperature: what to install and where to get the driver.
+The long CPU temperature line is no longer cut off.
+If writing sensor data to a file fails, the app stops recording and shows a message instead of crashing.
+The CPU temperature is read only from Program Files and only with the known module; messages are translated into four languages.

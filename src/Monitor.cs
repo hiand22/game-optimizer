@@ -583,7 +583,7 @@ namespace VrOptimizer
                 // Датчик ACPI Windows здесь не используем: это датчик платы, а не процессора.
                 double pawnTemp = PawnIoCpu.Sample();
                 if (!double.IsNaN(pawnTemp)) { s.CpuTemp = pawnTemp; cpuTempNote = null; }
-                else cpuTempNote = "Температура процессора без драйвера недоступна (нужен PawnIO и права администратора; смотри в HWiNFO)";
+                else cpuTempNote = PawnIoCpu.Reason ?? "нет данных";
 
                 // Память
                 try

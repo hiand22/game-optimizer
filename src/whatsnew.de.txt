@@ -1,5 +1,5 @@
-Das Fenster »Sensoren« öffnet sich mit Registerkarten: »Grafikkarte« (Name, Treiber, BIOS, Bus, Speicher, Shader, CUDA), »Sensoren« und »Erweitert« (Leistungslimit).
-Speichertyp und Hersteller der NVIDIA-Grafikkarte kommen jetzt direkt vom Treiber, wie bei GPU-Z.
-Die Schaltfläche »In Datei schreiben« speichert die Messwerte jede Sekunde als CSV: Dateien liegen unter Dokumente → »Игровой оптимизатор«.
-Die Prozessortemperatur von Intel wird mit dem Treiber PawnIO gelesen, wenn das Programm mit Administratorrechten startet; ohne Treiber sagt das Programm ehrlich, dass sie nicht verfügbar ist.
-Behoben: Online-Updates werden nicht mehr aus einem Ordner angeboten, in den alle schreiben können, die Lüfterwarnung nach einem Absturz und der Platinensensor wird nicht mehr als Prozessortemperatur angezeigt.
+»Sensoren« zeigt jetzt an, warum die Prozessortemperatur fehlt: PawnIO ist nicht installiert, Administratorrechte fehlen oder das Programm liegt in einem Ordner, in den alle schreiben können.
+In den Einstellungen gibt es jetzt den Hinweis »So aktivieren« für die Intel-Prozessortemperatur: was zu installieren ist und wo der Treiber herunterzuladen ist.
+Die lange Zeile mit der Prozessortemperatur wird nicht mehr abgeschnitten.
+Wenn das Schreiben der Messwerte in eine Datei fehlschlägt, stoppt das Programm die Aufnahme und zeigt eine Meldung, statt abzustürzen.
+Die Prozessortemperatur wird nur aus Program Files und nur mit dem bekannten Modul gelesen; die Meldungen sind in vier Sprachen übersetzt.

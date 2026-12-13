@@ -1546,6 +1546,9 @@ namespace VrOptimizer
             settingsRows.Add(autostartRow);
             settingsRows.Add(new SettingRow(Glyph.Chart, "Отчёт после игры",
                 "После игры с профилем показывать окно: сколько играл, температуры, загрузка и что мешало (перегрев, нехватка памяти, упор в процессор).", tgReport));
+            settingsRows.Add(new SettingRow(Glyph.Chart, "Температура процессора Intel",
+                "Читается через драйвер PawnIO при запуске с правами администратора. Почему её нет сейчас — написано в «Датчиках».",
+                Btn("Как включить", false, ShowCpuTempHelp)));
             settingsRows.Add(new SettingRow(Glyph.Shield, "Проверка программы",
                 "Всё ли на месте: ярлыки, запись в «Установленных приложениях», автозапуск, файлы настроек, нужные службы Windows. Что сломано — исправит.",
                 Btn("Проверить", false, delegate { Busy(delegate { ClearOut(); SelfCheck.Show(); }); RefreshAutostartRow(); })));
@@ -2619,6 +2622,13 @@ namespace VrOptimizer
         }
 
         // Пункты, которым нужны права администратора: открывается копия программы с ними — только ради этих пунктов
+        // Подсказка для тех, у кого не показывается температура процессора: что сделать и где скачать драйвер
+        void ShowCpuTempHelp()
+        {
+            if (AskYesNo("Температуру процессора Intel программа читает через драйвер PawnIO.\n\n1. Скачайте установщик PawnIO с pawnio.eu и установите его (нужны права администратора).\n2. Держите программу в папке Program Files: «Настройки» → «Перенести в Program Files».\n3. Перезапустите программу с правами администратора.\n\nМодуль для процессора Intel пока не входит в программу, поэтому без него температура не появится.\n\nОткрыть сайт pawnio.eu?"))
+                Util.OpenUrl("https://pawnio.eu/");
+        }
+
         void RestoreElevated(List<string> groups)
         {
             try
