@@ -419,7 +419,7 @@ GENERIC = {"", "system product name", "to be filled by o.e.m.", "default string"
 
 
 def short_maker(v):
-    for pat, name in (("ASUSTeK", "ASUS"), ("Micro-Star", "MSI"), ("Gigabyte", "Gigabyte"), ("GIGABYTE", "Gigabyte"), ("Hewlett", "HP"), ("LENOVO", "Lenovo")):
+    for pat, name in (("ASUSTeK", "ASUS"), ("Micro-Star", "MSI"), ("Gigabyte", "Gigabyte"), ("GIGABYTE", "Gigabyte"), ("Hewlett", "HP"), ("LENOVO", "Lenovo"), ("Dell Inc", "Dell")):
         if pat in v:
             return name
     return "" if v.lower() in GENERIC else v

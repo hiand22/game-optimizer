@@ -20,7 +20,7 @@ namespace VrOptimizer
         public static Color ControlHover = ColorTranslator.FromHtml("#383838");
         public static Color NavHover = ColorTranslator.FromHtml("#2A2A2A");
         public static Color NavSelected = ColorTranslator.FromHtml("#2D2D2D");
-        public static readonly Color Text = Color.White;
+        public static Color Text = Color.White;          // свой цвет текста — в «Настройках» → «Оформление»
         public static readonly Color TextSecondary = ColorTranslator.FromHtml("#C5C5C5");
         public static readonly Color TextDim = ColorTranslator.FromHtml("#9D9D9D");
         public static Color Accent = ColorTranslator.FromHtml("#4CC2FF");
@@ -35,6 +35,37 @@ namespace VrOptimizer
         public static readonly string[] Styles = { "windows", "linux" };
         public static readonly double[] Opacities = { 1.0, 0.93, 0.85 };
         public static readonly Color LinuxOrange = ColorTranslator.FromHtml("#E95420");
+        public static int GlassPct = 100;                 // прозрачность окна в процентах: 100 — непрозрачно, 70 — сильно прозрачно (ползунок)
+        public static int CornerPct = 100;                // скругление углов в процентах от стиля: 100 — как есть, 0 — прямые
+
+        // Готовые палитры (тёмные): фон и карточки. «Стандарт» — цвета стиля, без палитры
+        public static readonly string[] PaletteNames = { "", "graphite", "night", "ocean" };
+        static readonly Dictionary<string, Color[]> PaletteColors = new Dictionary<string, Color[]> {
+            { "graphite", new[] { ColorTranslator.FromHtml("#2A2A2E"), ColorTranslator.FromHtml("#36363C") } },
+            { "night",    new[] { ColorTranslator.FromHtml("#0C0F14"), ColorTranslator.FromHtml("#151A22") } },
+            { "ocean",    new[] { ColorTranslator.FromHtml("#0A1E2E"), ColorTranslator.FromHtml("#113049") } }
+        };
+
+        // Из фона и карточек — остальные цвета (рамки, кнопки, боковая панель)
+        public static void DeriveFromBase(Color bg, Color card)
+        {
+            Bg = bg; Card = card;
+            Stroke = Blend(bg, Color.Black, 0.3f);
+            Control = Blend(card, Color.White, 0.06f);
+            ControlHover = Blend(card, Color.White, 0.13f);
+            NavHover = Blend(bg, card, 0.5f);
+            NavSelected = Control;
+        }
+
+        public static int ReadPct(string s, int def, int min, int max)
+        {
+            int v;
+            if (!int.TryParse(s ?? "", out v)) v = def;
+            return Math.Max(min, Math.Min(max, v));
+        }
+
+        // Старая настройка «Выкл / Лёгкая / Сильная» (0, 1, 2) → проценты
+        public static int LegacyGlassPct(int option) { return option == 2 ? 85 : option == 1 ? 93 : 100; }
 
         public static string FontText = "Segoe UI", FontSemi = "Segoe UI Semibold", FontTitle = "Segoe UI Semibold", FontIcons = "Segoe MDL2 Assets";
         public static Font Body, Small, Semibold, Title, Icons, IconsSmall;
@@ -70,18 +101,26 @@ namespace VrOptimizer
             catch { }
             SystemAccent = Accent;
 
-            // Оформление из «Настроек»: стиль, прозрачность, свой цвет кнопок
+            // Оформление из «Настроек»: стиль, палитра, свои цвета, прозрачность, скругление углов, свой цвет кнопок
             Style = (ForceStyle ?? AppSettings.GetString("Style")) == "linux" ? "linux" : "windows";
-            int op; int.TryParse(AppSettings.GetString("Glass") ?? "0", out op);
-            WindowOpacity = Opacities[Math.Max(0, Math.Min(Opacities.Length - 1, op))];
+            GlassPct = ReadPct(AppSettings.GetString("GlassPct"), LegacyGlassPct(ReadPct(AppSettings.GetString("Glass"), 0, 0, 2)), 70, 100);
+            WindowOpacity = GlassPct / 100.0;
+            CornerPct = ReadPct(AppSettings.GetString("CornerPct"), 100, 0, 100);
             if (Style == "linux")
             {
                 Bg = ColorTranslator.FromHtml("#242424"); Card = ColorTranslator.FromHtml("#363636"); Stroke = ColorTranslator.FromHtml("#2B2B2B");
                 Control = ColorTranslator.FromHtml("#404040"); ControlHover = ColorTranslator.FromHtml("#4B4B4B");
                 NavHover = ColorTranslator.FromHtml("#303030"); NavSelected = ColorTranslator.FromHtml("#393939");
-                Corner = 1.9f;
                 Accent = LinuxOrange;
             }
+            Corner = (Style == "linux" ? 1.9f : 1f) * CornerPct / 100f;
+            Color[] palette;
+            if (PaletteColors.TryGetValue(AppSettings.GetString("Palette") ?? "", out palette)) DeriveFromBase(palette[0], palette[1]);
+            // Свой фон и свои карточки — поверх палитры (если не заданы, остаётся как было)
+            Color userBg, userCard, userText;
+            bool hasBg = TryParseColor(AppSettings.GetString("BgColor"), out userBg), hasCard = TryParseColor(AppSettings.GetString("CardColor"), out userCard);
+            if (hasBg || hasCard) DeriveFromBase(hasBg ? userBg : Bg, hasCard ? userCard : Card);
+            if (TryParseColor(AppSettings.GetString("TextColor"), out userText)) Text = userText;
             Color custom;
             if (TryParseColor(AppSettings.GetString("Accent"), out custom)) Accent = custom;
             SetAccent(Accent);

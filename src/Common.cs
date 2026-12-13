@@ -478,6 +478,21 @@ namespace VrOptimizer
             try { File.Delete(FilePath); } catch { }
         }
 
+        // Раздел на «Вернуть как было» требует прав администратора, если Windows без них не даст его вернуть:
+        // запись в HKEY_LOCAL_MACHINE (службы, политики, драйверы), драйвер NVIDIA, разгон и вентиляторы, схема питания.
+        // Раздел только в HKEY_CURRENT_USER (свой профиль) и файл SteamVR — без прав.
+        public bool GroupNeedsAdmin(string group)
+        {
+            if (group == "steamvr") return false;
+            if (group == "tune" || group == "power" || group.StartsWith("nv:", StringComparison.Ordinal)) return true;
+            return this.Registry.Any(r => r.Group == group && IsMachineKey(r.Path));
+        }
+
+        public static bool IsMachineKey(string path)
+        {
+            return !string.IsNullOrEmpty(path) && (path.StartsWith("HKLM:", StringComparison.OrdinalIgnoreCase) || path.StartsWith("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase));
+        }
+
         public List<string> Groups()
         {
             var g = new List<string>();

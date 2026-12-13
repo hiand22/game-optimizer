@@ -479,6 +479,11 @@ namespace VrOptimizer
         public static volatile bool WantProcs;      // собирать таблицу процессов (открыт «Мониторинг»)
         public static volatile int Interval = 1000; // как часто обновлять, мс
 
+        // Идёт игра: датчики опрашиваются реже, таблица процессов не собирается — чтобы не отнимать кадры у игры
+        public static volatile bool Quiet;
+        public const int QuietIntervalMs = 3000;
+        public static int EffectiveInterval { get { return Quiet ? Math.Max(Interval, QuietIntervalMs) : Interval; } }
+
         public static MonSnapshot Latest { get { lock (sync) return latest; } }
         public static string CpuTempNote { get { return cpuTempNote; } }
 
@@ -626,7 +631,8 @@ namespace VrOptimizer
                 catch { }
 
                 // Процессы — как в диспетчере задач (только пока открыт «Мониторинг»), раз в 2 секунды
-                if (WantProcs && (tick % 2 == 0 || latest.Procs.Count == 0))
+                bool procsNow = WantProcs && !Quiet;   // во время игры таблицу процессов не собираем
+                if (procsNow && (tick % 2 == 0 || latest.Procs.Count == 0))
                 {
                     try { s.Procs = ProcSampler.Sample(viaWindows ? eng : GpuEngines.Sample()) ?? latest.Procs; }
                     catch { s.Procs = latest.Procs; }
@@ -658,7 +664,7 @@ namespace VrOptimizer
                     PeakRam = Math.Max(PeakRam, s.RamPct);
                 }
                 tick++;
-                int wait = Interval - (int)((sw.Elapsed.TotalSeconds - now) * 1000);
+                int wait = EffectiveInterval - (int)((sw.Elapsed.TotalSeconds - now) * 1000);
                 if (wait > 50) Thread.Sleep(wait);
             }
         }

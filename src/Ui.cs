@@ -74,6 +74,23 @@ namespace VrOptimizer
                 return 0;
             }
 
+            // «Вернуть как было» для пунктов, которым нужны права администратора: эта копия запущена с ними только ради них
+            int rgi = Array.IndexOf(args, "--restore-groups");
+            if (rgi >= 0 && rgi + 1 < args.Length)
+            {
+                Application.EnableVisualStyles();
+                var restoreMsgs = new StringBuilder();
+                Log.Sink = (t, k) => { if (k == "bad" || k == "warn" || k == "ok" || k == "tip") restoreMsgs.AppendLine(Lang.T(t)); };
+                if (!Util.IsAdmin())
+                    MessageBox.Show(Lang.T("Без прав администратора эти пункты не вернуть."), Lang.T("Игровой оптимизатор"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else
+                {
+                    Actions.Restore(args[rgi + 1].Split(',').Where(x => x.Length > 0).ToList());
+                    MessageBox.Show(restoreMsgs.Length > 0 ? restoreMsgs.ToString() : Lang.T("Готово."), Lang.T("Игровой оптимизатор"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                return 0;
+            }
+
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
             bool trayStart = args.Contains("--tray");   // запуск вместе с Windows — сразу у часов
@@ -864,15 +881,15 @@ namespace VrOptimizer
 
             monTimer = new Timer();
             monTimer.Interval = 1000;
-            monTimer.Tick += delegate { if (currentPage == "monitor") { RefreshMonitor(); content.PerformLayout(); } };
+            monTimer.Tick += delegate { if (currentPage == "monitor" && !PausedForGame) { RefreshMonitor(); content.PerformLayout(); } };
 
             hubTimer = new Timer();
             hubTimer.Interval = 2000;
-            hubTimer.Tick += delegate { if (currentPage == "home") RefreshHubLive(); };
+            hubTimer.Tick += delegate { if (currentPage == "home" && !PausedForGame) RefreshHubLive(); };
 
             tuneTimer = new Timer();
             tuneTimer.Interval = 2000;
-            tuneTimer.Tick += delegate { if (currentPage == "oc" && WindowState != FormWindowState.Minimized) RefreshTuneLive(); };
+            tuneTimer.Tick += delegate { if (currentPage == "oc" && WindowState != FormWindowState.Minimized && !PausedForGame) RefreshTuneLive(); };
 
             // Ноутбук: «Авто» от сети / от батареи (пока программа открыта) и живые цифры в разделе
             lapTimer = new Timer();
@@ -881,7 +898,7 @@ namespace VrOptimizer
             {
                 if (noSideEffects) return;
                 try { Laptop.Tick(WriteLine); } catch (Exception ex) { ErrorLog.Write("ноутбук", ex); }
-                if (currentPage == "laptop" && WindowState != FormWindowState.Minimized) RefreshLaptop();
+                if (currentPage == "laptop" && WindowState != FormWindowState.Minimized && !PausedForGame) RefreshLaptop();
             };
 
             // Окно свёрнуто или спрятано у часов — показатели для экрана не собираем (меньше нагрузки во время игры)
@@ -1065,7 +1082,7 @@ namespace VrOptimizer
         // Новая версия на GitHub (проверка в фоне, окно не подвисает)
         void CheckOnlineInBackground()
         {
-            if (!Updater.OnlineConfigured || updateCard.Visible) return;
+            if (!Updater.OnlineConfigured || !Updater.LocalAllowed || updateCard.Visible) return;   // из папки, куда пишут все, не обновляемся
             var t = new System.Threading.Thread(delegate ()
             {
                 string err;
@@ -1095,6 +1112,8 @@ namespace VrOptimizer
             string v;
             if (Updater.LocalAllowed && Updater.NewerAvailable(out v)) { CheckForUpdate(); return; }
             if (!Updater.OnlineConfigured) { SetUpdateRow("Новые сборки в папке программы подхватываются сами."); return; }
+            // Скачанная из интернета сборка запускается с правами администратора: из папки, куда пишут все, — нельзя
+            if (!Updater.LocalAllowed) { SetUpdateRow("Обновление из интернета — только если программа стоит в Program Files. Перенеси её: «Настройки» → «Перенести в Program Files»."); return; }
             updBtn.Enabled = false;
             updRow.Description = UpdBase + " Проверяю, есть ли новая версия…";
             updRow.Invalidate();
@@ -1331,9 +1350,16 @@ namespace VrOptimizer
             procTable = new ProcessTable();
             pageTitles["monitor"] = "Датчики";
             var monExtra = BuildMonitorExtras();
-            // «Сбросить» — в шапке таблицы датчиков: минимум и максимум считаются с момента открытия раздела
-            sensorTable.Action = Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); sensorTable.ResetMinMax(); RefreshMonitor(); });
-            sensorTable.Controls.Add(sensorTable.Action);
+            // В шапке таблицы датчиков: «В отдельном окне» (как GPU-Z) и «Сбросить» — минимум и максимум считаются с момента открытия раздела
+            var sensorsBtn = Btn("В отдельном окне", false, OpenSensorsWindow);
+            var resetMonBtn = Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); sensorTable.ResetMinMax(); RefreshMonitor(); });
+            var headBtns = new Panel { BackColor = Theme.Card, Size = new Size(sensorsBtn.Width + Ui.Px(8) + resetMonBtn.Width, Ui.Px(34)) };
+            sensorsBtn.Location = new Point(0, 0);
+            resetMonBtn.Location = new Point(sensorsBtn.Width + Ui.Px(8), 0);
+            headBtns.Controls.Add(sensorsBtn);
+            headBtns.Controls.Add(resetMonBtn);
+            sensorTable.Action = headBtns;
+            sensorTable.Controls.Add(headBtns);
             pages["monitor"] = new Control[] { monExtra[0], sensorTable, monExtra[1], procTable };
 
             // Профили игр — список игр прямо в окне
@@ -1678,6 +1704,9 @@ namespace VrOptimizer
         }
 
         // То, что меняется каждую секунду: температуры, память, запущенная игра
+        // Идёт игра, а окно программы не в фокусе (игра на весь экран, окно за ней или спрятано): живые цифры не перерисовываем
+        bool PausedForGame { get { return Profiles.ActiveGameName != null && !ContainsFocus; } }
+
         void RefreshHubLive()
         {
             RefreshOverviewLive();
@@ -2567,14 +2596,37 @@ namespace VrOptimizer
             if (Tuning.FileHasChanges()) groups.Add("tune");
             if (SteamVrSettings.HasBackup) groups.Add("steamvr");
             if (groups.Count == 0) { ShowMsg("Возвращать нечего — программа ещё ничего не меняла (или всё уже возвращено)."); return; }
-            var titles = groups.Select(g => b.GroupTitle(g)).ToList();
+            // Права администратора нужны только там, где Windows без них не даст вернуть (см. Backup.GroupNeedsAdmin)
+            bool admin = Util.IsAdmin();
+            var titles = groups.Select(g => b.GroupTitle(g) + (!admin && b.GroupNeedsAdmin(g) ? "   ·   " + Lang.T("нужны права администратора") : "")).ToList();
             var sel = ChoiceDialog.Show(this, "Вернуть как было",
-                "Отметь, что вернуть как было до оптимизации. Неотмеченное останется как сейчас — его можно вернуть потом.",
+                "Отметь, что вернуть как было до оптимизации. Неотмеченное останется как сейчас — его можно вернуть потом." +
+                (admin ? "" : "\n\nПункты с пометкой «нужны права администратора» без них Windows не вернёт. Остальное вернётся сразу."),
                 titles, groups.Select(g => true).ToList(), "Вернуть отмеченное", "accent", "Пусто", 700);
             if (sel == null) return;
             if (sel.Count == 0) { ShowMsg("Ничего не отмечено — ничего не меняю."); return; }
             var chosen = sel.Select(i => groups[i]).ToList();
-            Busy(delegate { ClearOut(); Actions.Restore(chosen); });
+            if (admin) { Busy(delegate { ClearOut(); Actions.Restore(chosen); }); return; }
+
+            // Без прав администратора: сразу возвращаем то, что Windows отдаёт обычной программе
+            var now = chosen.Where(g => !b.GroupNeedsAdmin(g)).ToList();
+            var later = chosen.Where(g => b.GroupNeedsAdmin(g)).ToList();
+            if (now.Count > 0) Busy(delegate { ClearOut(); Actions.Restore(now); });
+            if (later.Count == 0) return;
+            var names = string.Join("\n", later.Select(g => "• " + Lang.T(b.GroupTitle(g))));
+            if (AskYesNo(Lang.F("Для этих пунктов нужны права администратора:\n{0}\n\nПерезапустить программу с правами администратора и вернуть их?", names)))
+                RestoreElevated(later);
+        }
+
+        // Пункты, которым нужны права администратора: открывается копия программы с ними — только ради этих пунктов
+        void RestoreElevated(List<string> groups)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--restore-groups \"" + string.Join(",", groups) + "\"")
+                    { UseShellExecute = true, Verb = "runas", WorkingDirectory = Updater.Dir });
+            }
+            catch (System.ComponentModel.Win32Exception) { ShowMsg("Без прав администратора эти пункты не вернуть. Нажми «Вернуть как было» ещё раз и ответь «Да» в окне Windows."); }
         }
 
         // ---------- самопроверка (без показа окна, ничего не меняет в системе)
@@ -2778,6 +2830,25 @@ namespace VrOptimizer
                     File.AppendAllText(Path.Combine(dir, "scroll.txt"), log.ToString());
                     Snap(this, Path.Combine(dir, "page-" + key + "-scrolled.png"));
                     stack.AutoScrollPosition = Point.Empty;
+                }
+                // «Настройки» → «Оформление»: прокрутка к разделу, чтобы видеть палитру и ползунки
+                if (key == "settings" && styleSeg != null)
+                {
+                    int sy = 0;
+                    for (Control c = styleSeg; c != null && c != stack; c = c.Parent) sy += c.Top;
+                    stack.AutoScrollPosition = new Point(0, Math.Max(0, sy - Ui.Px(60)));
+                    content.PerformLayout();
+                    Application.DoEvents();
+                    Snap(this, Path.Combine(dir, "page-settings-look.png"));
+                    stack.AutoScrollPosition = Point.Empty;
+                }
+                // «Датчики» → «В отдельном окне»: снимок окна датчиков
+                if (key == "monitor")
+                {
+                    OpenSensorsWindow();
+                    Util.Wait(1.5);
+                    Application.DoEvents();
+                    if (sensorsWin != null) { Snap(sensorsWin, Path.Combine(dir, "sensors-window.png")); sensorsWin.Close(); }
                 }
             }
             // бета: строка «Проверка DLSS в игре» в разделе NVIDIA

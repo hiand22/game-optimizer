@@ -56,8 +56,8 @@ namespace VrOptimizer
             if (Pretend != null)
             {
                 isLaptop = true; vendor = Pretend;
-                maker = Pretend == "asus" ? "ASUSTeK COMPUTER INC." : Pretend == "lenovo" ? "LENOVO" : Pretend == "gigabyte" ? "GIGABYTE" : Pretend.ToUpperInvariant();
-                model = Pretend == "asus" ? "ROG Strix G16 G614JV" : Pretend == "lenovo" ? "Legion 5 15ACH6H" : Pretend == "gigabyte" ? "AORUS 15 BKF" : "Laptop";
+                maker = Pretend == "asus" ? "ASUSTeK COMPUTER INC." : Pretend == "lenovo" ? "LENOVO" : Pretend == "gigabyte" ? "GIGABYTE" : Pretend == "msi" ? "Micro-Star International Co., Ltd." : Pretend == "dell" ? "Dell Inc." : Pretend.ToUpperInvariant();
+                model = Pretend == "asus" ? "ROG Strix G16 G614JV" : Pretend == "lenovo" ? "Legion 5 15ACH6H" : Pretend == "gigabyte" ? "AORUS 15 BKF" : Pretend == "msi" ? "Katana 15 B13VFK" : Pretend == "dell" ? "G15 5530" : "Laptop";
                 return;
             }
             bool mobile = false;

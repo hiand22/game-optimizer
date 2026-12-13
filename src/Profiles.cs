@@ -506,6 +506,33 @@ namespace VrOptimizer
             }
         }
 
+        // Пока идёт игра, сама программа работает с пониженным приоритетом: процессор в первую очередь достаётся игре.
+        // Повышать приоритет не нужно, поэтому прав администратора не требуется.
+        static ProcessPriorityClass ownPriority;
+        static bool ownPriorityLowered;
+
+        public static void SetYield(bool on)
+        {
+            try
+            {
+                using (var me = Process.GetCurrentProcess())
+                {
+                    if (on && !ownPriorityLowered)
+                    {
+                        ownPriority = me.PriorityClass;
+                        me.PriorityClass = ProcessPriorityClass.BelowNormal;
+                        ownPriorityLowered = true;
+                    }
+                    else if (!on && ownPriorityLowered)
+                    {
+                        ownPriorityLowered = false;
+                        me.PriorityClass = ownPriority;
+                    }
+                }
+            }
+            catch { }
+        }
+
         static void Boost(int pid, string kind)
         {
             try
@@ -550,6 +577,8 @@ namespace VrOptimizer
                         p.Dispose();
                     }
 
+            SetYield(true);
+            SysMonitor.Quiet = true;
             SysMonitor.Acquire();
             SysMonitor.ResetPeaks();
             SysMonitor.StartStats();
@@ -571,6 +600,8 @@ namespace VrOptimizer
             SaveSettings();
             var stats = SysMonitor.TakeStats();
             SysMonitor.Release();
+            SysMonitor.Quiet = false;
+            SetYield(false);
 
             // Отчёт об игре: цифры, выводы и советы; хранится в истории (последние 30 игр)
             Headset hs = null;

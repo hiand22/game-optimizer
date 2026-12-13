@@ -1,5 +1,5 @@
-Prozessor und Laufwerk auf »Sensoren« werden jetzt über Windows-Zähler gelesen: die Abfrage belastet den Computer kaum.
-Die Hinweiszeile unter dem Titel ist weg; »Zurücksetzen« (Minimum und Maximum) ist in die Kopfzeile der Tabelle gewandert.
-In der Linux-Version wurde »Überwachung« in »Sensoren« umbenannt, wie unter Windows.
-Prüfungen für Laptops, Handhelds, Hybrid-Grafik und verschiedene Bildschirmgrößen ergänzt.
-Wenn die Windows-Zähler nicht verfügbar sind, werden die Daten wie bisher gelesen.
+Die Fenstertransparenz wird jetzt mit einem Schieberegler von 70 % bis 100 % eingestellt, statt mit drei Knöpfen.
+»Sensoren« öffnen sich in einem eigenen Fenster wie bei GPU-Z und können über anderen Programmen bleiben.
+Aussehen: Paletten »Graphit«, »Nacht« und »Ozean«, eigene Farben für Hintergrund, Karten und Text sowie ein Schieberegler für die Eckenrundung.
+»Wiederherstellen«: Punkte, für die Administratorrechte nötig sind, sind markiert und werden separat zurückgeholt; der Rest kommt sofort zurück.
+Während eines Spiels gibt das Programm dem Prozessor Vorrang und fragt die Sensoren seltener ab; Dell- und MSI-Laptops ergänzt, die Lüfterwarnung nach einem Absturz korrigiert.

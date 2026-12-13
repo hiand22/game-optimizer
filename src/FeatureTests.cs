@@ -321,6 +321,24 @@ namespace VrOptimizer
                 // возврат разгона: только если драйвер сбросил частоты к заводским
                 check(Tuning.NeedsRestore(0, 0, 100, 500) && !Tuning.NeedsRestore(100, 500, 100, 500) &&
                       !Tuning.NeedsRestore(0, 300, 100, 500) && !Tuning.NeedsRestore(0, 0, 0, 0), "overclock restore only from factory clocks");
+                // после аварийного закрытия вентиляторы могли остаться на ручном режиме: без прав администратора программа должна сказать об этом,
+                // и флаг не должен сниматься, пока автоматика не вернулась (только в обычном запуске, без прав — и без изменения железа)
+                if (!Util.IsAdmin())
+                {
+                    string fanDir = Path.Combine(Path.GetTempPath(), "go-fan-test-" + Guid.NewGuid().ToString("N"));
+                    string fanOld = Backup.OverrideDir;
+                    try
+                    {
+                        Backup.OverrideDir = fanDir;
+                        Tuning.FanTaken = true;
+                        Tuning.Save();
+                        Tuning.FanTaken = false;
+                        string fanNote = Tuning.Startup();
+                        check(fanNote != null && fanNote.Contains("администратора") && Tuning.FanTaken, "fan: after a crash, a start without admin rights says so and keeps the flag");
+                        Tuning.FanTaken = false;
+                    }
+                    finally { Backup.OverrideDir = fanOld; try { Directory.Delete(fanDir, true); } catch { } }
+                }
                 // ссылки запуска игр через Steam и Epic
                 check(Profiles.LaunchUrl(new GameInfo { Source = "Steam", AppId = "730" }) == "steam://rungameid/730" &&
                       Profiles.LaunchUrl(new GameInfo { Source = "Steam" }) == null &&
@@ -368,11 +386,54 @@ namespace VrOptimizer
                     "perf counters: same base clock as WMI, one read in " + pfMs + " ms");
                 check(pf1 != null && pf1.Cores.All(tC => tC >= 0 && tC <= 100), "perf counters: core loads are within 0-100 %");
 
+                // --- во время игры: датчики реже (не чаще раза в 3 с), программа уступает процессор и потом возвращает приоритет
+                int gmInterval0 = SysMonitor.Interval;
+                bool gmQuiet0 = SysMonitor.Quiet;
+                SysMonitor.Interval = 1000;
+                SysMonitor.Quiet = false;
+                int gmNormal = SysMonitor.EffectiveInterval;
+                SysMonitor.Quiet = true;
+                int gmGame1 = SysMonitor.EffectiveInterval;
+                SysMonitor.Interval = 2000;
+                int gmGame2 = SysMonitor.EffectiveInterval;
+                SysMonitor.Interval = gmInterval0;
+                SysMonitor.Quiet = gmQuiet0;
+                check(gmNormal == 1000 && gmGame1 == SysMonitor.QuietIntervalMs && gmGame2 == SysMonitor.QuietIntervalMs && SysMonitor.EffectiveInterval == gmInterval0,
+                    "game: sensors every 3 s on 1 s and 2 s pages, back to normal after");
+                // свежий объект процесса на каждое чтение: у Process значение приоритета запоминается при первом чтении
+                Func<System.Diagnostics.ProcessPriorityClass> gmRead = delegate
+                {
+                    using (var gmMe = System.Diagnostics.Process.GetCurrentProcess()) return gmMe.PriorityClass;
+                };
+                var gmPrio0 = gmRead();
+                Profiles.SetYield(true);
+                var gmLow = gmRead();
+                Profiles.SetYield(false);
+                var gmBack = gmRead();
+                check(gmLow == System.Diagnostics.ProcessPriorityClass.BelowNormal && gmBack == gmPrio0,
+                    "game: program yields the CPU (BelowNormal) and restores its own priority");
+
                 // --- железо разных классов: ноутбуки, портативные приставки, гибриды, AMD/Intel без NVIDIA
                 check(Laptop.VendorOf("ASUSTeK COMPUTER INC.", "ROG Ally RC71L") == "asus" && Laptop.VendorOf("LENOVO", "Legion Go 83E1") == "lenovo" &&
                       Laptop.VendorOf("Micro-Star International Co., Ltd.", "Katana") == "msi" && Laptop.VendorOf("Acer", "Predator PO3-665") == "acer" &&
                       Laptop.VendorOf("Valve", "Jupiter") == "other",
                       "makers: ASUS ROG Ally, Lenovo Legion Go, MSI, Acer; unknown handheld is not guessed");
+                // «Вернуть как было» без прав администратора: админ нужен только там, где Windows без него не даст записать
+                var rsBk = new Backup();
+                rsBk.Registry.Add(new RegEntry { Path = @"HKCU:\Software\Test", Name = "a", Group = "gamemode", Kind = "DWord" });
+                rsBk.Registry.Add(new RegEntry { Path = @"HKLM:\SYSTEM\CurrentControlSet\Services\Spooler", Name = "Start", Group = "svc:Spooler", Kind = "DWord" });
+                check(!rsBk.GroupNeedsAdmin("gamemode") && rsBk.GroupNeedsAdmin("svc:Spooler") && rsBk.GroupNeedsAdmin("tune") && rsBk.GroupNeedsAdmin("nv:perf") &&
+                      rsBk.GroupNeedsAdmin("power") && !rsBk.GroupNeedsAdmin("steamvr") && !rsBk.GroupNeedsAdmin("unknown-group"),
+                      "restore: admin only for machine keys, NVIDIA, tuning and power plan");
+                // оформление: старые варианты прозрачности → проценты; ползунок не выходит за 70–100 %
+                check(Theme.LegacyGlassPct(0) == 100 && Theme.LegacyGlassPct(1) == 93 && Theme.LegacyGlassPct(2) == 85 &&
+                      Theme.ReadPct("150", 100, 70, 100) == 100 && Theme.ReadPct("abc", 90, 70, 100) == 90 && Theme.ReadPct("10", 100, 70, 100) == 70,
+                      "look: old transparency options map to percent, slider stays in 70-100");
+                // датчики в отдельном окне создаются и не падают (окно не показываем)
+                try { using (var sensorsTest = new SensorsWindow(() => 4)) check(sensorsTest.Text.Length > 0, "sensors window: builds in its own form"); }
+                catch (Exception ex) { check(false, "sensors window: " + ex.Message); }
+                check(Laptop.VendorOf("Dell Inc.", "G15 5530") == "dell" && Laptop.VendorOf("Alienware", "m18 R2") == "dell" && PcSummary.ShortMaker("Dell Inc.") == "Dell",
+                      "makers: Dell and Alienware laptops");
                 check(GpuVendor.Of("AMD Radeon(TM) 780M Graphics") == "amd" && GpuVendor.Of("Intel(R) Iris(R) Xe Graphics") == "intel" &&
                       GpuVendor.Of("NVIDIA GeForce RTX 4060 Laptop GPU") == "nvidia" && GpuVendor.Of("Microsoft Basic Display Adapter") == "",
                       "GPU names: AMD APU, Intel, NVIDIA laptop, basic adapter");

@@ -1,5 +1,5 @@
-Processor and disk on «Sensors» are now read through Windows counters: polling barely loads the computer.
-The hint line under the title is gone; «Reset» (minimum and maximum) moved to the table header.
-In the Linux version «Monitoring» is renamed to «Sensors», like on Windows.
-Added checks for laptops, handhelds, hybrid graphics and different screen sizes.
-If the Windows counters are unavailable, the data is read the old way.
+Window transparency is set with a slider from 70 % to 100 %, instead of three buttons.
+«Sensors» opens in its own window, like GPU-Z, and can stay on top of other programs.
+Look: «Graphite», «Night» and «Ocean» palettes, your own colors for the background, cards and text, and a corner-rounding slider.
+«Restore»: items that need administrator rights are marked and restored separately; the rest come back right away.
+During a game the app gives up the processor and polls sensors less often; Dell and MSI laptops added, the fan warning after a crash is fixed.

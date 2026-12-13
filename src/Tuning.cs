@@ -195,7 +195,7 @@ namespace VrOptimizer
                     int rc0 = kind != "auto" || Tuning.FanTaken ? Nvml.FansAuto() : 0;
                     kind = "auto";
                     last = -1;
-                    Tuning.FanTaken = false;
+                    if (rc0 == 0) Tuning.FanTaken = false;   // не вышло вернуть автоматику (нет прав) — запомним, что вентиляторы ещё на ручном
                     return Nvml.Err(rc0);
                 }
                 kind = k;
@@ -822,7 +822,8 @@ namespace VrOptimizer
         public static string Startup()
         {
             Load();
-            if (!Util.IsAdmin()) return null;
+            // Без прав администратора вернуть автоматику нельзя: сообщаем, иначе вентиляторы так и останутся на ручном режиме
+            if (!Util.IsAdmin()) return FanTaken ? "Вентиляторы видеокарты остались на ручном режиме после прошлого сбоя. Запусти программу от имени администратора — она вернёт автоматику." : null;
             if (FanTaken) { Nvml.FansAuto(); FanTaken = false; Save(); }
             var notes = new List<string>();
             try { RestoreOc(delegate(string t, string k) { notes.Add(t); }); } catch { }

@@ -491,7 +491,8 @@ namespace VrOptimizer
             }
             foreach (var p in Process.GetProcessesByName("Copilot").Concat(Process.GetProcessesByName("M365Copilot")))
             {
-                try { p.Kill(); } catch { }
+                // сначала по-хорошему (как по крестику), жёстко — только если не закрылась
+                try { if (!p.CloseMainWindow() || !p.WaitForExit(3000)) p.Kill(); } catch { }
                 p.Dispose();
             }
             foreach (var full in pkgs)

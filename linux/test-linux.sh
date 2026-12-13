@@ -263,6 +263,26 @@ run --game >/dev/null
 out="$(run --uninstall)"; rc=$?
 check "J uninstall: removed and settings restored" "[ $rc -eq 0 ] && [ ! -e $R/opt/game-optimizer ] && [ ! -e $R/usr/share/applications/io.github.hiand22.GameOptimizer.desktop ] && [ ! -e $R/usr/local/bin/game-optimizer ] && [ \"\$(cat $R/sys/firmware/acpi/platform_profile)\" = balanced ]"
 
+# ---- P: ноутбук MSI (Katana): «Micro-Star» → MSI, модель в сведениях, ничего не меняется
+R="$TMP/p"; make_root "$R" intel noppd
+mkdir -p "$R/sys/class/dmi/id"
+echo "Micro-Star International Co., Ltd." > "$R/sys/class/dmi/id/sys_vendor"; echo "Katana 15 B13VFK" > "$R/sys/class/dmi/id/product_name"
+out="$(run --info)"; rc=$?
+check "P msi info: exit 0" "[ $rc -eq 0 ]"
+check "P msi info: model shows MSI Katana" "echo \"\$out\" | grep -q 'Компьютер:    MSI Katana 15 B13VFK'"
+check "P msi status: not a Steam Deck, not SteamOS" "run --status-kv | grep -qx 'deck=' && run --status-kv | grep -qx 'steamos=0'"
+check "P msi: nothing changed" "[ ! -f $R/var/lib/game-optimizer/backup.conf ]"
+
+# ---- Q: ноутбук Dell (G15): «Dell Inc.» → Dell, модель в сведениях, ничего не меняется
+R="$TMP/q"; make_root "$R" intel noppd
+mkdir -p "$R/sys/class/dmi/id"
+echo "Dell Inc." > "$R/sys/class/dmi/id/sys_vendor"; echo "G15 5530" > "$R/sys/class/dmi/id/product_name"
+out="$(run --info)"; rc=$?
+check "Q dell info: exit 0" "[ $rc -eq 0 ]"
+check "Q dell info: model shows Dell G15" "echo \"\$out\" | grep -q 'Компьютер:    Dell G15 5530'"
+check "Q dell info: no raw 'Dell Inc.' left in the model" "! echo \"\$out\" | grep -q 'Dell Inc'"
+check "Q dell: nothing changed" "[ ! -f $R/var/lib/game-optimizer/backup.conf ]"
+
 # ---- N: Steam Deck OLED на SteamOS — модель, лимит заряда Deck, советы, установка в домашнюю папку
 make_deck() {   # make_deck DIR
   make_root "$1" amd noppd

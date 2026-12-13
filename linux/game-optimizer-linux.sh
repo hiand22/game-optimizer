@@ -949,7 +949,7 @@ pc_model() {
   case "$(echo "$p" | tr 'A-Z' 'a-z')" in ""|"system product name"|"to be filled by o.e.m."|"default string"|"not applicable")
     v="$(rd "$d/board_vendor")"; p="$(rd "$d/board_name")" ;;
   esac
-  case "$v" in *ASUSTeK*) v=ASUS ;; *Micro-Star*) v=MSI ;; *Gigabyte*|*GIGABYTE*) v=Gigabyte ;; *Hewlett*) v=HP ;; *"To be filled"*|"System manufacturer") v="" ;; esac
+  case "$v" in *ASUSTeK*) v=ASUS ;; *Micro-Star*) v=MSI ;; *Gigabyte*|*GIGABYTE*) v=Gigabyte ;; *Hewlett*) v=HP ;; *"Dell Inc"*) v=Dell ;; *"To be filled"*|"System manufacturer") v="" ;; esac
   [ -n "$p" ] || return 1
   case "$p" in "$v"*) echo "$p" ;; *) echo "${v:+$v }$p" ;; esac
 }
