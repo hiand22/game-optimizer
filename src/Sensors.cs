@@ -1,0 +1,337 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace VrOptimizer
+{
+    // «Датчики» — как GPU-Z и HWiNFO: по каждому показателю сейчас, минимум, максимум, среднее и график за минуту.
+    // Строки собираются заново при каждом обновлении (Sensors.Build). Нет данных — «—».
+
+    // Одна строка таблицы: число с единицей или текст (состояние, причина снижения частоты)
+    class Sensor
+    {
+        public string Key;              // ключ для минимума, максимума и графика; у текстовых строк его нет
+        public string Name, Unit = "";
+        public double Value = double.NaN;
+        public int Decimals;
+        public string Text;             // если не null — показываем текст вместо числа
+    }
+
+    class SensorGroup
+    {
+        public string Title;
+        public readonly List<Sensor> Items = new List<Sensor>();
+
+        public void Add(string key, string name, string unit, double value, int decimals)
+        {
+            Items.Add(new Sensor { Key = key, Name = name, Unit = unit, Value = value, Decimals = decimals });
+        }
+
+        public void Info(string name, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;   // пустая строка без смысла (например, состояние до первого замера)
+            Items.Add(new Sensor { Name = name, Text = text });
+        }
+    }
+
+    // Минимум, максимум, среднее и последние замеры одного датчика
+    class SensorStat
+    {
+        public double Min = double.NaN, Max = double.NaN, Sum;
+        public long Count;
+        public readonly Queue<double> Hist = new Queue<double>();
+
+        public void Add(double v)
+        {
+            if (Count == 0 || v < Min) Min = v;
+            if (Count == 0 || v > Max) Max = v;
+            Sum += v;
+            Count++;
+            Hist.Enqueue(v);
+            while (Hist.Count > SysMonitor.HistoryLen) Hist.Dequeue();
+        }
+
+        public void ResetMinMax() { Min = Max = double.NaN; Sum = 0; Count = 0; }
+
+        public double Avg { get { return Count > 0 ? Sum / Count : double.NaN; } }
+    }
+
+    static class SensorFmt
+    {
+        // 62 °C, 1500 МГц, 3.25 ГБ; нет числа — «—»
+        public static string Num(double v, int decimals, string unit)
+        {
+            if (double.IsNaN(v)) return "—";
+            string s = decimals == 0 ? v.ToString("0") : decimals == 1 ? v.ToString("0.0") : v.ToString("0.00");
+            return unit.Length > 0 ? s + " " + unit : s;
+        }
+    }
+
+    // Какие датчики есть на этом компьютере — из последнего замера
+    static class Sensors
+    {
+        public static List<SensorGroup> Build(MonSnapshot s, int cpuCores)
+        {
+            // первый замер ещё не пришёл: не пугаем «нет данных», а честно говорим, что ждём
+            if (s.RamTotalGB <= 0)
+            {
+                var wait = new SensorGroup { Title = "Датчики" };
+                wait.Info("Состояние", "Собираю данные…");
+                return new List<SensorGroup> { wait };
+            }
+            return new List<SensorGroup> { Gpu(s.Gpu), Cpu(s, cpuCores), Memory(s), Disk(s), Network(s) };
+        }
+
+        static SensorGroup Gpu(GpuSample g)
+        {
+            var gr = new SensorGroup { Title = g.Ok && !string.IsNullOrEmpty(g.Name) ? g.Name : "Видеокарта" };
+            if (!g.Ok)
+            {
+                gr.Info("Состояние", GpuVendor.IsAmd ? "Windows не отдаёт данные видеокарты — обнови драйвер AMD." : "Подробности есть только для видеокарт NVIDIA (через утилиту nvidia-smi).");
+                return gr;
+            }
+            // NVIDIA — всё, что отдаёт nvidia-smi; AMD и Intel — только то, что отдаёт сама Windows
+            bool nv = g.Source != "windows";
+            gr.Add("gpu.temp", "Температура ядра", "°C", g.Temp, 0);
+            if (nv) gr.Add("gpu.headroom", "Запас до перегрева", "°C", g.TempHeadroom, 0);
+            gr.Add("gpu.util", "Загрузка ядра", "%", g.Util, 0);
+            if (nv) gr.Add("gpu.core", "Частота ядра", "МГц", g.CoreMHz, 0);
+            gr.Add("gpu.mem", "Частота памяти", "МГц", g.MemMHz, 0);
+            if (nv) gr.Add("gpu.memutil", "Загрузка памяти", "%", g.MemUtil, 0);
+            gr.Add("gpu.vram", "Видеопамять занята", "ГБ", g.VramUsedMB / 1024, 2);
+            if (nv)
+            {
+                gr.Add("gpu.power", "Мощность", "Вт", g.PowerW, 0);
+                gr.Add("gpu.fan", "Вентилятор", "%", g.FanPct, 0);
+            }
+            else gr.Add("gpu.fanrpm", "Обороты вентилятора", "об/мин", g.FanRpm, 0);
+            if (!double.IsNaN(g.VramTotalMB)) gr.Info("Видеопамять всего", SensorFmt.Num(g.VramTotalMB / 1024, 1, "ГБ"));
+            if (nv)
+            {
+                if (!double.IsNaN(g.PowerLimitW)) gr.Info("Лимит мощности", SensorFmt.Num(g.PowerLimitW, 0, "Вт"));
+                string mode = g.PState + (double.IsNaN(g.PcieGen) ? "" : string.Format(" · PCIe {0:0}.0 x{1:0}", g.PcieGen, g.PcieWidth));
+                gr.Info("Режим", mode.Trim());
+                gr.Info("Снижение частоты", g.Throttle.Count > 0 ? string.Join(", ", g.Throttle) : "нет");
+            }
+            return gr;
+        }
+
+        static SensorGroup Cpu(MonSnapshot s, int cores)
+        {
+            var c = new SensorGroup { Title = "Процессор" };
+            c.Add("cpu.load", "Загрузка процессора", "%", s.CpuUsage, 0);
+            c.Add("cpu.clock", "Частота процессора", "МГц", s.CpuMHz, 0);
+            // датчика нет и причина известна — пишем причину вместо пустой строки
+            if (!double.IsNaN(s.CpuTemp) || SysMonitor.CpuTempNote == null) c.Add("cpu.temp", "Температура процессора", "°C", s.CpuTemp, 0);
+            else c.Info("Температура процессора", SysMonitor.CpuTempNote);
+            // счётчик мощности (RAPL) есть не у всех процессоров: если его нет совсем — строку не показываем
+            if (!double.IsNaN(s.CpuWatts) || !CpuPower.Broken) c.Add("cpu.power", "Мощность процессора", "Вт", s.CpuWatts, 0);
+            c.Info("Ядер / потоков", (cores > 0 ? cores + " / " : "") + Environment.ProcessorCount);
+            c.Info("Базовая частота", SensorFmt.Num(s.CpuBaseMHz, 0, "МГц"));
+            if (s.Cores.Length > 0)
+            {
+                var busiest = s.Cores.Select((v, i) => new { v, i }).OrderByDescending(x => x.v).Take(3);
+                c.Info("Самые загруженные", string.Join(", ", busiest.Select(x => "№" + (x.i + 1) + " " + x.v.ToString("0") + "%")));
+                c.Info("Загружено больше 80%", s.Cores.Count(v => v > 80) + " из " + s.Cores.Length);
+                c.Info("Простаивает", s.Cores.Count(v => v < 5) + " из " + s.Cores.Length);
+            }
+            return c;
+        }
+
+        static SensorGroup Memory(MonSnapshot s)
+        {
+            var m = new SensorGroup { Title = "Память" };
+            bool ok = s.RamTotalGB > 0;   // до первого замера память не известна
+            m.Add("ram.used", "ОЗУ занято", "ГБ", ok ? s.RamUsedGB : double.NaN, 1);
+            m.Add("ram.pct", "Занятость ОЗУ", "%", ok ? s.RamPct : double.NaN, 0);
+            m.Add("ram.free", "Свободно ОЗУ", "ГБ", ok ? s.RamTotalGB - s.RamUsedGB : double.NaN, 1);
+            m.Info("Всего ОЗУ", ok ? SensorFmt.Num(s.RamTotalGB, 1, "ГБ") : "—");
+            return m;
+        }
+
+        static SensorGroup Disk(MonSnapshot s)
+        {
+            var d = new SensorGroup { Title = "Диск" };
+            d.Add("disk.busy", "Диск занят", "%", s.DiskPct, 0);
+            d.Add("disk.read", "Чтение", "МБ/с", s.DiskReadMBs, 1);
+            d.Add("disk.write", "Запись", "МБ/с", s.DiskWriteMBs, 1);
+            return d;
+        }
+
+        static SensorGroup Network(MonSnapshot s)
+        {
+            var n = new SensorGroup { Title = "Сеть" };
+            n.Add("net.down", "Приём", "Мбит/с", s.NetDownMbit, 1);
+            n.Add("net.up", "Отдача", "Мбит/с", s.NetUpMbit, 1);
+            return n;
+        }
+    }
+
+    // Таблица датчиков: заголовки групп; в строке — название, сейчас, минимум, максимум, среднее и график
+    class SensorTable : Control, IMeasured
+    {
+        public string Sub = "Как GPU-Z и HWiNFO: сейчас, минимум, максимум, среднее и график за минуту.";
+        List<SensorGroup> groups = new List<SensorGroup>();
+        readonly Dictionary<string, SensorStat> stats = new Dictionary<string, SensorStat>();
+
+        public SensorTable()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Card;
+        }
+
+        int HeadTop { get { return Ui.Px(72); } }
+        int ColH { get { return Ui.Px(22); } }
+        int RowsTop { get { return HeadTop + ColH + Ui.Px(8); } }
+        int GroupH { get { return Ui.Px(30); } }
+        int RowH { get { return Ui.Px(24); } }
+
+        public int HeightFor(int width)
+        {
+            int h = RowsTop;
+            foreach (var g in groups) if (g.Items.Count > 0) h += GroupH + g.Items.Count * RowH;
+            return h + Ui.Px(14);
+        }
+
+        // record: писать замер в минимум, максимум и график (до первого замера памяти — нет)
+        public void Feed(List<SensorGroup> list, bool record)
+        {
+            groups = list;
+            if (record)
+                foreach (var g in list)
+                    foreach (var it in g.Items)
+                    {
+                        if (it.Key == null || double.IsNaN(it.Value)) continue;
+                        SensorStat st;
+                        if (!stats.TryGetValue(it.Key, out st)) stats[it.Key] = st = new SensorStat();
+                        st.Add(it.Value);
+                    }
+            Invalidate();
+        }
+
+        public void ResetMinMax()
+        {
+            foreach (var st in stats.Values) st.ResetMinMax();
+            Invalidate();
+        }
+
+        // Столбцы: название слева; справа — сейчас, минимум, максимум, среднее и график.
+        // Окно может быть самым узким (880 px — минимум программы): тогда график прячется, числа сжимаются, название остаётся.
+        internal class Cols { public int NameX, NameW, GraphX, GraphW, NumW; public int[] NumX = new int[4]; }
+
+        internal static Cols MakeCols(int width)
+        {
+            var c = new Cols();
+            int pad = Ui.Px(18), gap = Ui.Px(8), nameMin = Ui.Px(150);
+            int avail = Math.Max(0, width - pad * 2);
+            c.GraphW = avail >= Ui.Px(620) ? Ui.Px(130) : 0;
+            int gaps = gap * (c.GraphW > 0 ? 5 : 4);
+            c.NumW = Math.Max(Ui.Px(56), Math.Min(Ui.Px(84), (avail - nameMin - c.GraphW - gaps) / 4));
+            c.GraphX = width - pad - c.GraphW;
+            int x = c.GraphX - (c.GraphW > 0 ? gap : 0);
+            for (int i = 3; i >= 0; i--) { c.NumX[i] = x - c.NumW; x = c.NumX[i]; }
+            c.NameX = pad;
+            c.NameW = Math.Max(Ui.Px(60), c.NumX[0] - gap - pad);
+            return c;
+        }
+
+        // Цвет для температуры, как на дисках: от 85 °C жёлтый, от 95 °C красный
+        static Color HeatColor(Sensor it, Color normal)
+        {
+            if (it.Unit != "°C" || double.IsNaN(it.Value)) return normal;
+            if (it.Value >= 95) return Ui.Hex("#FF99A4");
+            if (it.Value >= 85) return Ui.Hex("#FCE100");
+            return normal;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
+            int pad = Ui.Px(18);
+            TextRenderer.DrawText(g, Glyph.Chart, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, Lang.T("Датчики"), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
+            TextRenderer.DrawText(g, Lang.T(Sub), Theme.Small, new Rectangle(pad, Ui.Px(46), Width - pad * 2, Ui.Px(18)), Theme.TextDim, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
+
+            var c = MakeCols(Width);
+            var head = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextWrap.Flags;
+            TextRenderer.DrawText(g, Lang.T("Датчик"), Theme.Small, new Rectangle(c.NameX + Ui.Px(8), HeadTop, c.NameW, ColH), Theme.TextDim, Theme.Card, head | TextFormatFlags.Left);
+            string[] heads = { "Сейчас", "Минимум", "Максимум", "Среднее" };
+            for (int i = 0; i < heads.Length; i++)
+                TextRenderer.DrawText(g, Lang.T(heads[i]), Theme.Small, new Rectangle(c.NumX[i], HeadTop, c.NumW - Ui.Px(8), ColH), Theme.TextDim, Theme.Card, head | TextFormatFlags.Right);
+            if (c.GraphW > 0)
+                TextRenderer.DrawText(g, Lang.T("За минуту"), Theme.Small, new Rectangle(c.GraphX, HeadTop, c.GraphW, ColH), Theme.TextDim, Theme.Card, head | TextFormatFlags.Right);
+            using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255))) g.DrawLine(pen, pad, RowsTop - Ui.Px(3), Width - pad, RowsTop - Ui.Px(3));
+
+            int y = RowsTop;
+            foreach (var grp in groups)
+            {
+                if (grp.Items.Count == 0) continue;
+                TextRenderer.DrawText(g, Lang.T(grp.Title), Theme.Semibold, new Rectangle(c.NameX, y, Width - pad * 2, GroupH), Theme.Accent, Theme.Card,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextWrap.Flags);
+                y += GroupH;
+                foreach (var it in grp.Items)
+                {
+                    DrawItem(g, c, it, y);
+                    y += RowH;
+                }
+            }
+        }
+
+        void DrawItem(Graphics g, Cols c, Sensor it, int y)
+        {
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextWrap.Flags;
+            TextRenderer.DrawText(g, Lang.T(it.Name), Theme.Small, new Rectangle(c.NameX + Ui.Px(8), y, c.NameW - Ui.Px(8), RowH), Theme.TextSecondary, Theme.Card, flags | TextFormatFlags.Left);
+            if (it.Text != null)
+            {
+                // строка без числа: текст занимает всё место справа от названия
+                TextRenderer.DrawText(g, Lang.T(it.Text), Theme.Small, new Rectangle(c.NumX[0], y, c.GraphX + c.GraphW - c.NumX[0], RowH), Theme.Text, Theme.Card, flags | TextFormatFlags.Left);
+                return;
+            }
+
+            SensorStat st = null;
+            if (it.Key != null) stats.TryGetValue(it.Key, out st);
+            var right = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.Right | TextWrap.Flags;
+            string cur = Lang.T(SensorFmt.Num(it.Value, it.Decimals, it.Unit));
+            string mn = "—", mx = "—", av = "—";
+            if (st != null)
+            {
+                mn = Lang.T(SensorFmt.Num(st.Min, it.Decimals, it.Unit));
+                mx = Lang.T(SensorFmt.Num(st.Max, it.Decimals, it.Unit));
+                av = Lang.T(SensorFmt.Num(st.Avg, it.Decimals, it.Unit));
+            }
+            int w = c.NumW - Ui.Px(8);
+            TextRenderer.DrawText(g, cur, Theme.Body, new Rectangle(c.NumX[0], y, w, RowH), HeatColor(it, Theme.Text), Theme.Card, right);
+            TextRenderer.DrawText(g, mn, Theme.Small, new Rectangle(c.NumX[1], y, w, RowH), Theme.TextSecondary, Theme.Card, right);
+            TextRenderer.DrawText(g, mx, Theme.Small, new Rectangle(c.NumX[2], y, w, RowH), Theme.TextSecondary, Theme.Card, right);
+            TextRenderer.DrawText(g, av, Theme.Small, new Rectangle(c.NumX[3], y, w, RowH), Theme.TextSecondary, Theme.Card, right);
+            if (c.GraphW > 0) Spark(g, new Rectangle(c.GraphX, y + Ui.Px(4), c.GraphW, RowH - Ui.Px(8)), st, it.Unit);
+        }
+
+        // Мини-график за минуту. Проценты — от 0 до 100, остальное — от наименьшего замера до наибольшего
+        static void Spark(Graphics g, Rectangle r, SensorStat st, string unit)
+        {
+            if (st == null || st.Hist.Count < 2) return;
+            double[] v = st.Hist.ToArray();
+            double lo = 0, hi = 100;
+            if (unit != "%") { lo = v.Min(); hi = v.Max(); if (hi - lo < 1e-6) hi = lo + 1; }
+            var pts = new PointF[v.Length];
+            for (int i = 0; i < v.Length; i++)
+            {
+                float x = r.Left + r.Width * (i + SysMonitor.HistoryLen - v.Length) / (float)(SysMonitor.HistoryLen - 1);
+                double t = Math.Max(0, Math.Min(1, (v[i] - lo) / (hi - lo)));
+                pts[i] = new PointF(x, r.Bottom - 2 - (float)t * (r.Height - 4));
+            }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var p = Theme.Round(r, Ui.Px(4)))
+            using (var b = new SolidBrush(Theme.Blend(Theme.Card, Color.Black, 0.25f))) g.FillPath(b, p);
+            var fill = new List<PointF>(pts) { new PointF(pts[pts.Length - 1].X, r.Bottom), new PointF(pts[0].X, r.Bottom) };
+            using (var b = new SolidBrush(Color.FromArgb(50, Theme.Accent))) g.FillPolygon(b, fill.ToArray());
+            using (var pen = new Pen(Theme.Accent, Math.Max(1.5f, Ui.Scale * 1.5f))) g.DrawLines(pen, pts);
+            g.SmoothingMode = SmoothingMode.Default;
+        }
+    }
+}

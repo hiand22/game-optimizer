@@ -324,6 +324,9 @@ namespace VrOptimizer
         static DateTime last = DateTime.MinValue;
         static double lastValue = double.NaN;
 
+        // Счётчик не открылся: процессор (или Windows) его не отдаёт — показывать пустую строку незачем
+        public static bool Broken { get { lock (sync) return failed; } }
+
         public static double Watts()
         {
             lock (sync)
@@ -655,80 +658,6 @@ namespace VrOptimizer
         }
 
         public static double[] Hist(Queue<double> q) { lock (sync) return q.ToArray(); }
-    }
-
-    // Карточка показателя: заголовок, большое значение, подробности и график
-    class MetricCard : Control, IMeasured
-    {
-        public string Icon, Title, Value = "—", Sub = "";
-        public List<string[]> Details = new List<string[]>();   // пары «название — значение»
-        public double[] Graph = new double[0];
-        public double GraphMax = 100;
-        public string GraphLabel = "";
-        public int Columns = 3;
-
-        public MetricCard(string icon, string title)
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Card;
-            Icon = icon; Title = title;
-            Height = Ui.Px(150);
-        }
-
-        public int HeightFor(int width)
-        {
-            int rows = (Details.Count + Columns - 1) / Columns;
-            return Ui.Px(96) + rows * Ui.Px(22) + Ui.Px(14);
-        }
-
-        static string Fmt(double v, string unit) { return double.IsNaN(v) ? "—" : Math.Round(v).ToString("0") + unit; }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
-            int pad = Ui.Px(18);
-            TextRenderer.DrawText(g, Icon, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, Lang.T(Title), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
-            using (var big = new Font(Theme.FontTitle, 18f))
-                TextRenderer.DrawText(g, Lang.T(Value), big, new Point(pad, Ui.Px(46)), Theme.Text, Theme.Card, TextWrap.Flags);
-            TextRenderer.DrawText(g, Lang.T(Sub), Theme.Small, new Point(pad, Ui.Px(78)), Theme.TextDim, Theme.Card, TextWrap.Flags);
-
-            // график справа (если он есть у этой карточки)
-            int gw = Math.Min(Ui.Px(360), Width / 2 - Ui.Px(20)), gh = Ui.Px(62);
-            var gr = new Rectangle(Width - gw - pad, Ui.Px(20), gw, gh);
-            bool hasGraph = GraphLabel.Length > 0;
-            if (hasGraph)
-                using (var p = Theme.Round(gr, Ui.Px(4))) using (var b = new SolidBrush(Theme.Blend(Theme.Card, Color.Black, 0.25f))) { g.SmoothingMode = SmoothingMode.AntiAlias; g.FillPath(b, p); }
-            if (hasGraph && Graph.Length > 1 && GraphMax > 0)
-            {
-                var pts = new List<PointF>();
-                for (int i = 0; i < Graph.Length; i++)
-                {
-                    float x = gr.Left + gr.Width * (i + SysMonitor.HistoryLen - Graph.Length) / (float)(SysMonitor.HistoryLen - 1);
-                    float y = gr.Bottom - 2 - (float)(Math.Min(1, Math.Max(0, Graph[i] / GraphMax)) * (gr.Height - 4));
-                    pts.Add(new PointF(x, y));
-                }
-                var fill = new List<PointF>(pts) { new PointF(pts[pts.Count - 1].X, gr.Bottom), new PointF(pts[0].X, gr.Bottom) };
-                using (var b = new SolidBrush(Color.FromArgb(50, Theme.Accent))) g.FillPolygon(b, fill.ToArray());
-                using (var pen = new Pen(Theme.Accent, Math.Max(1.5f, Ui.Scale * 1.5f))) g.DrawLines(pen, pts.ToArray());
-            }
-            if (GraphLabel.Length > 0)
-                TextRenderer.DrawText(g, Lang.T(GraphLabel), Theme.Small, new Rectangle(gr.Left, gr.Bottom + Ui.Px(2), gr.Width, Ui.Px(18)), Theme.TextDim, Theme.Card, TextFormatFlags.Right | TextWrap.Flags);
-
-            // подробности
-            int top = Ui.Px(104), colW = (Width - pad * 2) / Columns;
-            for (int i = 0; i < Details.Count; i++)
-            {
-                int c = i % Columns, r = i / Columns;
-                int x = pad + c * colW, y = top + r * Ui.Px(22);
-                var d = Details[i];
-                string k = Lang.T(d[0]) + ": ";
-                var lw = TextRenderer.MeasureText(k, Theme.Small, Size.Empty, TextWrap.Flags).Width;
-                TextRenderer.DrawText(g, k, Theme.Small, new Point(x, y), Theme.TextDim, Theme.Card, TextWrap.Flags);
-                TextRenderer.DrawText(g, Lang.T(d[1]), Theme.Small, new Rectangle(x + lw, y, colW - lw - Ui.Px(6), Ui.Px(20)), Theme.Text, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
-            }
-        }
     }
 
     // Таблица процессов как в диспетчере задач: сверху общая загрузка, по нажатию на столбец — сортировка

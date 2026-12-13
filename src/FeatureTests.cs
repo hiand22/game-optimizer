@@ -332,6 +332,31 @@ namespace VrOptimizer
                 var models = new[] { Model3DFactory.Headset("quest2"), Model3DFactory.Headset("index"), Model3DFactory.Headset("beyond"), Model3DFactory.Tower(), Model3DFactory.Gpu() };
                 check(models.All(md => md.F.Count > 10 && md.C.Count == md.F.Count && md.UV.Count == md.F.Count && md.Tex.Count == md.F.Count && md.F.All(f => f.All(vi => vi >= 0 && vi < md.V.Count))), "3D models: faces point at real vertices");
                 check(FbxReader.Load(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "no-such-model-xyz.fbx"), System.Drawing.Color.White) == null, "FBX reader: missing file gives no model");
+                // датчики: минимум, максимум и среднее; нет данных — «—»; до первого замера — только заголовки групп
+                var sst = new SensorStat(); sst.Add(2); sst.Add(5); sst.Add(3);
+                check(sst.Min == 2 && sst.Max == 5 && Math.Abs(sst.Avg - 10.0 / 3) < 1e-9 && SensorFmt.Num(double.NaN, 0, "°C") == "—" && SensorFmt.Num(62, 0, "°C") == "62 °C", "sensors: min, max, average, dash when no data");
+                var snap = new MonSnapshot { RamTotalGB = 32, RamUsedGB = 12, RamPct = 37 };
+                check(Sensors.Build(new MonSnapshot(), 0).Count == 1 && Sensors.Build(snap, 0).Count == 5 && Sensors.Build(snap, 0).All(gr => gr.Items.Count > 0),
+                    "sensors: waiting line before first snapshot, five groups after");
+                // узкое окно (минимум программы 880 px): названия не залезают на числа; график прячется раньше
+                // ширина от минимума окна до широкого 2K/4K-экрана, масштаб Windows 100–200 %: названия не залезают на числа
+                bool layoutOk = true;
+                float keepScale = Ui.Scale;
+                try
+                {
+                    foreach (float dpiScale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f })
+                    {
+                        Ui.Scale = dpiScale;
+                        for (int wd = Ui.Px(480); wd <= Ui.Px(2600); wd += Ui.Px(20))
+                        {
+                            var lc = SensorTable.MakeCols(wd);
+                            layoutOk &= lc.NameW >= Ui.Px(60) && lc.NumX[0] > lc.NameX && lc.NumX[0] < lc.NumX[1] && lc.NumX[1] < lc.NumX[2] && lc.NumX[2] < lc.NumX[3]
+                                && lc.NumX[3] + lc.NumW <= wd && lc.NameX + lc.NameW <= lc.NumX[0] && (lc.GraphW == 0 || lc.GraphX >= lc.NumX[3] + lc.NumW);
+                        }
+                    }
+                }
+                finally { Ui.Scale = keepScale; }
+                check(layoutOk && SensorTable.MakeCols(Ui.Px(570)).GraphW == 0 && SensorTable.MakeCols(Ui.Px(1400)).GraphW > 0, "sensors: table fits at every width 480-2600 px and 100-200 % scale");
                 // память: LPDDR, половинная частота от BIOS, ноутбук — без ложного «XMP выключен»
                 check(Ram.TypeName(35) == "LPDDR5" && Ram.TypeName(30) == "LPDDR4" && Ram.TypeName(34) == "DDR5" && Ram.TypeName(26) == "DDR4" && Ram.TypeName(0) == "", "memory types incl. LPDDR4/5");
                 check(Ram.Effective(1600, 3200) == 3200 && Ram.Effective(4800, 6000) == 4800 && Ram.Effective(0, 3200) == 0, "half clock from BIOS corrected");

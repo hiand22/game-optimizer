@@ -1,5 +1,5 @@
-Fixed artifacts on the headset models: faces no longer mix up when you rotate them.
-Models are drawn with a depth test: every pixel shows the nearest face.
-The Quest 2 texture from a file now lies on the model exactly, without seams.
-Your own PC tower and graphics card models (tower.fbx and gpu.fbx) and the «Own models» section in «Settings».
-A damaged or too large model is replaced by the built-in version.
+«Monitoring» is now «Sensors», like GPU-Z and HWiNFO: a table grouped by device.
+Each sensor shows: now, minimum, maximum, average and a one-minute graph.
+The table fits the narrowest window and any screen resolution; on narrow windows the graph is hidden.
+Empty rows are gone; until the first reading the app shows «Collecting data…».
+Temperatures are highlighted: from 85 °C yellow, from 95 °C red.

@@ -174,7 +174,7 @@ namespace VrOptimizer
             }
             if (!double.IsNaN(s.CpuUsage))
             {
-                if (s.CpuUsage >= 40) Log.Warn(string.Format("Процессор уже занят на {0:0}% ещё до игры — что-то работает в фоне. Посмотри «Мониторинг» → «Процессы».", s.CpuUsage));
+                if (s.CpuUsage >= 40) Log.Warn(string.Format("Процессор уже занят на {0:0}% ещё до игры — что-то работает в фоне. Посмотри «Датчики» → «Процессы».", s.CpuUsage));
                 else Log.Ok(string.Format("Процессор свободен: загрузка {0:0}%.", s.CpuUsage));
             }
             var g = s.Gpu;

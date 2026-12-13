@@ -1,5 +1,5 @@
-Artefakte an den Headset-Modellen behoben: Flächen vertauschen sich beim Drehen nicht mehr.
-Modelle werden mit Tiefenprüfung gezeichnet: Jeder Pixel zeigt die nächste Fläche.
-Die Textur der Quest 2 aus einer Datei liegt jetzt genau auf dem Modell, ohne Nähte.
-Eigene Modelle für PC-Gehäuse und Grafikkarte (tower.fbx und gpu.fbx) und der Bereich »Eigene Modelle« in den »Einstellungen«.
-Ein beschädigtes oder zu großes Modell wird durch die eingebaute Version ersetzt.
+»Überwachung« heißt jetzt »Sensoren« — wie GPU-Z und HWiNFO: eine nach Geräten gegliederte Tabelle.
+Bei jedem Sensor sieht man: aktuell, Minimum, Maximum, Mittelwert und ein Diagramm der letzten Minute.
+Die Tabelle passt in das schmalste Fenster und auf jede Bildschirmauflösung; bei schmalen Fenstern wird das Diagramm ausgeblendet.
+Leere Zeilen sind weg; bis zur ersten Messung zeigt das Programm »Sammle Daten…«.
+Temperaturen werden hervorgehoben: ab 85 °C gelb, ab 95 °C rot.

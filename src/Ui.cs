@@ -759,7 +759,7 @@ namespace VrOptimizer
 
             AddCaption(side, "Обзор");
             AddNav(side, Glyph.Home, "Главное", "home");
-            AddNav(side, Glyph.Chart, "Мониторинг", "monitor");
+            AddNav(side, Glyph.Chart, "Датчики", "monitor");
             AddCaption(side, "Производительность");
             AddNav(side, Glyph.Speed, "Ускорение", "boost");
             AddNav(side, Glyph.List, "Профили игр", "profiles");
@@ -1228,7 +1228,7 @@ namespace VrOptimizer
         }
         // ---------- мониторинг
         string currentPage;
-        MetricCard gpuCard, cpuCard, memCard;
+        SensorTable sensorTable;
         int cpuCores;
         Timer monTimer;
 
@@ -1239,73 +1239,13 @@ namespace VrOptimizer
         {
             var s = SysMonitor.Latest;
             var g = s.Gpu;
-            gpuCard.Title = g.Ok ? g.Name : "Видеокарта";
-            gpuCard.Value = g.Ok ? N0(g.Temp, " °C") + "   ·   " + N0(g.Util, " %") : "нет данных";
-            gpuCard.Sub = !g.Ok ? (GpuVendor.IsAmd ? "Windows не отдаёт данные видеокарты — обнови драйвер AMD." : "Подробности есть только для видеокарт NVIDIA (через утилиту nvidia-smi).")
-                : g.Source == "windows" ? (GpuVendor.IsAmd ? "Данные Windows. Подробнее — оверлей AMD: Ctrl+Shift+O." : "Данные Windows, как в Диспетчере задач.")
-                : g.Throttle.Count > 0 ? "Сбрасывает частоты: " + string.Join(", ", g.Throttle) : "Температура · загрузка. Частоты не ограничены.";
-            if (g.Ok && g.Source == "windows")   // AMD, Intel: Windows даёт меньше подробностей — показываем только то, что есть
-                gpuCard.Details = new List<string[]> {
-                    new[] { "Видеопамять", N1(g.VramUsedMB / 1024, "") + (double.IsNaN(g.VramTotalMB) ? " ГБ" : " из " + N1(g.VramTotalMB / 1024, " ГБ")) },
-                    new[] { "Частота памяти", N0(g.MemMHz, " МГц") },
-                    new[] { "Вентилятор", double.IsNaN(g.FanRpm) ? "—" : g.FanRpm.ToString("0") + " об/мин" },
-                    new[] { "Максимум", (SysMonitor.PeakGpuTemp > 0 ? N0(SysMonitor.PeakGpuTemp, " °C") + " · " : "") + N0(SysMonitor.PeakGpuUtil, " %") }
-                };
-            else
-            gpuCard.Details = new List<string[]> {
-                new[] { "Ядро", N0(g.CoreMHz, " МГц") + " из " + N0(g.MaxCoreMHz, "") },
-                new[] { "Память", N0(g.MemMHz, " МГц") },
-                new[] { "Видеопамять", N1(g.VramUsedMB / 1024, "") + " из " + N1(g.VramTotalMB / 1024, " ГБ") },
-                new[] { "Мощность", N0(g.PowerW, " Вт") + " из " + N0(g.PowerLimitW, " Вт") },
-                new[] { "Вентилятор", N0(g.FanPct, " %") },
-                new[] { "Запас до перегрева", N0(g.TempHeadroom, " °C") },
-                new[] { "Режим", g.PState + (double.IsNaN(g.PcieGen) ? "" : string.Format(" · PCIe {0:0}.0 x{1:0}", g.PcieGen, g.PcieWidth)) },
-                new[] { "Загрузка памяти", N0(g.MemUtil, " %") },
-                new[] { "Максимум", N0(SysMonitor.PeakGpuTemp, " °C") + " · " + N0(SysMonitor.PeakGpuUtil, " %") + " · " + N0(SysMonitor.PeakGpuPower, " Вт") }
-            };
-            // встроенная графика (Intel) часто не сообщает температуру — тогда на графике загрузка
-            bool gpuTemp = !double.IsNaN(g.Temp) || SysMonitor.PeakGpuTemp > 0;
-            gpuCard.Graph = SysMonitor.Hist(gpuTemp ? SysMonitor.HistGpuTemp : SysMonitor.HistGpuUtil);
-            gpuCard.GraphMax = 100;
-            gpuCard.GraphLabel = gpuTemp ? "температура за минуту" : "загрузка за минуту";
-
-            cpuCard.Value = N0(s.CpuUsage, " %") + "   ·   " + (double.IsNaN(s.CpuMHz) ? "—" : (s.CpuMHz / 1000).ToString("0.00") + " ГГц") +
-                            (double.IsNaN(s.CpuWatts) ? "" : "   ·   " + N0(s.CpuWatts, " Вт"));
-            cpuCard.Sub = double.IsNaN(s.CpuTemp) ? (SysMonitor.CpuTempNote ?? "Загрузка · частота") : "Датчик ACPI (материнская плата): " + N0(s.CpuTemp, " °C");
             if (cpuCores == 0)
             {
                 cpuCores = (int)Util.L(Util.P(Util.Wmi("SELECT NumberOfCores FROM Win32_Processor").FirstOrDefault(), "NumberOfCores"));
                 if (cpuCores == 0) cpuCores = -1;
             }
-            var cd = new List<string[]>();
-            cd.Add(new[] { "Ядер / потоков", (cpuCores > 0 ? cpuCores + " / " : "") + Environment.ProcessorCount });
-            cd.Add(new[] { "Базовая частота", N0(s.CpuBaseMHz, " МГц") });
-            if (!double.IsNaN(s.CpuWatts)) cd.Add(new[] { "Мощность", N0(s.CpuWatts, " Вт") + " (максимум " + N0(SysMonitor.PeakCpuWatts, " Вт") + ")" });
-            cd.Add(new[] { "Максимум", N0(SysMonitor.PeakCpu, " %") });
-            if (s.Cores.Length > 0)
-            {
-                var busiest = s.Cores.Select((v, i) => new { v, i }).OrderByDescending(x => x.v).Take(3).ToList();
-                cd.Add(new[] { "Самые загруженные", string.Join(", ", busiest.Select(x => "№" + (x.i + 1) + " " + x.v.ToString("0") + "%")) });
-                cd.Add(new[] { "Загружено больше 80%", s.Cores.Count(v => v > 80) + " из " + s.Cores.Length });
-                cd.Add(new[] { "Простаивает", s.Cores.Count(v => v < 5) + " из " + s.Cores.Length });
-            }
-            cpuCard.Details = cd;
-            cpuCard.Graph = SysMonitor.Hist(SysMonitor.HistCpu);
-            cpuCard.GraphLabel = "загрузка за минуту";
-
-            memCard.Value = N1(s.RamUsedGB, "") + " из " + N1(s.RamTotalGB, " ГБ") + "   ·   " + N0(s.RamPct, " %");
-            memCard.Sub = "Оперативная память · диск · сеть";
-            memCard.Details = new List<string[]> {
-                new[] { "Свободно ОЗУ", N1(s.RamTotalGB - s.RamUsedGB, " ГБ") },
-                new[] { "Максимум ОЗУ", N0(SysMonitor.PeakRam, " %") },
-                new[] { "Диск занят", N0(s.DiskPct, " %") },
-                new[] { "Чтение", N1(s.DiskReadMBs, " МБ/с") },
-                new[] { "Запись", N1(s.DiskWriteMBs, " МБ/с") },
-                new[] { "Сеть: приём", N1(s.NetDownMbit, " Мбит/с") },
-                new[] { "Сеть: отдача", N1(s.NetUpMbit, " Мбит/с") }
-            };
-            memCard.Graph = SysMonitor.Hist(SysMonitor.HistRam);
-            memCard.GraphLabel = "занятость ОЗУ за минуту";
+            // датчики: минимум, максимум и график записываем, только когда снимок уже пришёл
+            sensorTable.Feed(Sensors.Build(s, cpuCores), s.RamTotalGB > 0);
 
             string game = Profiles.ActiveGameName;
             procTable.Rows = s.Procs;
@@ -1317,7 +1257,7 @@ namespace VrOptimizer
             procTable.GamePids = Profiles.ActivePids();
             procTable.Sub = (game != null ? "Играешь: " + game + " — выделена цветом. " : "") +
                 "Как в диспетчере задач: кто сейчас нагружает компьютер. Нажми на столбец, чтобы отсортировать.";
-            foreach (var c in new Control[] { gpuCard, cpuCard, memCard, procTable }) c.Invalidate();
+            procTable.Invalidate();
             RefreshMonitorExtras();
         }
 
@@ -1370,7 +1310,7 @@ namespace VrOptimizer
             // Главное: все разделы плитками, с коротким состоянием каждого
             pageTitles["home"] = "Главное";
             hub = new TileGrid();
-            AddTile("monitor", Glyph.Chart, "Мониторинг", "Температуры и загрузка в реальном времени");
+            AddTile("monitor", Glyph.Chart, "Датчики", "Температуры, нагрузка и частоты, как в GPU-Z");
             AddTile("boost", Glyph.Speed, "Ускорение", "Питание, игровой режим, запись Xbox");
             AddTile("profiles", Glyph.List, "Профили игр", "Настройки под каждую игру");
             AddTile("memory", Glyph.Memory, "Память", "Автозагрузка, фоновые службы, частота ОЗУ");
@@ -1386,18 +1326,16 @@ namespace VrOptimizer
                 Pair(checkMoreBtn, Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); RunHomeCheck(true); }); })));
             pages["home"] = new Control[] { new SectionLabel("Состояние"), checkRow }.Concat(BuildOverview()).Concat(new Control[] { new SectionLabel("Разделы"), hub }).ToArray();
 
-            // Мониторинг
-            gpuCard = new MetricCard(Glyph.Display, "Видеокарта");
-            cpuCard = new MetricCard(Glyph.Chip, "Процессор");
-            memCard = new MetricCard(Glyph.Memory, "Память, диск и сеть");
+            // Датчики (как GPU-Z и HWiNFO), плитки и процессы
+            sensorTable = new SensorTable();
             procTable = new ProcessTable();
-            pageTitles["monitor"] = "Мониторинг";
+            pageTitles["monitor"] = "Датчики";
             var monExtra = BuildMonitorExtras();
             pages["monitor"] = new Control[] {
-                monExtra[0], gpuCard, cpuCard, memCard, monExtra[1], procTable,
-                new SettingRow(Glyph.Refresh, "Максимальные значения",
-                    "Считаются с момента открытия этого раздела (или с начала игры, если работает профиль игры).",
-                    Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); RefreshMonitor(); }))
+                monExtra[0], sensorTable, monExtra[1], procTable,
+                new SettingRow(Glyph.Refresh, "Минимум и максимум",
+                    "Считаются с момента открытия этого раздела.",
+                    Btn("Сбросить", false, delegate { SysMonitor.ResetPeaks(); sensorTable.ResetMinMax(); RefreshMonitor(); }))
             };
 
             // Профили игр — список игр прямо в окне
