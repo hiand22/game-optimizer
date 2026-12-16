@@ -1,5 +1,5 @@
-»Sensoren« zeigt jetzt an, warum die Prozessortemperatur fehlt: PawnIO ist nicht installiert, Administratorrechte fehlen oder das Programm liegt in einem Ordner, in den alle schreiben können.
-In den Einstellungen gibt es jetzt den Hinweis »So aktivieren« für die Intel-Prozessortemperatur: was zu installieren ist und wo der Treiber herunterzuladen ist.
-Die lange Zeile mit der Prozessortemperatur wird nicht mehr abgeschnitten.
-Wenn das Schreiben der Messwerte in eine Datei fehlschlägt, stoppt das Programm die Aufnahme und zeigt eine Meldung, statt abzustürzen.
-Die Prozessortemperatur wird nur aus Program Files und nur mit dem bekannten Modul gelesen; die Meldungen sind in vier Sprachen übersetzt.
+Der Programmordner in Program Files heißt jetzt GameOptimizer. Beim Update zieht der alte Ordner selbstständig um; Verknüpfungen und Einstellungen bleiben erhalten.
+Intel-Prozessortemperatur: Der Installer kann den Treiber PawnIO installieren. Das Häkchen ist standardmäßig aus, die Dateien werden per Prüfsumme geprüft.
+Das Deinstallationsfenster zeigt, was entfernt wird, und lässt Spielverlauf, Berichte und Spielprofile behalten.
+Die Hardware-Prüfung vergleicht den Prozessor mit dem Mindestwert: Intel Core i5 3. Generation, 4 Kerne. Der Mindestwert steht in der README.
+Sanfte Übergänge zwischen den Bereichen, dunkle Bildlaufleiste im Sensorenfenster, Tabs öffnen oben; Sensoraufnahmen landen in Dokumente\GameOptimizer.

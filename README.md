@@ -18,6 +18,8 @@ App languages: English, German, Ukrainian, Russian. A Linux version is included.
 
 Requires Windows 10 or 11 (64-bit). Nothing else to install.
 
+Minimum processor: **Intel Core i5 of the 3rd generation** (4 cores), or an AMD processor of the same speed. Windows 11 officially supports only Intel 8th generation and newer.
+
 1. Download **GameOptimizer-Setup.exe** from the link above.
 2. Run it and click «Install». Windows will ask for administrator rights — the app goes into Program Files, where other programs can't plant their files.
    If you see «Windows protected your PC», click «More info» → «Run anyway»: the app doesn't have a paid Microsoft certificate yet.

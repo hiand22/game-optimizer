@@ -94,7 +94,7 @@ $common = @(
     ('/win32icon:' + $icon), ('/resource:' + $icon + ',GameOptimizer.ico'),
     ('/win32manifest:' + (Join-Path $src 'app.manifest')),
     '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
-    '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Web.Extensions.dll'
+    '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Web.Extensions.dll', '/r:System.IO.Compression.dll'
 )
 
 & $csc @($common + @("/out:$out", '/main:VrOptimizer.Program') + $files + $infoFile)

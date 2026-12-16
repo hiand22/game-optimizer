@@ -69,6 +69,7 @@ namespace VrOptimizer
             body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
 
             sensorScroll = new Panel { AutoScroll = true, BackColor = Theme.Bg };
+            Native.DarkControl(sensorScroll);   // тёмная полоса прокрутки, как в остальной программе
             table = new SensorTable();
             resetBtn = new RoundButton { Text = Lang.T("Сбросить"), Height = Ui.Px(34), Accent = false };
             resetBtn.FitWidth(130);
@@ -79,6 +80,7 @@ namespace VrOptimizer
             sensorScroll.Resize += delegate { Relayout(); };
 
             cardScroll = new Panel { AutoScroll = true, BackColor = Theme.Bg };
+            Native.DarkControl(cardScroll);
             cardTable = new InfoTable();
             loading = new Label { Text = Lang.T("Читаю данные видеокарты…"), Font = Theme.Body, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(16), Ui.Px(12)) };
             cardScroll.Controls.Add(cardTable);
@@ -86,6 +88,7 @@ namespace VrOptimizer
             cardScroll.Resize += delegate { RelayoutInfo(); };
 
             advScroll = new Panel { AutoScroll = true, BackColor = Theme.Bg };
+            Native.DarkControl(advScroll);
             advTable = new InfoTable();
             advScroll.Controls.Add(advTable);
             advScroll.Resize += delegate { RelayoutInfo(); };
@@ -185,15 +188,38 @@ namespace VrOptimizer
         }
 
         // для снимков экрана (--screenshots): переключает вкладку, как щелчок по ней
-        public void ShowTabForTest(int i) { ShowTab(i); }
+        // для снимков: вкладка, с которой окно открывается (как при запоминании вкладки), -1 — как в настройках
+        public int StartTab = -1;
+        public bool NoSave;   // для снимков: не записывать размер и вкладку в настройки
+
+        public void ShowTabForTest(int i)
+        {
+            ShowTab(i);
+            // дать вкладке доехать до места (плавный переход ≈ 180 мс), иначе снимок попадёт на середину анимации
+            int until = Environment.TickCount + 260;
+            while (Environment.TickCount < until) { Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+        }
+
+        // для снимков: прокрутка вкладки «Видеокарта» (как колесом мыши)
+        public void ScrollCardForTest(int y) { cardScroll.AutoScrollPosition = new Point(0, y); }
 
         void ShowTab(int i)
         {
+            bool changed = tab != i;
             tab = i;
             tabs.Selected = i;
+            // вкладка всегда открывается сверху: прокрутка прежнего просмотра не должна прятать заголовок
+            if (changed)
+            {
+                sensorScroll.AutoScrollPosition = Point.Empty;
+                cardScroll.AutoScrollPosition = Point.Empty;
+                advScroll.AutoScrollPosition = Point.Empty;
+            }
             sensorScroll.Visible = i == TabSensors;
             cardScroll.Visible = i == TabCard;
             advScroll.Visible = i == TabAdvanced;
+            // новая вкладка плавно встаёт на место (при повторном нажатии той же вкладки — без анимации)
+            if (changed) Slide.In(i == TabSensors ? (Control)table : i == TabCard ? cardTable : advTable, Ui.Px(24), 180);
             SetSampling(i == TabSensors || (log != null && log.Active));
             if (i == TabSensors) Feed();
             else LoadCardData();
@@ -235,16 +261,20 @@ namespace VrOptimizer
         {
             base.OnLoad(e);
             try { Native.DarkTitle(Handle); Native.PlainCaption(Handle); } catch { }
-            ShowTab(Clamp(ReadInt(AppSettings.GetString("SensorsTab"), TabSensors), TabCard, TabAdvanced));
+            ShowTab(StartTab >= 0 ? StartTab : Clamp(ReadInt(AppSettings.GetString("SensorsTab"), TabSensors), TabCard, TabAdvanced));
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // запоминаем размер (не свёрнутого и не развёрнутого на весь экран окна)
-            var rb = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-            AppSettings.SetString("SensorsW", rb.Width.ToString());
-            AppSettings.SetString("SensorsH", rb.Height.ToString());
-            AppSettings.SetString("SensorsTab", tab.ToString());   // откроется на той же вкладке
+            // окна для снимков (NoSave) не трогают настройки пользователя
+            if (!NoSave)
+            {
+                var rb = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                AppSettings.SetString("SensorsW", rb.Width.ToString());
+                AppSettings.SetString("SensorsH", rb.Height.ToString());
+                AppSettings.SetString("SensorsTab", tab.ToString());   // откроется на той же вкладке
+            }
             base.OnFormClosing(e);
         }
 

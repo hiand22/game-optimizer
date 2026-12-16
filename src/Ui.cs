@@ -91,6 +91,9 @@ namespace VrOptimizer
                 return 0;
             }
 
+            // Отдельная копия (например, для проверки анимации из другой папки): свои имена единственного экземпляра
+            int isx = Array.IndexOf(args, "--instance-suffix");
+            if (isx >= 0 && isx + 1 < args.Length) NameSuffix = args[isx + 1];
             bool elevated = args.Contains("--elevated");
             bool updated = args.Contains("--updated");
             bool trayStart = args.Contains("--tray");   // запуск вместе с Windows — сразу у часов
@@ -121,6 +124,31 @@ namespace VrOptimizer
                 }
                 File.AppendAllText(updateTest, "OLD timeout: no newer version\r\n");
                 return 1;
+            }
+
+            // для проверки: снимок окна удаления (ничего не удаляет)
+            int usi = Array.IndexOf(args, "--uninstall-shot");
+            if (usi >= 0 && usi + 1 < args.Length)
+            {
+                Application.EnableVisualStyles();
+                Ui.InitScale();
+                Theme.Init();
+                using (var f = new UninstallForm(Updater.Dir))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new Point(0, 0);
+                    f.Show();
+                    Application.DoEvents();
+                    Util.Wait(0.5);
+                    Application.DoEvents();
+                    using (var bmp = new Bitmap(f.Width, f.Height))
+                    {
+                        f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                        bmp.Save(args[usi + 1], ImageFormat.Png);
+                    }
+                    f.Close();
+                }
+                return 0;
             }
 
             // Удаление программы (из «Параметры → Приложения → Установленные приложения»)
@@ -651,21 +679,69 @@ namespace VrOptimizer
         List<KeyValuePair<string, string>> lastCheck;
         const string CheckIdleText = "Видеокарта, процессор, память, питание, сеть и фоновые программы — что мешает играм. Ничего не меняет.";
 
-        // Проверка: toResult — сразу в «Результат» (нажали «Проверить»), иначе тихо (при запуске) — только итог в карточке
+        ProgressSweep checkBar;
+        RoundButton checkStartBtn;
+        System.Threading.Thread checkWorker;
+
+        // Проверка: toResult — сразу печатать в «Результат» (нажали «Проверить»), иначе тихо — только итог в карточке.
+        // Сама проверка идёт в фоновом потоке, а окно каждые 40 мс двигает полоску и показывает текущий шаг.
         void RunHomeCheck(bool toResult)
         {
-            if (checkRow != null) { checkRow.Description = "Проверяю компьютер…"; checkRow.Invalidate(); Application.DoEvents(); }
+            if (checkWorker != null) return;
+            var queue = new Queue<KeyValuePair<string, string>>();
             var lines = new List<KeyValuePair<string, string>>();
+            var gate = new object();
+            bool done = false;
             var old = Log.Sink;
-            Log.Sink = delegate(string text, string kind)
+            Log.Sink = delegate(string text, string kind) { lock (gate) queue.Enqueue(new KeyValuePair<string, string>(text, kind)); };
+            if (checkRow != null) { checkMoreBtn.Enabled = false; checkStartBtn.Enabled = false; checkBar.Visible = true; }
+            string lastStep = null;
+            int ticks = 0;
+            checkWorker = new System.Threading.Thread(delegate ()
             {
-                lines.Add(new KeyValuePair<string, string>(text, kind));
-                if (toResult) WriteLine(text, kind); else Application.DoEvents();
+                try { Checks.Run(); }
+                catch (Exception ex) { ErrorLog.Write("проверка компьютера", ex); }
+                finally { lock (gate) done = true; }
+            });
+            checkWorker.IsBackground = true;
+            checkWorker.Start();
+            var anim = new Timer { Interval = 40 };
+            anim.Tick += delegate
+            {
+                List<KeyValuePair<string, string>> batch;
+                lock (gate) { batch = queue.ToList(); queue.Clear(); }
+                foreach (var l in batch)
+                {
+                    lines.Add(l);
+                    if (toResult) WriteLine(l.Key, l.Value);
+                    if (!string.IsNullOrEmpty(l.Key)) lastStep = l.Key;
+                }
+                ticks++;
+                if (checkRow != null)
+                {
+                    checkBar.Step();
+                    string dots = new string('.', 1 + (ticks / 8) % 3);
+                    checkRow.Description = Lang.T("Проверяю компьютер") + dots + (lastStep != null ? "\n" + ShortStep(lastStep) : "");
+                    checkRow.Invalidate();
+                }
+                bool finished;
+                lock (gate) finished = done;
+                if (!finished) return;
+                anim.Stop();
+                anim.Dispose();
+                Log.Sink = old;
+                checkWorker = null;
+                lastCheck = lines;
+                if (checkRow != null) { checkBar.Visible = false; checkStartBtn.Enabled = true; }
+                UpdateCheckRow();
             };
-            try { Checks.Run(); }
-            finally { Log.Sink = old; }
-            lastCheck = lines;
-            UpdateCheckRow();
+            anim.Start();
+        }
+
+        static string ShortStep(string s)
+        {
+            s = s.Replace("\r", " ").Replace("\n", " ");
+            return s.Length > 90 ? s.Substring(0, 90) + "…" : s;
         }
 
         void UpdateCheckRow()
@@ -967,6 +1043,8 @@ namespace VrOptimizer
             if (justUpdated && !inTray && !noSideEffects) BeginInvoke(new Action(ShowNews));
             // безопасность: старая установка в папке пользователя — предложить переезд в Program Files (один раз)
             if (!noSideEffects && !inTray && Util.IsAdmin() && Install.NeedsMove()) BeginInvoke(new Action(OfferMove));
+            // после обновления с версии, где папка называлась по-русски, — переезд в папку GameOptimizer (английское название)
+            if (!noSideEffects && !inTray && Util.IsAdmin() && Install.NeedsFolderMove()) BeginInvoke(new Action(MoveFolder));
             // своя схема питания: одна и с названием на языке программы (старые версии называли её «VR Optimizer» и оставляли копии)
             if (!noSideEffects && Util.IsAdmin())
                 try { string note = Power.Tidy(Backup.Load()); if (note != null) WriteLine(note, "dim"); }
@@ -999,7 +1077,7 @@ namespace VrOptimizer
             CheckOnlineInBackground();
             // заранее найти игры в фоне — тогда раздел «Профили игр» откроется сразу
             FindGamesInBackground(Profiles.AutoEnabled);
-            if (!inTray) Busy(delegate { RunHomeCheck(false); });
+            if (!inTray) RunHomeCheck(false);
         }
 
         OnlineRelease pendingOnline;
@@ -1341,8 +1419,10 @@ namespace VrOptimizer
             AddTile("settings", Glyph.Settings, "Настройки", "Версия " + BuildInfo.Version);   // обновления и откат — там
             checkMoreBtn = Btn("Подробнее", false, ShowLastCheck);
             checkMoreBtn.Enabled = false;
+            checkBar = new ProgressSweep { Visible = false };
+            checkStartBtn = Btn("Проверить", true, delegate { ClearOut(); RunHomeCheck(true); });
             checkRow = new SettingRow(Glyph.Refresh, "Проверка компьютера", CheckIdleText,
-                Pair(checkMoreBtn, Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); RunHomeCheck(true); }); })));
+                Pair(checkBar, checkMoreBtn, checkStartBtn));
             pages["home"] = new Control[] { new SectionLabel("Состояние"), checkRow }.Concat(BuildOverview()).Concat(new Control[] { new SectionLabel("Разделы"), hub }).ToArray();
 
             // Датчики (как GPU-Z и HWiNFO), плитки и процессы
@@ -1989,19 +2069,33 @@ namespace VrOptimizer
                 Install.DeclineMove();
                 return;
             }
-            try
-            {
-                string exe = Install.MoveToProgramFiles();
-                int pid;
-                using (var me = Process.GetCurrentProcess()) pid = me.Id;
-                Process.Start(new ProcessStartInfo(exe, "--elevated --wait-pid " + pid) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
-                ExitApp();
-            }
+            try { RestartAt(Install.MoveToProgramFiles()); }
             catch (Exception ex)
             {
                 ErrorLog.Write("переезд в Program Files", ex);
                 ShowMsg("Не получилось перенести: " + ex.Message + "\n\nПрограмма продолжит работать на старом месте.");
             }
+        }
+
+        // Программа из папки с русским названием в Program Files (после обновления) — переезжаем в GameOptimizer
+        void MoveFolder()
+        {
+            ShowMsg("Программа переедет в папку GameOptimizer — так её теперь называют в Program Files. Ярлыки и настройки сохранятся, программа перезапустится.");
+            try { RestartAt(Install.MoveToProgramFiles(Install.DefaultDir)); }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("переезд в папку GameOptimizer", ex);
+                ShowMsg("Не получилось перенести: " + ex.Message + "\n\nПрограмма продолжит работать в старой папке.");
+            }
+        }
+
+        // Запуск новой копии: она дождётся, пока эта закроется, и закрывает себя
+        void RestartAt(string exe)
+        {
+            int pid;
+            using (var me = Process.GetCurrentProcess()) pid = me.Id;
+            Process.Start(new ProcessStartInfo(exe, "--elevated --wait-pid " + pid) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
+            ExitApp();
         }
 
         // ---------- «Разгон и охлаждение»
@@ -2026,11 +2120,12 @@ namespace VrOptimizer
         {
             var p = new Panel { BackColor = Theme.Card };
             int x = 0, h = 0;
+            foreach (var c in cs) h = Math.Max(h, c.Height);
+            // по центру по высоте: полоска и кнопки стоят на одной линии
             foreach (var c in cs)
             {
-                c.Location = new Point(x, 0);
+                c.Location = new Point(x, (h - c.Height) / 2);
                 x += c.Width + Ui.Px(8);
-                h = Math.Max(h, c.Height);
                 p.Controls.Add(c);
             }
             p.Size = new Size(Math.Max(0, x - Ui.Px(8)), h);
@@ -2389,7 +2484,8 @@ namespace VrOptimizer
 
         void ShowPage(string key)
         {
-            if (key != currentPage)
+            bool changed = key != currentPage;
+            if (changed)
             {
                 // показатели нужны «Мониторингу» (каждую секунду) и «Главному» (раз в 2 секунды)
                 bool monNow = currentPage == "monitor" || currentPage == "home";
@@ -2419,6 +2515,8 @@ namespace VrOptimizer
             foreach (var n in nav) n.Selected = (string)n.Tag == key;
             content.PerformLayout();
             content.Invalidate(true);
+            // раздел плавно «встаёт на место» (≈ 180 мс, сдвиг 24 px); при обновлении той же страницы — без анимации
+            if (changed) stack.PlaySlideIn(Ui.Px(24), 180);
         }
 
         // ---------- вывод в «Результат»
@@ -2814,6 +2912,15 @@ namespace VrOptimizer
                 if (key == "home")
                 {
                     RunHomeCheck(false);   // итог проверки в карточке, как после запуска
+                    var animStart = DateTime.Now;
+                    bool midShot = false;
+                    while (checkWorker != null)   // дождаться конца, пока окно рисует анимацию
+                    {
+                        Application.DoEvents();
+                        System.Threading.Thread.Sleep(20);
+                        if (!midShot && (DateTime.Now - animStart).TotalSeconds > 1.2) { midShot = true; Snap(this, Path.Combine(dir, "home-check-running.png")); }
+                    }
+                    Snap(this, Path.Combine(dir, "home-check-done.png"));
                     Util.Wait(2.5);
                     for (int i = 0; i < 100 && hubSlowBusy; i++) Util.Wait(0.1);
                     RefreshHubLive();
@@ -2870,6 +2977,23 @@ namespace VrOptimizer
                         Snap(sensorsWin, Path.Combine(dir, "sensors-window-adv.png"));
                         sensorsWin.ShowTabForTest(1);   // обратно на «Датчики», чтобы проверка не запомнила вкладку
                         sensorsWin.Close();
+                    }
+                    // окно, открытое сразу на «Видеокарте» (как после запоминания вкладки): данные приходят уже после показа
+                    using (var live = new SensorsWindow(() => cpuCores) { StartTab = 0, NoSave = true, Size = new Size(560, 340) })
+                    {
+                        live.Show();
+                        Util.Wait(2.5);
+                        Application.DoEvents();
+                        Snap(live, Path.Combine(dir, "sensors-window-live-card.png"));
+                        // прокрутили вкладку «Видеокарта» вниз (как колесом), потом вернулись с другой вкладки
+                        live.ScrollCardForTest(60);
+                        Application.DoEvents();
+                        Snap(live, Path.Combine(dir, "sensors-window-scrolled.png"));
+                        live.ShowTabForTest(1);
+                        live.ShowTabForTest(0);
+                        Application.DoEvents();
+                        Snap(live, Path.Combine(dir, "sensors-window-back.png"));
+                        live.Close();
                     }
                 }
             }

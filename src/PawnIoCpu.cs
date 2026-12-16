@@ -68,7 +68,7 @@ namespace VrOptimizer
         }
 
         // Известный модуль IntelMSR.bin (SHA-256). Чужой файл с таким именем драйверу не отдаём.
-        const string ModuleSha256 = "ED41A0D0DE082F4668A9CACCB9681EBBAD97A8ED3452C41918DDA1EB454B77A9";
+        public const string ModuleSha256 = "30A5A302283DE1E080DFEE99E686ECA91D7E53E911095CB91A320FB961F1CE12";   // IntelMSR.bin из PawnIO.Modules 0.2.12
 
         // Открыть драйвер и загрузить модуль. Не чаще раза в 30 секунд, чтобы не дёргать систему на каждом замере.
         static bool Open()

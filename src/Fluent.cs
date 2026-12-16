@@ -709,6 +709,17 @@ namespace VrOptimizer
             Gap = Ui.Px(4);
         }
 
+        // При прокрутке карточки перерисовывались по одной и значки «дёргались». Составной вывод рисует всю страницу одним кадром.
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x02000000;   // WS_EX_COMPOSITED
+                return cp;
+            }
+        }
+
         static int ChildHeight(Control c, int width)
         {
             var m = c as IMeasured;
@@ -728,10 +739,41 @@ namespace VrOptimizer
             return (n > 0 ? y - Gap : y) + Padding.Bottom;
         }
 
+        // Сдвиг всей страницы по вертикали: при переходе между разделами страница плавно встаёт на место (см. PlaySlideIn)
+        public int SlideOffset;
+        System.Windows.Forms.Timer slideTimer;
+
+        public void PlaySlideIn(int fromPx, int ms)
+        {
+            StopSlide();
+            SlideOffset = fromPx;
+            PerformLayout();
+            int started = Environment.TickCount;
+            slideTimer = new System.Windows.Forms.Timer { Interval = 15 };
+            slideTimer.Tick += delegate
+            {
+                double t = Math.Min(1.0, (Environment.TickCount - started) / (double)ms);
+                double eased = 1 - Math.Pow(1 - t, 3);   // сначала быстро, к концу медленнее
+                SlideOffset = t >= 1 ? 0 : (int)Math.Round(fromPx * (1 - eased));
+                PerformLayout();
+                if (t >= 1) StopSlide();
+            };
+            slideTimer.Start();
+        }
+
+        void StopSlide()
+        {
+            if (slideTimer == null) return;
+            slideTimer.Stop();
+            slideTimer.Dispose();
+            slideTimer = null;
+            SlideOffset = 0;
+        }
+
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);   // без этого Windows не показывает полосу прокрутки на длинных страницах
-            int y = Padding.Top + AutoScrollPosition.Y;   // с учётом прокрутки — иначе при обновлении страница прыгает наверх
+            int y = Padding.Top + AutoScrollPosition.Y + SlideOffset;   // с учётом прокрутки — иначе при обновлении страница прыгает наверх
             int inner = ClientSize.Width - Padding.Horizontal;
             foreach (Control c in Controls)
             {
@@ -740,6 +782,49 @@ namespace VrOptimizer
                 c.SetBounds(Padding.Left, y, inner, h);
                 y += h + Gap;
             }
+        }
+    }
+
+    // Плавное появление отдельного контрола: съезжает на своё место (вкладки в окнах, режимы CPU / GPU).
+    // Сдвиг считается от текущего положения, поэтому если раскладка поменялась во время анимации — ничего не ломается.
+    static class Slide
+    {
+        // Base — место, куда контрол стоит по раскладке; Last — куда мы его поставили в последний раз.
+        // Если раскладка переставила контрол во время анимации (Top != Last), она становится новым Base.
+        sealed class Run { public System.Windows.Forms.Timer Timer; public int Base, Last; }
+        static readonly Dictionary<Control, Run> runs = new Dictionary<Control, Run>();
+
+        public static void In(Control c, int fromPx, int ms)
+        {
+            if (c == null || c.IsDisposed) return;
+            Run old;
+            if (runs.TryGetValue(c, out old)) Finish(c, old);   // прерываем предыдущую анимацию этого контрола
+            var run = new Run { Base = c.Top };
+            int started = Environment.TickCount;
+            run.Last = run.Base + fromPx;
+            c.Top = run.Last;
+            run.Timer = new System.Windows.Forms.Timer { Interval = 15 };
+            run.Timer.Tick += delegate
+            {
+                if (c.IsDisposed) { Finish(c, run); return; }
+                if (c.Top != run.Last) run.Base = c.Top;   // раскладка сдвинула контрол — считаем это новым местом
+                double t = Math.Min(1.0, (Environment.TickCount - started) / (double)ms);
+                double eased = 1 - Math.Pow(1 - t, 3);   // сначала быстро, к концу медленнее
+                int offset = t >= 1 ? 0 : (int)Math.Round(fromPx * (1 - eased));
+                run.Last = run.Base + offset;
+                c.Top = run.Last;
+                if (t >= 1) Finish(c, run);
+            };
+            runs[c] = run;
+            run.Timer.Start();
+        }
+
+        static void Finish(Control c, Run run)
+        {
+            run.Timer.Stop();
+            run.Timer.Dispose();
+            runs.Remove(c);
+            if (!c.IsDisposed && c.Top == run.Last) c.Top = run.Base;   // если раскладка уже поставила его сама — не трогаем
         }
     }
 }

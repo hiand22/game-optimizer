@@ -311,6 +311,106 @@ namespace VrOptimizer
                 check(badcpu.Count == 0, cpus.Length + " CPU names: laptop or desktop" + (badcpu.Count > 0 ? " — " + string.Join("; ", badcpu) : ""));
                 check(CpuInfo.OcNote("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics").Contains("ноутбука") && CpuInfo.OcNote("AMD Ryzen 7 7800X3D").Contains("PBO") &&
                       CpuInfo.OcNote("Intel(R) Core(TM) i5-13600K").Contains("K"), "CPU overclock advice: laptop / Ryzen desktop / Intel K");
+                // минимум программы: Intel Core i5 3-го поколения (4 ядра); ниже — старые Intel, Pentium/Celeron/Core 2, меньше 4 ядер
+                var minCpu = new[] {
+                    new object[] { "Intel(R) Core(TM) i5-3470 CPU @ 3.20GHz", 4L, false }, new object[] { "Intel(R) Core(TM) i5-2400 CPU @ 3.10GHz", 4L, true },
+                    new object[] { "Intel(R) Core(TM) i5-750 @ 2.67GHz", 4L, true }, new object[] { "Intel(R) Core(TM)2 Quad CPU Q6600 @ 2.40GHz", 4L, true },
+                    new object[] { "Intel(R) Pentium(R) G4560 CPU @ 3.50GHz", 2L, true }, new object[] { "Intel(R) Core(TM) i3-3220 CPU @ 3.30GHz", 2L, true },
+                    new object[] { "Intel(R) Core(TM) i5-1135G7 @ 2.40GHz", 4L, false }, new object[] { "13th Gen Intel(R) Core(TM) i7-13700H", 14L, false },
+                    new object[] { "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz", 4L, false }, new object[] { "AMD FX-8350 Eight-Core Processor", 8L, false },
+                    new object[] { "AMD Ryzen 3 1200 Quad-Core Processor", 4L, false }
+                };
+                var badMin = minCpu.Where(c => Checks.IsBelowCpuMinimum((string)c[0], (long)c[1]) != (bool)c[2]).Select(c => (string)c[0]).ToList();
+                check(badMin.Count == 0, "CPU minimum (Intel Core i5 3rd gen, 4 cores): " + string.Join("; ", badMin));
+                // плавный переход: после анимации контрол и страница стоят на своих местах (в том числе при прерванной анимации)
+                var slidePanel = new System.Windows.Forms.Panel();
+                var slideChild = new System.Windows.Forms.Panel { Top = 40, Height = 30, Width = 50 };
+                slidePanel.Controls.Add(slideChild);
+                Slide.In(slideChild, 24, 40);
+                Slide.In(slideChild, 24, 40);   // второй запуск прерывает первый
+                var stackSlide = new StackPanel();
+                stackSlide.Controls.Add(new System.Windows.Forms.Panel { Height = 30 });
+                stackSlide.PlaySlideIn(24, 40);
+                int slideEnd = Environment.TickCount + 2000;
+                while ((slideChild.Top != 40 || stackSlide.SlideOffset != 0) && Environment.TickCount < slideEnd) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(5); }
+                check(slideChild.Top == 40 && stackSlide.SlideOffset == 0, "slide-in ends in place (child top=" + slideChild.Top + ", offset=" + stackSlide.SlideOffset + ")");
+                // раскладка переставила контрол во время анимации — он остаётся на новом месте, а не уезжает
+                var slideMoved = new System.Windows.Forms.Panel { Top = 40, Height = 30, Width = 50 };
+                slidePanel.Controls.Add(slideMoved);
+                Slide.In(slideMoved, 24, 60);
+                System.Windows.Forms.Application.DoEvents();
+                slideMoved.Top = 10;   // как будто RelayoutInfo поставил таблицу на новое место
+                int movedEnd = Environment.TickCount + 2000;
+                while (slideMoved.Top != 10 && Environment.TickCount < movedEnd) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(5); }
+                System.Threading.Thread.Sleep(120);
+                System.Windows.Forms.Application.DoEvents();
+                check(slideMoved.Top == 10, "slide keeps the position set by layout (top=" + slideMoved.Top + ")");
+                // память: 50 переходов Slide и 50 переходов страницы — сколько остаётся после них (управляемая куча и вся память процесса)
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                long memManagedBefore = GC.GetTotalMemory(true);
+                long memPrivateBefore = Process.GetCurrentProcess().PrivateMemorySize64;
+                var memPanel = new System.Windows.Forms.Panel();
+                var memChild = new System.Windows.Forms.Panel { Top = 40, Height = 30, Width = 50 };
+                memPanel.Controls.Add(memChild);
+                var memStack = new StackPanel();
+                memStack.Controls.Add(new System.Windows.Forms.Panel { Height = 30 });
+                long memPeak = memManagedBefore;
+                for (int mi = 0; mi < 50; mi++)
+                {
+                    Slide.In(memChild, 24, 30);
+                    memStack.PlaySlideIn(24, 30);
+                    int memUntil = Environment.TickCount + 60;
+                    while (Environment.TickCount < memUntil) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(2); }
+                    memPeak = Math.Max(memPeak, GC.GetTotalMemory(false));
+                }
+                int memEnd = Environment.TickCount + 300;
+                while (Environment.TickCount < memEnd) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(2); }
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                long memManagedAfter = GC.GetTotalMemory(true);
+                long memPrivateAfter = Process.GetCurrentProcess().PrivateMemorySize64;
+                check(memChild.Top == 40 && memStack.SlideOffset == 0, string.Format("animation memory: managed heap {0} KB -> {1} KB after 50 transitions (peak {2} KB); process private memory {3} MB -> {4} MB",
+                    memManagedBefore / 1024, memManagedAfter / 1024, memPeak / 1024, memPrivateBefore / 1048576, memPrivateAfter / 1048576));
+                memPanel.Dispose(); memStack.Dispose();
+                // папка программы: английское имя; при переезде копируются папки (models, pawnio), старые exe — нет
+                check(Install.FolderName == "GameOptimizer" && Install.DefaultDir.EndsWith("\\GameOptimizer") && Install.AppName == "Игровой оптимизатор" &&
+                      !Install.NeedsFolderMove(), "install folder is GameOptimizer; not moving in the test");
+                string copyFrom = Path.Combine(Path.GetTempPath(), "go-copy-" + Guid.NewGuid().ToString("N")), copyTo = copyFrom + "-to";
+                Directory.CreateDirectory(Path.Combine(copyFrom, "models")); Directory.CreateDirectory(Path.Combine(copyFrom, "pawnio"));
+                File.WriteAllText(Path.Combine(copyFrom, "GameOptimizer.exe"), "exe");
+                File.WriteAllText(Path.Combine(copyFrom, "GameOptimizer.old.exe"), "old");
+                File.WriteAllText(Path.Combine(copyFrom, "models", "a.fbx"), "123");
+                File.WriteAllText(Path.Combine(copyFrom, "pawnio", "IntelMSR.bin"), "abcd");
+                bool treeOk = Install.CopyTree(copyFrom, copyTo);
+                check(treeOk && File.Exists(Path.Combine(copyTo, "models", "a.fbx")) && File.Exists(Path.Combine(copyTo, "pawnio", "IntelMSR.bin")) &&
+                      !File.Exists(Path.Combine(copyTo, "GameOptimizer.exe")) && !File.Exists(Path.Combine(copyTo, "GameOptimizer.old.exe")), "CopyTree copies the folders and skips old exe copies");
+                check(Install.CopiedAll(copyFrom, copyTo), "CopiedAll: everything is in the new folder");
+                File.WriteAllText(Path.Combine(copyFrom, "extra.txt"), "not copied");
+                check(!Install.CopiedAll(copyFrom, copyTo), "CopiedAll: a file missing in the new folder blocks cleanup");
+                try { Directory.Delete(copyFrom, true); Directory.Delete(copyTo, true); } catch { }
+                // полная цепочка переезда со старым названием — в песочнице (TestRoot): старая папка уходит только после проверки
+                string savedTestRoot = Install.TestRoot, chainRoot = Path.Combine(Path.GetTempPath(), "go-root-" + Guid.NewGuid().ToString("N"));
+                Install.TestRoot = chainRoot;
+                string chainKey = Install.UninstallKey;   // ключ теста (с -SelfTest), запоминаем, пока TestRoot установлен
+                try
+                {
+                    string legacyPf = Install.LegacyPfDir, newPf = Path.Combine(chainRoot, "pf-new");
+                    Directory.CreateDirectory(Path.Combine(legacyPf, "models")); Directory.CreateDirectory(Path.Combine(legacyPf, "pawnio"));
+                    File.Copy(System.Windows.Forms.Application.ExecutablePath, Path.Combine(legacyPf, "GameOptimizer.exe"), true);
+                    File.WriteAllText(Path.Combine(legacyPf, "models", "a.fbx"), "123");
+                    File.WriteAllText(Path.Combine(legacyPf, "pawnio", "IntelMSR.bin"), "abcd");
+                    string movedExe = Install.MoveInstall(legacyPf, newPf);
+                    check(File.Exists(movedExe) && File.Exists(Path.Combine(newPf, "models", "a.fbx")) && File.Exists(Path.Combine(newPf, "pawnio", "IntelMSR.bin")),
+                          "migration copies the exe and the models / pawnio folders");
+                    check(Install.InstalledDir() != null && Install.SameDir(Install.InstalledDir(), newPf), "migration: registry points to the new folder");
+                    Install.CleanupLegacy();
+                    check(!Directory.Exists(legacyPf) && File.Exists(Path.Combine(newPf, "pawnio", "IntelMSR.bin")), "old folder with the Russian name is removed after the copy");
+                }
+                finally
+                {
+                    try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(chainKey, false); } catch { }   // только тестовый ключ
+                    Install.TestRoot = savedTestRoot;
+                    try { Directory.Delete(chainRoot, true); } catch { }
+                }
                 // разгон процессора по плате: чипсет, совместимость, текст без лишних пробелов
                 check(CpuInfo.Chipset("Acer H810M41") == "H810" && CpuInfo.Chipset("ROG STRIX Z790-E GAMING") == "Z790" &&
                       CpuInfo.Chipset("MSI MAG B650 TOMAHAWK") == "B650" && CpuInfo.Chipset("Generic board") == null, "chipset from board name");

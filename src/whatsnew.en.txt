@@ -1,5 +1,5 @@
-«Sensors» now says why the CPU temperature is missing: PawnIO is not installed, administrator rights are missing, or the app is in a folder anyone can write to.
-Settings now has a «How to enable» hint for the Intel CPU temperature: what to install and where to get the driver.
-The long CPU temperature line is no longer cut off.
-If writing sensor data to a file fails, the app stops recording and shows a message instead of crashing.
-The CPU temperature is read only from Program Files and only with the known module; messages are translated into four languages.
+The app folder in Program Files is now called GameOptimizer. On update the old folder moves by itself; shortcuts and settings are kept.
+Intel CPU temperature: the installer can install the PawnIO driver. The tick is off by default; the files are checked by checksum.
+The uninstall window shows what will be removed and lets you keep game history, reports and game profiles.
+The home check compares your processor with the minimum: Intel Core i5 3rd gen, 4 cores. The minimum is listed in the README.
+Smooth transitions between sections, a dark scrollbar in the sensors window, tabs open at the top; sensor recordings go to Documents\GameOptimizer.

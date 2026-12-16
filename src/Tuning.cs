@@ -1207,9 +1207,11 @@ namespace VrOptimizer
             left.Layout += delegate { foreach (var pg in new[] { cpuPage, gpuPage }) pg.SetBounds(Ui.Px(8), Ui.Px(64), left.Width - Ui.Px(8), Math.Max(Ui.Px(100), left.Height - Ui.Px(64))); };
             Action<bool> showCpu = delegate(bool c)
             {
+                bool changed = cpuPage.Visible != c;
                 cpuPage.Visible = c; gpuPage.Visible = !c;
                 tabs.Selected = c ? 0 : 1;
                 tabs.Invalidate();
+                if (changed) Slide.In(c ? cpuPage : gpuPage, Ui.Px(24), 180);   // CPU / GPU плавно встаёт на место
             };
             tabs.ItemClicked += delegate { showCpu(tabs.Clicked == 0); };
             ShowCpuTab = showCpu;

@@ -18,7 +18,7 @@ namespace VrOptimizer
             get
             {
                 if (!string.IsNullOrEmpty(FolderOverride)) return FolderOverride;
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Игровой оптимизатор");
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "GameOptimizer");
             }
         }
 
@@ -73,7 +73,7 @@ namespace VrOptimizer
         void Open(List<SensorGroup> groups)
         {
             Directory.CreateDirectory(Folder);
-            FilePath = Path.Combine(Folder, "датчики-" + DateTime.Now.ToString("yyyy-MM-dd-HHmmss", CultureInfo.InvariantCulture) + ".csv");
+            FilePath = Path.Combine(Folder, "sensors-" + DateTime.Now.ToString("yyyy-MM-dd-HHmmss", CultureInfo.InvariantCulture) + ".csv");
             var seen = new HashSet<string>();
             var keyList = new List<string>();
             var cols = new List<string>();

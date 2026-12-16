@@ -21,6 +21,25 @@ namespace VrOptimizer
         }
         static long L(ManagementBaseObject o, string p) { return Util.L(Util.P(o, p)); }
 
+        // Минимум программы: Intel Core i5 3-го поколения (4 ядра) или AMD такой же скорости.
+        // Ниже минимума: меньше 4 ядер; Intel старше 3-го поколения (i5-2xxx, i5-750 и т.п.); Pentium, Celeron, Core 2, Atom.
+        public static bool IsIntelCpu(string name) { return Regex.IsMatch(name ?? "", "Intel", RegexOptions.IgnoreCase); }
+
+        public static bool IsBelowCpuMinimum(string name, long cores)
+        {
+            name = name ?? "";
+            if (cores < 4) return true;
+            if (!IsIntelCpu(name)) return false;
+            if (Regex.IsMatch(name, @"Pentium|Celeron|Core\(TM\)\s*2|Core\s*2\b|Atom", RegexOptions.IgnoreCase)) return true;
+            var gen = Regex.Match(name, @"(\d{1,2})(st|nd|rd|th)\s+Gen", RegexOptions.IgnoreCase);
+            if (gen.Success) return int.Parse(gen.Groups[1].Value) < 3;
+            var model = Regex.Match(name, @"i[3579]-(\d{3,5})", RegexOptions.IgnoreCase);
+            if (!model.Success) return false;
+            string d = model.Groups[1].Value;
+            // 3 цифры — 1-е поколение (i5-750), 4 цифры с двойки — 2-е поколение (i5-2400); 3-е и новее — не ниже минимума
+            return d.Length == 3 || (d.Length == 4 && d[0] == '2');
+        }
+
         public static void Run()
         {
             Log.Reset();
@@ -126,10 +145,14 @@ namespace VrOptimizer
             // --- Процессор
             Log.Head("Процессор");
             long cores = L(cpu, "NumberOfCores");
-            Log.Info(string.Format("{0} — ядер: {1}, потоков: {2}", Regex.Replace(S(cpu, "Name"), @"\s+", " ").Trim(), cores, L(cpu, "NumberOfLogicalProcessors")));
+            string cpuName = Regex.Replace(S(cpu, "Name"), @"\s+", " ").Trim();
+            Log.Info(string.Format("{0} — ядер: {1}, потоков: {2}", cpuName, cores, L(cpu, "NumberOfLogicalProcessors")));
             if (cores < 4) Log.Bad("Меньше 4 ядер — для современных игр и VR этого мало, игры могут дёргаться.");
             else if (cores < 6) Log.Warn("Процессор на минимуме для игр и VR — перед игрой обязательно закрывай лишние программы.");
             else Log.Ok("Процессора для игр и VR хватает.");
+            if (Checks.IsBelowCpuMinimum(cpuName, cores)) Log.Warn("Процессор ниже минимума программы (Intel Core i5 3-го поколения) — в тяжёлых играх и VR ожидай просадки FPS.");
+            else if (IsIntelCpu(cpuName)) Log.Info("Процессор не ниже минимума программы (Intel Core i5 3-го поколения).");
+            else Log.Info("Минимум программы — Intel Core i5 3-го поколения (4 ядра). Процессор AMD сравни по скорости.");
             object loadObj = Util.P(cpu, "LoadPercentage");
             if (loadObj != null)
             {
