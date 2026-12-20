@@ -115,6 +115,94 @@ namespace VrOptimizer
                 // --- значок
                 var i16 = AppIcon.Load(16); var i0 = AppIcon.Load(0);
                 check(i16 != null && i16.Width == 16 && i0 != null, "app icon from resource: 16px=" + (i16 != null ? i16.Width.ToString() : "null") + " all=" + (i0 != null));
+                // значок игры из ярлыка: в своей временной папке создаём игру и ярлык на неё, программа должна взять значок ярлыка
+                string icoRoot = Path.Combine(Path.GetTempPath(), "go-icontest-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string icoGameDir = Path.Combine(icoRoot, "Game");
+                    string icoLnkDir = Path.Combine(icoRoot, "shortcuts");
+                    Directory.CreateDirectory(icoGameDir);
+                    Directory.CreateDirectory(icoLnkDir);
+                    File.Copy(Path.Combine(Environment.SystemDirectory, "notepad.exe"), Path.Combine(icoGameDir, "DemoGame.exe"), true);
+                    Install.CreateShortcut(Path.Combine(icoLnkDir, "Demo.lnk"), Path.Combine(icoGameDir, "DemoGame.exe"), icoGameDir);
+                    Profiles.ShortcutFolders = new List<string> { icoLnkDir };
+                    Profiles.ForgetShortcuts();
+                    var icoGame = new GameInfo { Name = "Demo", Dir = icoGameDir, Source = "Steam" };
+                    var icoImg = Profiles.ShortcutIconFor(icoGame);
+                    check(icoImg != null && icoImg.Width >= 16, "game icon from a shortcut: " + (icoImg != null ? icoImg.Width + "px" : "none"));
+                }
+                finally
+                {
+                    Profiles.ShortcutFolders = null;
+                    Profiles.ForgetShortcuts();
+                    try { Directory.Delete(icoRoot, true); } catch { }
+                }
+
+                // --- игры из ярлыков (GOG, Ubisoft, Rockstar): игра — да; программа без файлов движка, деинсталлятор и папка, уже найденная — нет
+                string shRoot = Path.Combine(Path.GetTempPath(), "go-shortcut-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string shGame = Path.Combine(shRoot, "Games", "Demo RPG");
+                    string shTool = Path.Combine(shRoot, "Games", "Tool");
+                    string shTaken = Path.Combine(shRoot, "Games", "Taken");
+                    string shStart = Path.Combine(shRoot, "Start");
+                    foreach (var shDir in new[] { shGame, shTool, shTaken, shStart }) Directory.CreateDirectory(shDir);
+                    File.WriteAllText(Path.Combine(shGame, "UnityPlayer.dll"), "");
+                    File.WriteAllText(Path.Combine(shTaken, "UnityPlayer.dll"), "");
+                    string shNotepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+                    File.Copy(shNotepad, Path.Combine(shGame, "DemoRpg.exe"), true);
+                    File.Copy(shNotepad, Path.Combine(shGame, "unins000.exe"), true);
+                    File.Copy(shNotepad, Path.Combine(shTool, "DemoTool.exe"), true);
+                    File.Copy(shNotepad, Path.Combine(shTaken, "Taken.exe"), true);
+                    Install.CreateShortcut(Path.Combine(shStart, "Demo RPG.lnk"), Path.Combine(shGame, "DemoRpg.exe"), shGame);
+                    Install.CreateShortcut(Path.Combine(shStart, "Uninstall Demo RPG.lnk"), Path.Combine(shGame, "unins000.exe"), shGame);
+                    Install.CreateShortcut(Path.Combine(shStart, "Demo Tool.lnk"), Path.Combine(shTool, "DemoTool.exe"), shTool);
+                    Install.CreateShortcut(Path.Combine(shStart, "Taken.lnk"), Path.Combine(shTaken, "Taken.exe"), shTaken);
+                    Profiles.ShortcutFolders = new List<string> { shStart };
+                    Profiles.ForgetShortcuts();
+                    var shFound = Profiles.ShortcutGames(new List<string> { shTaken }, null);
+                    string shNames = string.Join(", ", shFound.Select(sx => sx.Name + " [" + sx.Source + "]").ToArray());
+                    check(shFound.Count == 1 && shFound[0].Name == "Demo RPG" && shFound[0].Source == Profiles.ShortcutSource && shFound[0].LaunchExe == "DemoRpg.exe" &&
+                          string.Equals(shFound[0].Dir, shGame, StringComparison.OrdinalIgnoreCase),
+                          "games from shortcuts: only the game is found (" + (shNames.Length > 0 ? shNames : "none") + ")");
+                    // кнопка «Играть»: игра из ярлыка открывает сам ярлык, у Steam-игры остаётся адрес Steam, у игры без ярлыка кнопки нет
+                    string shLnk = Path.Combine(shStart, "Demo RPG.lnk");
+                    check(shFound.Count == 1 && string.Equals(shFound[0].LaunchLnk, shLnk, StringComparison.OrdinalIgnoreCase) &&
+                          string.Equals(Profiles.LaunchTarget(shFound[0]), shLnk, StringComparison.OrdinalIgnoreCase) &&
+                          Profiles.LaunchTarget(new GameInfo { Source = "Steam", AppId = "730" }) == "steam://rungameid/730" &&
+                          Profiles.LaunchTarget(new GameInfo { Source = Profiles.ShortcutSource }) == null,
+                          "play button: shortcut game opens its shortcut, Steam keeps its link, no shortcut means no button");
+                }
+                finally
+                {
+                    Profiles.ShortcutFolders = null;
+                    Profiles.ForgetShortcuts();
+                    try { Directory.Delete(shRoot, true); } catch { }
+                }
+
+                // --- проверка DLSS: карточки с квадратиками — можно отметить несколько игр, повторное нажатие снимает отметку
+                var pkGames = new List<GameInfo> { new GameInfo { Name = "A", Source = "Steam" }, new GameInfo { Name = "B", Source = "Steam" }, new GameInfo { Name = "C", Source = "Steam" } };
+                Func<List<int>> pkChosen;
+                using (var pk = GamePicker.BuildMany("Проверка", "Отметь", pkGames, "Проверить", "Пусто", 520, out pkChosen))
+                {
+                    GamePicker.SelectForTest(pk, 0);
+                    GamePicker.SelectForTest(pk, 2);
+                    string pkBoth = string.Join(",", pkChosen().Select(pv => pv.ToString()).ToArray());
+                    GamePicker.SelectForTest(pk, 0);
+                    string pkOne = string.Join(",", pkChosen().Select(pv => pv.ToString()).ToArray());
+                    check(pkBoth == "0,2" && pkOne == "2", "game cards: several games can be ticked, a second press unticks (" + pkBoth + " then " + pkOne + ")");
+                }
+
+                // --- окно с карточками для любых пунктов: отмеченный заранее остаётся отмеченным, пробел отмечает пункт
+                var itItems = new List<PickItem> { new PickItem("First", "1 ГБ", Glyph.Apps, true), new PickItem("Second", "", Glyph.Apps, false), new PickItem("Third", "2 ГБ", Glyph.Memory, false) };
+                Func<List<int>> itChosen;
+                using (var itForm = GamePicker.BuildItems("Проверка", "Отметь", itItems, "Готово", "accent", "Пусто", 520, false, out itChosen))
+                {
+                    string itStart = string.Join(",", itChosen().Select(iv => iv.ToString()).ToArray());
+                    GamePicker.KeyForTest(itForm, 1, System.Windows.Forms.Keys.Space);
+                    string itAfter = string.Join(",", itChosen().Select(iv => iv.ToString()).ToArray());
+                    check(itStart == "0" && itAfter == "0,1", "item cards: a pre-checked item stays ticked, space ticks the focused card (" + itStart + " then " + itAfter + ")");
+                }
 
                 // --- автозапуск: описание задачи (без регистрации) и текущее состояние
                 var xml = new XmlDocument();
@@ -488,7 +576,7 @@ namespace VrOptimizer
                 var dmLog = DlssModInstall.Copy(dmSrc, dmWin, dmPlan);
                 string dmBak = Directory.GetFiles(dmWin, "dxgi.dll.bak-*").FirstOrDefault();
                 check(File.ReadAllText(Path.Combine(dmWin, "dxgi.dll")) == "new-dxgi" && dmBak != null && File.ReadAllText(dmBak) == "old-dxgi" &&
-                      File.Exists(Path.Combine(dmWin, "sub", "nvngx_dlssnr.dll")) && dmLog.All(l => !l.StartsWith("ошибка", StringComparison.Ordinal)), "mod install: copies files, keeps the old dll as .bak");
+                      File.Exists(Path.Combine(dmWin, "sub", "nvngx_dlssnr.dll")) && dmLog.All(l => !l.Error), "mod install: copies files, keeps the old dll as .bak");
                 try { Directory.Delete(dmRoot, true); } catch { }
                 // архивы мода: вариант и серия из названия, нужный архив под видеокарту, распаковка без «../» и программ
                 var arcNames = new[] {

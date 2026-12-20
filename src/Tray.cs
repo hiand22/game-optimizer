@@ -327,12 +327,12 @@ namespace VrOptimizer
             Busy(delegate { items = Cleanup.Items(); });
             if (items == null) return;
             if (items.Count == 0) { ShowMsg("Чистить нечего — кэш шейдеров и временные файлы уже пустые."); return; }
-            var labels = items.Select(it => it.Title + "   ·   " + Util.FormatSize(it.Bytes / 1048576.0)).ToList();
-            var sel = ChoiceDialog.Show(this, "Очистить кэш шейдеров",
+            var pick = items.Select(it => new PickItem(it.Title, Util.FormatSize(it.Bytes / 1048576.0), Glyph.Video, it.Recommended)).ToList();
+            var sel = GamePicker.ShowItems(this, "Очистить кэш шейдеров",
                 "Кэш шейдеров — заранее подготовленная под видеокарту графика игр. После обновления драйвера или игры старый кэш может вызывать фризы и вылеты.\n" +
                 "Удаление безопасно: игры и драйвер создадут кэш заново (первые минуты в игре возможны подгрузки).\n" +
                 "Галочки уже стоят на рекомендуемом. Кэш Steam — по желанию: Steam скачает его заново.",
-                labels, items.Select(it => it.Recommended).ToList(), "Очистить отмеченное", "accent", "Пусто", 760);
+                pick, "Очистить отмеченное", "accent", "Пусто", 760, false);
             if (sel == null) return;
             if (sel.Count == 0) { ShowMsg("Ничего не отмечено — ничего не удаляю."); return; }
             var chosen = sel.Select(i => items[i]).ToList();

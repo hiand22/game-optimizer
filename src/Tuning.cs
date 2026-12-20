@@ -1143,7 +1143,7 @@ namespace VrOptimizer
         const int NoCap = 6000;   // крайнее правое положение ползунка — «без ограничения частоты»
         static readonly string[] PresetKeys = { "auto", "quiet", "turbo", "custom" };
 
-        public TuneDialog(GpuOcInfo oc, OcPreset preset, string gpuName)
+        public TuneDialog(GpuOcInfo oc, OcPreset preset, string gpuName, bool laptop = false)
         {
             Text = Lang.T("Разгон и охлаждение — вручную");
             AutoScaleMode = AutoScaleMode.None;
@@ -1314,6 +1314,13 @@ namespace VrOptimizer
             CancelButton = cancel;
 
             // порядок важен для раскладки: сначала низ на всю ширину, потом левая колонка, остальное — график
+            if (laptop)
+            {
+                // на ноутбуке — только процессор: вентиляторы ноутбука здесь не настраиваются (ASUS — в G-Helper / Armoury Crate),
+                // разгон видеокарты не делаем
+                right.Visible = false; tabs.Visible = false; gpuPage.Visible = false; cpuPage.Visible = true;
+                left.Dock = DockStyle.Fill;
+            }
             Controls.Add(right);
             Controls.Add(left);
             Controls.Add(bottom);

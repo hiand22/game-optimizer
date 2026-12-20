@@ -19,6 +19,9 @@ namespace VrOptimizer
 
         public static readonly string[] ModeKeys = { "quiet", "balance", "turbo" };
         public static readonly string[] ModeNames = { "Тихий", "Баланс", "Турбо" };
+        // «Вручную» — только на ASUS (как «Fans + Power» в G-Helper): свои обороты вентиляторов и лимит мощности
+        public static string[] ModeKeysFor { get { return ModeVia == "asus" ? new[] { "quiet", "balance", "turbo", "manual" } : ModeKeys; } }
+        public static string[] ModeNamesFor { get { return ModeVia == "asus" ? new[] { "Тихий", "Баланс", "Турбо", "Вручную" } : ModeNames; } }
         public static readonly int[] Limits = { 60, 80, 100 };
 
         // Настройки (laptop.json)
@@ -190,7 +193,7 @@ namespace VrOptimizer
 
         public static bool HasVendorMode { get { return IsLaptop && ModeVia != "windows"; } }
 
-        public static string ModeName(string key) { int i = Array.IndexOf(ModeKeys, key); return i < 0 ? key : ModeNames[i]; }
+        public static string ModeName(string key) { int i = Array.IndexOf(ModeKeysFor, key); return i < 0 ? key : ModeNamesFor[i]; }
 
         // Текущий режим: у Lenovo читается из прошивки, у остальных — последний выбранный в программе
         public static int CurrentModeIndex()
@@ -205,13 +208,13 @@ namespace VrOptimizer
                 int w = WinPowerMode.Current();   // 0 — экономия, 1 — баланс, 2 — производительность; другая схема — ничего не подсвечиваем
                 return w >= 0 && w <= 2 ? w : -1;
             }
-            return Mode == null ? -1 : Array.IndexOf(ModeKeys, Mode);
+            return Mode == null ? -1 : Array.IndexOf(ModeKeysFor, Mode);
         }
 
         // Включить режим ноутбука. Возвращает ошибку или null
         public static string ApplyMode(string key, bool remember)
         {
-            int i = Array.IndexOf(ModeKeys, key);
+            int i = Array.IndexOf(ModeKeysFor, key);
             if (i < 0) return "неизвестный режим";
             string err = null;
             if (Pretend == null)
@@ -228,7 +231,8 @@ namespace VrOptimizer
                 string werr = WinPowerMode.SetOverlay(key == "quiet" ? 0 : key == "turbo" ? 2 : 1);
                 if (ModeVia == "windows" && werr != null) err = werr;
             }
-            if (err == null && remember) { Mode = key == "balance" ? null : key; Save(); }
+            // в режиме имитации (--pretend-laptop) настоящее железо не трогаем и настройки не сохраняем
+            if (err == null && remember && Pretend == null) { Mode = key == "balance" ? null : key; Save(); }
             return err;
         }
 
@@ -236,10 +240,11 @@ namespace VrOptimizer
         {
             switch (ModeVia)
             {
-                case "asus": return "Тихий — тише и холоднее, Турбо — максимум FPS, вентиляторы громче. То же, что Fn+F5 в Armoury Crate; режим Windows переключается вместе с ним.";
+                case "asus": return "Тихий — тише и холоднее, Турбо — максимум FPS, вентиляторы громче. Режим Windows можно синхронизировать с ним в Armoury Crate. Клавиша на клавиатуре зависит от модели — смотрите в руководстве. Вручную — свои обороты вентиляторов и лимит мощности, настраивается в G-Helper или Armoury Crate.";
                 case "lenovo": return "То же, что Fn+Q: Quiet / Balance / Performance. «Турбо» — только от сети.";
                 default:
                     return "Переключает режим питания Windows (Best Power Efficiency / Balanced / Best Performance) — многие ноутбуки сами подстраивают под него охлаждение. " +
+                           "Клавиша режима на клавиатуре бывает у многих ноутбуков, и у каждого производителя она своя. " +
                            "Вентиляторы и свои режимы " + VendorName + " — в " + VendorApp + ".";
             }
         }
@@ -354,7 +359,7 @@ namespace VrOptimizer
                 if (!File.Exists(FilePath)) return;
                 var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath, System.Text.Encoding.UTF8));
                 object v;
-                if (d.TryGetValue("Mode", out v) && v is string && Array.IndexOf(ModeKeys, (string)v) >= 0) Mode = (string)v;
+                if (d.TryGetValue("Mode", out v) && v is string && Array.IndexOf(ModeKeysFor, (string)v) >= 0) Mode = (string)v;
                 if (Mode == "balance") Mode = null;
                 if (d.TryGetValue("ChargeLimit", out v)) { try { ChargeLimit = Convert.ToInt32(v); } catch { } }
                 if (ChargeLimit < 40 || ChargeLimit >= 100) ChargeLimit = 0;
@@ -505,6 +510,7 @@ namespace VrOptimizer
         // Значение режима для прошивки: quiet / balance / turbo
         public static int ModeValue(string key, bool vivo)
         {
+            if (key == "manual") return 3;   // «Вручную» — значение «Fans + Power» из G-Helper; на конкретной модели проверить
             int v = key == "turbo" ? 1 : key == "quiet" ? 2 : 0;
             return vivo && v != 0 ? 3 - v : v;
         }

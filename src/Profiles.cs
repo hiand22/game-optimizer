@@ -17,7 +17,8 @@ namespace VrOptimizer
         public string Name, Dir, Source;
         public string AppId;       // Steam: номер игры (для steam://rungameid)
         public string AppName;     // Epic: внутреннее имя (для запуска через лаунчер)
-        public string LaunchExe;   // Epic: главный файл игры, относительно папки игры
+        public string LaunchExe;   // Epic и ярлыки: главный файл игры, относительно папки игры
+        public string LaunchLnk;   // ярлык, из которого найдена игра: запускается двойным щелчком, как из «Пуска»
         public string IconFile;    // Steam: значок из кэша Steam
         public bool IsVr;
         public string Kind;      // quality / fps / vr — подобрано автоматически
@@ -40,7 +41,7 @@ namespace VrOptimizer
 
         static readonly string[] NotGames = {
             "Steamworks Common Redistributables", "SteamVR", "Wallpaper Engine", "Soundpad", "FPS Monitor", "DSX", "Proton",
-            "Steam Linux Runtime", "Spacewar", "3DMark", "OBS Studio", "Blender", "Unreal Engine"
+            "Steam Linux Runtime", "Spacewar", "3DMark", "OBS Studio", "Blender", "Unreal Engine", "Porthole", "Nate Hand Gesture"
         };
         // Названия популярных игр по номеру в Steam — на случай, если Steam записал вместо названия «appid_…»
         static readonly Dictionary<string, string> KnownSteamNames = new Dictionary<string, string> {
@@ -161,6 +162,7 @@ namespace VrOptimizer
         {
             var games = new List<GameInfo>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ForgetShortcuts();   // ярлыки ищем заново: игра, добавленная с ярлыком, видна сразу
 
             // Steam
             string steam = Reg.Get(@"HKCU:\Software\Valve\Steam", "SteamPath") as string;
@@ -200,7 +202,7 @@ namespace VrOptimizer
                             string dir = Path.Combine(apps, "common", inst);
                             if (!Directory.Exists(dir) || !seen.Add(dir)) continue;
                             games.Add(new GameInfo { Name = name, Dir = dir, Source = "Steam", AppId = appid,
-                                IconFile = Path.Combine(steam, "appcache", "librarycache", appid + "_icon.jpg") });
+                                IconFile = SteamIcon(steam, appid) });
                         }
                         catch { }
                     }
@@ -231,6 +233,9 @@ namespace VrOptimizer
                     }
             }
             catch { }
+
+            // Игры из ярлыков: GOG, Ubisoft, Rockstar и другие лаунчеры — то, что не нашлось в Steam и Epic
+            try { games.AddRange(ShortcutGames(seen, steam)); } catch { }
 
             foreach (var g in games)
             {
@@ -280,6 +285,36 @@ namespace VrOptimizer
             return best == null ? null : best.FullName;
         }
 
+        // Значок Steam. Раньше лежал как <appid>_icon.jpg; в новых версиях Steam — маленькая квадратная картинка
+        // внутри папки librarycache\<appid>\ (с хэш-именем). Берём самую маленькую квадратную (до 128 px).
+        // Если ничего нет — прежний путь; тогда значок возьмётся из главного файла игры.
+        static string SteamIcon(string steam, string appid)
+        {
+            string cache = Path.Combine(steam, "appcache", "librarycache");
+            string top = Path.Combine(cache, appid + "_icon.jpg");
+            if (File.Exists(top)) return top;
+            string dir = Path.Combine(cache, appid);
+            string best = null;
+            int bestSize = int.MaxValue;
+            try
+            {
+                if (!Directory.Exists(dir)) return top;
+                foreach (var f in Directory.GetFiles(dir))
+                {
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    if (ext != ".jpg" && ext != ".png") continue;
+                    try
+                    {
+                        using (var img = Image.FromFile(f))
+                            if (img.Width == img.Height && img.Width <= 128 && img.Width < bestSize) { bestSize = img.Width; best = f; }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return best ?? top;
+        }
+
         // Значок игры: из кэша Steam, а если его нет — значок главного файла игры
         public static Image LoadIcon(GameInfo g)
         {
@@ -298,7 +333,153 @@ namespace VrOptimizer
                         if (ic != null) return ic.ToBitmap();
             }
             catch { }
-            return null;
+            try { return ShortcutIconFor(g); } catch { return null; }
+        }
+
+        // Запасной значок: ярлык Windows на рабочем столе или в «Пуске», который ведёт в папку игры.
+        // Нужен, когда у игры нет значка в кэше Steam и её главный файл не нашёлся.
+        public static List<string> ShortcutFolders;   // для самопроверки — свои папки; обычно null (рабочий стол и «Пуск»)
+        static Dictionary<string, string> shortcutTargets;   // путь к файлу → ярлык, который на него ведёт (сравнение без регистра)
+        static readonly object shortcutLock = new object();
+
+        public static void ForgetShortcuts()
+        {
+            lock (shortcutLock) shortcutTargets = null;
+        }
+
+        static IEnumerable<string> ShortcutDirs()
+        {
+            if (ShortcutFolders != null) return ShortcutFolders;
+            return new[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+            };
+        }
+
+        static void CollectShortcuts(string dir, int depth, Dictionary<string, string> acc)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            foreach (var lnk in Directory.GetFiles(dir, "*.lnk"))
+            {
+                string target = Install.ShortcutTarget(lnk);
+                if (!string.IsNullOrEmpty(target) && !acc.ContainsKey(target)) acc[target] = lnk;
+            }
+            if (depth > 0)
+                foreach (var sub in Directory.GetDirectories(dir)) CollectShortcuts(sub, depth - 1, acc);
+        }
+
+        // Значок ярлыка, который ведёт на главный exe игры
+        public static Image ShortcutIconFor(GameInfo g)
+        {
+            if (g == null || string.IsNullOrEmpty(g.Dir)) return null;
+            string dirPrefix = Path.GetFullPath(g.Dir).TrimEnd('\\') + "\\";
+            string best = null, lnk = null;
+            foreach (var kv in ShortcutMap())
+            {
+                if (!kv.Key.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!LooksLikeMainExe(Path.GetFileName(kv.Key))) continue;
+                if (best == null || kv.Key.Length < best.Length) { best = kv.Key; lnk = kv.Value; }
+            }
+            if (lnk == null) return null;
+            using (var ic = System.Drawing.Icon.ExtractAssociatedIcon(lnk))
+                return ic == null ? null : ic.ToBitmap();
+        }
+
+        // Все ярлыки: путь к файлу → ярлык. Собираются один раз (ForgetShortcuts сбрасывает).
+        static Dictionary<string, string> ShortcutMap()
+        {
+            lock (shortcutLock)
+            {
+                if (shortcutTargets == null)
+                {
+                    var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var d in ShortcutDirs()) CollectShortcuts(d, 2, found);
+                    shortcutTargets = found;
+                }
+                return shortcutTargets;
+            }
+        }
+
+        public const string ShortcutSource = "Ярлык";   // откуда игра: поле «Источник» в списке игр
+
+        // Игры, которых нет в Steam и Epic: GOG, Ubisoft, Rockstar и другие. Берём ярлыки на рабочем столе и в «Пуске»,
+        // которые ведут на exe. Программа считается игрой, только если рядом с exe (или на пару папок выше) есть файлы движка
+        // или магазина. У браузеров, Office и лаунчеров таких файлов нет.
+        static readonly string[] GameMarkerFiles = { "UnityPlayer.dll", "GameAssembly.dll", "steam_api.dll", "steam_api64.dll",
+            "galaxy64.dll", "EOSSDK-Win64-Shipping.dll", "uplay_r1_loader.dll", "uplay_r1_loader64.dll", "uplay_r2_loader64.dll" };
+        static readonly string[] GameMarkerDirs = { "Engine", "MonoBleedingEdge" };
+        // Программы, которые не игры: лаунчеры, браузеры, редакторы движков (у них тоже есть файлы движка)
+        static readonly string[] NotGameExes = { "galaxyclient", "upc", "ubisoftgamelauncher", "ubisoftconnect", "eadesktop", "ealaunch",
+            "eashell", "battle.net", "epicgameslauncher", "steam", "steamwebhelper", "discord", "onedrive", "teams", "chrome", "msedge",
+            "firefox", "code", "devenv", "unity", "unrealeditor", "ue4editor", "ue5editor" };
+        // Папки, где лежат программы, а не игры (в том числе сами лаунчеры; игры рядом с лаунчером сюда не попадают)
+        static readonly string[] NotGamePaths = { "\\windows\\", "\\windowsapps\\", "\\microsoft\\", "\\microsoft office\\", "\\google\\",
+            "\\mozilla\\", "\\adobe\\", "\\nvidia corporation\\", "\\amd\\", "\\intel\\", "\\logitech\\", "\\lghub\\", "\\jetbrains\\",
+            "\\gameoptimizer\\", "\\rockstar games\\launcher\\", "\\epic games\\launcher\\", "\\gog galaxy\\", "\\ea desktop\\",
+            "\\battle.net\\", "\\ubisoft connect\\", "\\python\\", "\\git\\", "\\onedrive\\", "\\discord\\", "\\docker" };
+        // Ярлык с такими словами в названии — удаление, справка, сайт (это не игра)
+        static readonly string[] NotGameNames = { "uninstall", "remove", "удал", "видал", "readme", "manual", "help", "support",
+            "website", "forum", "документ", "довідк", "справк" };
+
+        static bool HasGameMarkers(string dir)
+        {
+            try
+            {
+                foreach (var f in GameMarkerFiles) if (File.Exists(Path.Combine(dir, f))) return true;
+                foreach (var d in GameMarkerDirs) if (Directory.Exists(Path.Combine(dir, d))) return true;
+                if (Directory.GetDirectories(dir, "*_Data").Length > 0) return true;
+                if (Directory.GetFiles(dir, "*.rpf").Length > 0) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        // Папка игры: сама папка exe или до двух папок выше (Unreal: Игра\Binaries\Win64\Игра.exe)
+        static bool LooksLikeGameDir(string dir)
+        {
+            string d = dir;
+            for (int i = 0; i < 3 && !string.IsNullOrEmpty(d); i++)
+            {
+                if (HasGameMarkers(d)) return true;
+                if (Path.GetPathRoot(d) == d) break;
+                d = Path.GetDirectoryName(d);
+            }
+            return false;
+        }
+
+        // taken — папки игр, которые уже найдены (Steam, Epic). steamRoot — папка Steam: её программы не игры.
+        public static List<GameInfo> ShortcutGames(ICollection<string> taken, string steamRoot)
+        {
+            string steamPrefix = string.IsNullOrEmpty(steamRoot) ? null : Path.GetFullPath(steamRoot).TrimEnd('\\') + "\\";
+            var byDir = new Dictionary<string, GameInfo>(StringComparer.OrdinalIgnoreCase);
+            var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in ShortcutMap())
+            {
+                string exe = kv.Key, lnk = kv.Value;
+                string file = Path.GetFileName(exe);
+                if (!LooksLikeMainExe(file) || !File.Exists(exe)) continue;
+                string stem = Path.GetFileNameWithoutExtension(exe).ToLowerInvariant();
+                string low = exe.ToLowerInvariant();
+                if (Array.IndexOf(NotGameExes, stem) >= 0 || NotGamePaths.Any(p => low.Contains(p))) continue;
+                if (steamPrefix != null && low.StartsWith(steamPrefix, StringComparison.Ordinal)) continue;
+                string name = Path.GetFileNameWithoutExtension(lnk);
+                string nameLow = name.ToLowerInvariant();
+                if (string.IsNullOrEmpty(name) || NotGameNames.Any(w => nameLow.Contains(w))) continue;
+                string dir = Path.GetDirectoryName(exe);
+                if (taken != null && taken.Any(t => dir.Equals(t, StringComparison.OrdinalIgnoreCase) ||
+                                                    dir.StartsWith(t.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) continue;
+                if (!LooksLikeGameDir(dir)) continue;
+                long size = 0;
+                try { size = new FileInfo(exe).Length; } catch { }
+                // Из нескольких ярлыков на одну папку берём тот, где самый большой exe (обычно это сама игра)
+                if (byDir.ContainsKey(dir) && sizes[dir] >= size) continue;
+                byDir[dir] = new GameInfo { Name = name, Dir = dir, Source = ShortcutSource, LaunchExe = file, LaunchLnk = lnk };
+                sizes[dir] = size;
+            }
+            return byDir.Values.ToList();
         }
 
         // Адрес для запуска игры через Steam или Epic (тот же, что в их кнопке «Играть»)
@@ -307,6 +488,14 @@ namespace VrOptimizer
             if (g.Source == "Steam" && !string.IsNullOrEmpty(g.AppId)) return "steam://rungameid/" + g.AppId;
             if (g.Source == "Epic" && !string.IsNullOrEmpty(g.AppName)) return "com.epicgames.launcher://apps/" + Uri.EscapeDataString(g.AppName) + "?action=launch&silent=true";
             return null;
+        }
+
+        // Что открыть кнопкой «Играть»: адрес Steam или Epic, а для игры из ярлыка — сам ярлык (с его параметрами и папкой)
+        public static string LaunchTarget(GameInfo g)
+        {
+            string url = LaunchUrl(g);
+            if (url != null) return url;
+            return !string.IsNullOrEmpty(g.LaunchLnk) && File.Exists(g.LaunchLnk) ? g.LaunchLnk : null;
         }
 
         // ---------- советы под железо

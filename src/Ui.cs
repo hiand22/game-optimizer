@@ -192,7 +192,9 @@ namespace VrOptimizer
             {
                 try
                 {
-                    var psi = new ProcessStartInfo(Application.ExecutablePath, "--elevated");
+                    // передаём все исходные аргументы (например --pretend-laptop, --wait-pid), иначе они теряются при перезапуске с правами
+                    string forwarded = string.Join(" ", args.Where(x => x != "--elevated").Select(x => "\"" + x.Replace("\"", "") + "\"").Concat(new[] { "--elevated" }));
+                    var psi = new ProcessStartInfo(Application.ExecutablePath, forwarded);
                     psi.UseShellExecute = true;
                     psi.Verb = "runas";
                     Process.Start(psi);
@@ -494,10 +496,23 @@ namespace VrOptimizer
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
 
+        // Заголовок окна в стиле Windows 11: тёмный, в цвет программы, скруглённые углы.
+        // Кнопки «свернуть / развернуть / закрыть» остаются системными и работают как обычно.
+        // На Windows 10 атрибуты 33–36 просто не действуют — окно выглядит как раньше.
         public static void DarkTitle(IntPtr hwnd)
         {
-            try { int v = 1; DwmSetWindowAttribute(hwnd, 20, ref v, 4); } catch { }
+            try
+            {
+                int dark = 1; DwmSetWindowAttribute(hwnd, 20, ref dark, 4);          // DWMWA_USE_IMMERSIVE_DARK_MODE
+                int round = 2; DwmSetWindowAttribute(hwnd, 33, ref round, 4);        // DWMWA_WINDOW_CORNER_PREFERENCE: DWMWCP_ROUND
+                int caption = ColorRef(Theme.Bg); DwmSetWindowAttribute(hwnd, 35, ref caption, 4);   // DWMWA_CAPTION_COLOR
+                int text = ColorRef(Theme.Text); DwmSetWindowAttribute(hwnd, 36, ref text, 4);       // DWMWA_TEXT_COLOR
+            }
+            catch { }
         }
+
+        // Цвет для DWM — в порядке BGR (0x00BBGGRR)
+        static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
 
         [StructLayout(LayoutKind.Sequential)] struct WtaOptions { public uint Flags, Mask; }
         [DllImport("uxtheme.dll")] static extern int SetWindowThemeAttribute(IntPtr hwnd, int attr, ref WtaOptions opts, uint size);
@@ -551,90 +566,6 @@ namespace VrOptimizer
             b.Size = new Size(Px(width), Px(36));
             b.Margin = new Padding(0, Px(8), 0, Px(2));
             return b;
-        }
-    }
-
-    // Окно со списком галочек (для «Подготовка к игре», «Освободить память», «Вернуть как было»)
-    static class ChoiceDialog
-    {
-        // Возвращает номера отмеченных пунктов или null, если нажали «Отмена»
-        public static List<int> Show(IWin32Window owner, string title, string text, IList<string> items, IList<bool> checks,
-                                     string goText, string goColor, string emptyText, int width)
-        {
-            title = Lang.T(title); text = Lang.T(text); goText = Lang.T(goText); emptyText = Lang.T(emptyText);
-            using (var dlg = new Form())
-            {
-                dlg.Text = title;
-                dlg.AutoScaleMode = AutoScaleMode.None;
-                dlg.StartPosition = FormStartPosition.CenterParent;
-                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-                dlg.MaximizeBox = false;
-                dlg.MinimizeBox = false;
-                dlg.ShowInTaskbar = false;
-                dlg.ShowIcon = false;
-                dlg.Size = new Size(Ui.Px(width), Ui.Px(560));
-                dlg.BackColor = Theme.Bg;
-                dlg.ForeColor = Theme.Text;
-                dlg.Font = Theme.Body;
-                dlg.Load += delegate { Native.DarkTitle(dlg.Handle); };
-
-                var layout = new TableLayoutPanel();
-                layout.Dock = DockStyle.Fill;
-                layout.ColumnCount = 1;
-                layout.RowCount = 3;
-                layout.Padding = new Padding(Ui.Px(20));
-                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                dlg.Controls.Add(layout);
-
-                var lbl = Ui.NewLabel(text, 10f, "#C5C5C5", false, 0, width - 60);
-                lbl.Margin = new Padding(0, 0, 0, Ui.Px(12));
-                layout.Controls.Add(lbl, 0, 0);
-
-                var card = new Card();
-                card.Dock = DockStyle.Fill;
-                card.Padding = new Padding(Ui.Px(10));
-                card.Margin = new Padding(0);
-                var clb = new CheckedListBox();
-                clb.Dock = DockStyle.Fill;
-                clb.CheckOnClick = true;
-                clb.IntegralHeight = false;
-                clb.HorizontalScrollbar = true;
-                clb.BorderStyle = BorderStyle.None;
-                clb.BackColor = Theme.Card;
-                clb.ForeColor = Theme.Text;
-                clb.Font = new Font(Theme.FontText, 11f);
-                Native.DarkControl(clb);
-                for (int i = 0; i < items.Count; i++)
-                    clb.Items.Add(Lang.T(items[i]), checks != null && i < checks.Count && checks[i]);
-                if (items.Count == 0) { clb.Items.Add(emptyText); clb.Enabled = false; }
-                card.Controls.Add(clb);
-                layout.Controls.Add(card, 0, 1);
-
-                var row = new FlowLayoutPanel();
-                row.FlowDirection = FlowDirection.RightToLeft;
-                row.AutoSize = true;
-                row.Dock = DockStyle.Fill;
-                row.Margin = new Padding(0, Ui.Px(12), 0, 0);
-                var cancel = Ui.NewButton("Отмена", "#4B5563", 120, 10.5f);
-                var go = Ui.NewButton(goText, goColor, 300, 10.5f);
-                cancel.Margin = new Padding(Ui.Px(8), 0, 0, 0);
-                go.Margin = new Padding(0);
-                cancel.DialogResult = DialogResult.Cancel;
-                go.DialogResult = DialogResult.OK;
-                row.Controls.Add(cancel);
-                row.Controls.Add(go);
-                layout.Controls.Add(row, 0, 2);
-                dlg.AcceptButton = go;
-                dlg.CancelButton = cancel;
-
-                if (dlg.ShowDialog(owner) != DialogResult.OK) return null;
-                var sel = new List<int>();
-                if (items.Count > 0) foreach (int i in clb.CheckedIndices) sel.Add(i);
-                return sel;
-            }
         }
     }
 
@@ -694,7 +625,7 @@ namespace VrOptimizer
             bool done = false;
             var old = Log.Sink;
             Log.Sink = delegate(string text, string kind) { lock (gate) queue.Enqueue(new KeyValuePair<string, string>(text, kind)); };
-            if (checkRow != null) { checkMoreBtn.Enabled = false; checkStartBtn.Enabled = false; checkBar.Visible = true; }
+            if (checkRow != null) { checkMoreBtn.Enabled = false; checkStartBtn.Enabled = false; checkBar.Visible = true; checkRow.PerformLayout(); }
             string lastStep = null;
             int ticks = 0;
             checkWorker = new System.Threading.Thread(delegate ()
@@ -732,7 +663,7 @@ namespace VrOptimizer
                 Log.Sink = old;
                 checkWorker = null;
                 lastCheck = lines;
-                if (checkRow != null) { checkBar.Visible = false; checkStartBtn.Enabled = true; }
+                if (checkRow != null) { checkBar.Visible = false; checkStartBtn.Enabled = true; checkRow.PerformLayout(); }
                 UpdateCheckRow();
             };
             anim.Start();
@@ -859,7 +790,7 @@ namespace VrOptimizer
             AddNav(side, Glyph.Memory, "Память", "memory");
             if (GpuVendor.ShowNvidia) AddNav(side, Glyph.Display, "NVIDIA", "nvidia");   // у кого какая видеокарта — тот раздел и видно
             if (GpuVendor.IsAmd) AddNav(side, Glyph.Display, "AMD", "amd");
-            AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");
+            if (!Laptop.IsLaptop) AddNav(side, Glyph.Power, "Разгон и охлаждение", "oc");   // на ноутбуке это внутри раздела «Ноутбук»
             if (Laptop.IsLaptop) AddNav(side, Glyph.Laptop, "Ноутбук", "laptop");
             AddCaption(side, "Устройства");
             AddNav(side, Glyph.View, "VR", "vr");
@@ -1413,7 +1344,7 @@ namespace VrOptimizer
             AddTile("memory", Glyph.Memory, "Память", "Автозагрузка, фоновые службы, частота ОЗУ");
             if (GpuVendor.ShowNvidia) AddTile("nvidia", Glyph.Display, "NVIDIA", "Настройки драйвера и DLSS");
             if (GpuVendor.IsAmd) AddTile("amd", Glyph.Display, "AMD", "AMD Software, FSR и другие технологии");
-            AddTile("oc", Glyph.Power, "Разгон и охлаждение", "Режимы, разгон, вентиляторы");
+            if (!Laptop.IsLaptop) AddTile("oc", Glyph.Power, "Разгон и охлаждение", "Режимы, разгон, вентиляторы");
             if (Laptop.IsLaptop) AddTile("laptop", Glyph.Laptop, "Ноутбук", "Режим, батарея, частота экрана");
             AddTile("vr", Glyph.View, "VR", "Шлем, сеть и VR-программы");
             AddTile("settings", Glyph.Settings, "Настройки", "Версия " + BuildInfo.Version);   // обновления и откат — там
@@ -1466,7 +1397,7 @@ namespace VrOptimizer
             histRow = new SettingRow(Glyph.Chart, "Отчёты после игры",
                 "Сколько играл, температуры, загрузка и что мешало — после каждой игры с профилем. Хранятся последние 30.",
                 Pair(Btn("Последний отчёт", false, OpenLastGameReport), Btn("Все игры", false, ShowGameHistory)));
-            gamesRow = new SettingRow(Glyph.List, "Игры", "Ищу игры в Steam и Epic Games…", null);
+            gamesRow = new SettingRow(Glyph.List, "Игры", "Ищу игры в Steam, Epic Games и по ярлыкам…", null);
             pageTitles["profiles"] = "Профили игр";
             pages["profiles"] = ProfilesPage();
 
@@ -1525,7 +1456,7 @@ namespace VrOptimizer
             buttons.Add(modeSeg);
             modeRow = new SettingRow(Glyph.Speed, "Режим работы", "…", modeSeg);
             ocRow = new SettingRow(Glyph.Power, "Разгон видеокарты", "…",
-                Pair(Btn("Разогнать автоматически", true, StartAutoOc), Btn("Вручную…", false, StartManualTune)));
+                Pair(Btn("Разогнать автоматически", true, StartAutoOc), Btn("Вручную…", false, delegate { StartManualTune(); })));
             cpuRow = new SettingRow(Glyph.Chip, "Процессор", "…", null);
             pageTitles["oc"] = "Разгон и охлаждение";
             pages["oc"] = new Control[] {
@@ -1558,20 +1489,16 @@ namespace VrOptimizer
 
             // бета: «Проверка DLSS в игре» — видна, только если включены «Бета-функции»
             dlssBetaRow = new SettingRow(Glyph.View, "Проверка DLSS-модов в игре (бета)",
-                "Выбираешь игру — программа покажет, есть ли в ней DLSS 5 официально или только фанатские моды, какие файлы DLSS лежат в игре и какой они версии. Может включить новейшую модель DLSS через драйвер NVIDIA. Для проверки программа скачивает с GitHub только список игр с официальным DLSS 5, файлы игр не трогает. Установка мода — из папки с архивами, которую ты выбираешь сам: укажи корневую папку игры. Мод может снизить FPS и вызвать артефакты или вылеты. По обзорам и тестам техноблогеров DLSS 5 снижает FPS примерно на 30–70%: зависит от игры, разрешения и версии модели. Гарантий нет: перед установкой сохрани копию файлов игры.",
-                Pair(Btn("Выбрать игру…", false, StartDlssCheck), Btn("Установить из папки…", false, InstallDlssModFromFolder), Btn("Установить нашу сборку…", false, InstallOurDlssBuild),Btn("Где скачать RenoDx…", false, delegate { Util.OpenUrl("https://www.nexusmods.com/stalker2heartofchornobyl/mods/2533?tab=files"); }))) { Visible = BetaFeatures.On };
+                "Проверяет, есть ли в игре DLSS 5 официально или только фанатские моды, и показывает версии файлов DLSS. Список игр берётся с GitHub, файлы игр не меняются. «Установить нашу сборку» скачивает OptiScaler с GitHub и проверяет его подпись. Установка мода ничего не запускает, старые файлы сохраняются как .bak. Мод может снизить FPS и вызвать артефакты или вылеты — зависит от игры, разрешения и версии модели. Гарантий нет: перед установкой сохрани копию файлов игры.",
+                Pair(Btn("Выбрать игру…", false, StartDlssCheck), Btn("Установить нашу сборку…", false, InstallOurDlssBuild), Btn("Установить из папки…", false, InstallDlssModFromFolder))) { Visible = BetaFeatures.On };
             pageTitles["nvidia"] = "NVIDIA";
             pages["nvidia"] = new Control[] {
                 new SettingRow(Glyph.Display, "Настройки видеокарты",
                     "Электропитание, задержка, качество текстур, V-Sync и DLSS 4.5 — каждая настройка отдельно, с подсказками и готовыми профилями.",
                     Btn("Открыть настройки…", true, StartNvidia)),
-                new SettingRow(Glyph.View, "DLSS 5",
-                    (NvTech.HasDlss5 ? "Твоя видеокарта поддерживает. " : "Только для RTX 50. ") +
-                    "Нейросеть дорисовывает реалистичный свет и материалы. Включается и выключается в настройках графики игры — покажу, в каких твоих играх он есть.",
-                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowDlss5(foundGames); }); })),
-                new SettingRow(Glyph.Speed, "Технологии NVIDIA",
-                    "DLSS 4.5, генерация кадров, Smooth Motion, Reflex, RTX HDR, G-SYNC — что есть у твоей видеокарты и где включается. Ничего не меняет.",
-                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowTech(); }); })),
+                new SettingRow(Glyph.Speed, "Возможности видеокарты",
+                    "DLSS 5, DLSS 4.5, генерация кадров, Reflex, RTX HDR, G-SYNC — что есть у твоей видеокарты и где включается. Для DLSS 5 покажу, в каких твоих играх он есть. Ничего не меняет.",
+                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); NvTech.ShowTech(foundGames); }); })),
                 dlssBetaRow
             };
 
@@ -1743,8 +1670,7 @@ namespace VrOptimizer
         {
             if (foundGames == null || foundGames.Count == 0) { ShowMsg("Игры ещё не найдены — открой «Профили игр» и нажми «Найти игры заново»."); return; }
             var games = foundGames.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
-            var sel = ChoiceDialog.Show(this, "Проверка DLSS-модов в игре", "Отметь игры, которые проверить. Ничего не меняется.",
-                games.Select(g => g.Name).ToList(), games.Select(g => false).ToList(), "Проверить", "accent", "Игры не найдены", 520);
+            var sel = GamePicker.ShowMany(this, "Проверка DLSS-модов в игре", "Отметь игры, которые проверить. Ничего не меняется.", games, "Проверить", "Игры не найдены", 520);
             if (sel == null || sel.Count == 0) return;
             bool latest = false, anyDlss = false;
             Busy(delegate
@@ -1767,11 +1693,10 @@ namespace VrOptimizer
         {
             if (foundGames == null || foundGames.Count == 0) { ShowMsg("Игры ещё не найдены — открой «Профили игр» и нажми «Найти игры заново»."); return; }
             var games = foundGames.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
-            var sel = ChoiceDialog.Show(this, "Установить DLSS-мод в игру", "Выбери одну игру. Программа ничего не скачивает и не запускает — только копирует файлы, которые ты выберешь.",
-                games.Select(g => g.Name).ToList(), games.Select(g => false).ToList(), "Дальше", "accent", "Игры не найдены", 520);
-            if (sel == null || sel.Count == 0) return;
-            if (sel.Count > 1) { ShowMsg("Выбери одну игру."); return; }
-            var game = games[sel[0]];
+            int gameIndex = GamePicker.Show(this, "Установить DLSS-мод в игру", "Выбери одну игру. Программа ничего не скачивает и не запускает — только копирует файлы, которые ты выберешь.",
+                games, "Дальше", "Игры не найдены", 520);
+            if (gameIndex < 0) return;
+            var game = games[gameIndex];
             string target = DlssModInstall.FindGameFolder(game.Dir);
             if (target == null) { ShowMsg("Не нашёл главный файл игры (он кончается на Shipping.exe или лежит в Win64). Программа не знает, куда копировать мод."); return; }
             var exeNames = Directory.GetFiles(target, "*.exe").Select(f => Path.GetFileNameWithoutExtension(f)).ToArray();
@@ -1815,7 +1740,7 @@ namespace VrOptimizer
                     Log.Head(Lang.F("Установка DLSS-мода в «{0}»", game.Name));
                     Log.Ok(Lang.F("Выбран архив: {0} ({1}, RTX {2}0)", pick.Name, variant, gen));
                     foreach (var line in DlssModInstall.Copy(root, target, plan))
-                        if (line.StartsWith("ошибка", StringComparison.Ordinal)) Log.Bad(line); else Log.Ok(line);
+                        if (line.Error) Log.Bad(line.Text); else Log.Ok(line.Text);
                     Log.Info(Lang.T(variant == "RenoDx" ? "RenoDx — автор clshortfuse (Carlos Lopez Jr.), github.com/clshortfuse/renodx." : "Основа мода: OptiScaler (github.com/optiscaler/OptiScaler) и Dagherbou/OptiScaler_DLSSNR."));
                     Log.Tip(Lang.F("Проверить, что стоит, можно кнопкой «Выбрать игру…» — там же видно, какие файлы DLSS лежат в игре."));
                 });
@@ -1832,11 +1757,10 @@ namespace VrOptimizer
             if (!OurDlssBuild.Configured) { ShowMsg(Lang.F("Наша сборка пока не опубликована на GitHub. Её можно поставить из папки — кнопка «Установить из папки…».")); return; }
             if (foundGames == null || foundGames.Count == 0) { ShowMsg("Игры ещё не найдены — открой «Профили игр» и нажми «Найти игры заново»."); return; }
             var games = foundGames.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
-            var sel = ChoiceDialog.Show(this, "Установить нашу сборку DLSS", "Выбери одну игру. Программа скачает архив с GitHub, проверит его и скопирует только файлы мода.",
-                games.Select(g => g.Name).ToList(), games.Select(g => false).ToList(), "Дальше", "accent", "Игры не найдены", 520);
-            if (sel == null || sel.Count == 0) return;
-            if (sel.Count > 1) { ShowMsg("Выбери одну игру."); return; }
-            var game = games[sel[0]];
+            int gameIndex = GamePicker.Show(this, "Установить нашу сборку DLSS", "Выбери одну игру. Программа скачает архив с GitHub, проверит его и скопирует только файлы мода.",
+                games, "Дальше", "Игры не найдены", 520);
+            if (gameIndex < 0) return;
+            var game = games[gameIndex];
             string target = DlssModInstall.FindGameFolder(game.Dir);
             if (target == null) { ShowMsg("Не нашёл главный файл игры (он кончается на Shipping.exe или лежит в Win64). Программа не знает, куда копировать мод."); return; }
             var exeNames = Directory.GetFiles(target, "*.exe").Select(f => Path.GetFileNameWithoutExtension(f)).ToArray();
@@ -1878,7 +1802,7 @@ namespace VrOptimizer
                     Log.Head(Lang.F("Установка DLSS-мода в «{0}»", game.Name));
                     Log.Ok(Lang.F("Скачана сборка {0} с GitHub, SHA256 совпала", rel.Tag));
                     foreach (var line in DlssModInstall.Copy(root, target, plan))
-                        if (line.StartsWith("ошибка", StringComparison.Ordinal)) Log.Bad(line); else Log.Ok(line);
+                        if (line.Error) Log.Bad(line.Text); else Log.Ok(line.Text);
                     Log.Info(Lang.T("Основа мода: OptiScaler (github.com/optiscaler/OptiScaler) и Dagherbou/OptiScaler_DLSSNR."));
                     Log.Tip(Lang.F("Проверить, что стоит, можно кнопкой «Выбрать игру…» — там же видно, какие файлы DLSS лежат в игре."));
                 });
@@ -1946,7 +1870,7 @@ namespace VrOptimizer
             else if (foundGames != null)
                 Tile("profiles", "Игр найдено: " + foundGames.Count + " · автоматически при запуске: " + (Profiles.AutoEnabled ? "вкл" : "выкл"),
                     Profiles.AutoEnabled ? Good : Theme.TextDim);
-            else Tile("profiles", "Ищу игры в Steam и Epic…", Theme.TextDim);
+            else Tile("profiles", "Ищу игры в Steam, Epic и ярлыках…", Theme.TextDim);
         }
 
         // То, что меняется редко (читается в фоне, не чаще раза в 20 секунд): что включено, разгон, VR, версия
@@ -1994,7 +1918,7 @@ namespace VrOptimizer
                     var oc = Overclock.Read();
                     bool hasOc = oc.Ok && (Math.Abs(oc.CoreMHz) >= 1 || Math.Abs(oc.MemMHz) >= 1);
                     string mode = "Режим «" + Tuning.ModeName(Tuning.Mode) + "»";
-                    put("oc", mode + (hasOc ? string.Format(" · разгон ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц", oc.CoreMHz, oc.MemMHz) : " · без разгона"),
+                    put("oc", mode + (hasOc ?string.Format(" · разгон ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц", oc.CoreMHz, oc.MemMHz) : " · без разгона"),
                         hasOc || Tuning.Mode != "balance" ? Good : Theme.TextDim);
                 }
                 catch { }
@@ -2030,7 +1954,7 @@ namespace VrOptimizer
         {
             if (findingGames) return;
             findingGames = true;
-            gamesRow.Description = "Ищу игры в Steam и Epic Games…";
+            gamesRow.Description = "Ищу игры в Steam, Epic Games и по ярлыкам…";
             gamesRow.Invalidate();
             var t = new System.Threading.Thread(delegate ()
             {
@@ -2100,8 +2024,8 @@ namespace VrOptimizer
                 shownGames = foundGames;
             }
             gamesRow.Description = foundGames.Count == 0
-                ? "Игры не найдены. Ищу в Steam и Epic Games — если игра стоит в другом месте, профиль для неё пока не включится."
-                : "Нашёл " + foundGames.Count + " в Steam и Epic. Справа — профиль каждой игры: «Авто» — программа выбрала сама, можно поменять. «?» — советы по настройкам графики под твоё железо.";
+                ? "Игры не найдены. Ищу в Steam, Epic Games и по ярлыкам — если игра стоит в другом месте, профиль для неё пока не включится."
+                : "Нашёл " + foundGames.Count + " в Steam, Epic и ярлыках. Справа — профиль каждой игры: «Авто» — программа выбрала сама, можно поменять. «?» — советы по настройкам графики под твоё железо.";
             gamesRow.Invalidate();
             list.AddRange(gameControls);
             return list.ToArray();
@@ -2117,7 +2041,7 @@ namespace VrOptimizer
                 case "off": what = "профиль выключен — программа эту игру не трогает"; break;
                 default: what = "при запуске: повышенный приоритет, питание на максимум"; break;
             }
-            return g.Source + (g.IsVr ? " · VR" : "") + " · " + what;
+            return Lang.T(g.Source) + (g.IsVr ? " · VR" : "") + " · " + what;
         }
 
         SettingRow GameRow(GameInfo g)
@@ -2130,7 +2054,7 @@ namespace VrOptimizer
             int idx = Array.IndexOf(Profiles.ChoiceKeys, g.Profile ?? "auto");
             cb.SelectedIndex = idx < 0 ? 0 : idx;
             cb.Location = new Point(0, Math.Max(0, (panel.Height - cb.Height) / 2));
-            var play = new RoundButton { Accent = true, Text = Lang.T("Играть"), Size = new Size(Ui.Px(74), Ui.Px(34)), Location = new Point(Ui.Px(178), 0), Visible = Profiles.LaunchUrl(g) != null };
+            var play = new RoundButton { Accent = true, Text = Lang.T("Играть"), Size = new Size(Ui.Px(74), Ui.Px(34)), Location = new Point(Ui.Px(178), 0), Visible = Profiles.LaunchTarget(g) != null };
             var help = new RoundButton { Accent = false, Text = "?", Size = new Size(Ui.Px(40), Ui.Px(34)), Location = new Point(Ui.Px(260), 0) };
             panel.Controls.Add(cb);
             panel.Controls.Add(play);
@@ -2139,7 +2063,7 @@ namespace VrOptimizer
             row.Picture = Profiles.LoadIcon(g);
             play.Click += delegate
             {
-                string url = Profiles.LaunchUrl(g);
+                string url = Profiles.LaunchTarget(g);
                 if (url == null) return;
                 try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
                 catch (Exception ex) { ShowMsg(Lang.F("Не получилось запустить игру: {0}", ex.Message)); }
@@ -2298,6 +2222,29 @@ namespace VrOptimizer
         }
 
         // Быстрое (раз в 2 секунды, пока открыт раздел): температура, вентилятор, мощность
+        // Ноутбук: вместо разгона — температура видеокарты, обороты вентилятора, мощность и текущий режим
+        void RefreshLaptopCooling()
+        {
+            if (lapCoolRow == null) return;
+            if (!GpuVendor.ShowNvidia)
+            {
+                // у AMD и Intel цифры видеокарты здесь не читаем — они на странице «Датчики»
+                lapCoolRow.Description = "Температуры и обороты — на странице «Датчики».";
+                lapCoolRow.Invalidate();
+                return;
+            }
+            double temp = Nvml.TempC();
+            int fan = Nvml.FanPct();
+            int cur = 0, mn, mx, df;
+            bool hasPower = Nvml.PowerInfo(out cur, out mn, out mx, out df);
+            lapCoolRow.Description = Lang.F("Сейчас: видеокарта {0} °C, вентилятор {1} %, до {2} Вт, режим «{3}».",
+                double.IsNaN(temp) ? "—" : temp.ToString("0"),
+                fan >= 0 ? fan.ToString() : "—",
+                hasPower ? cur.ToString() : "—",
+                Laptop.ModeName(Laptop.Mode ?? "balance"));   // null в Laptop.Mode означает «Баланс» (так сохраняем по умолчанию)
+            lapCoolRow.Invalidate();
+        }
+
         void RefreshTuneLive()
         {
             modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode);
@@ -2422,16 +2369,20 @@ namespace VrOptimizer
             RefreshTuneSlow();
         }
 
-        void StartManualTune()
+        void StartManualTune(bool laptop = false)
         {
-            if (!TuneAllowed()) { modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode); return; }
+            if (!laptop && !TuneAllowed()) { modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode); return; }
             GpuOcInfo oc = null;
-            Busy(delegate { oc = Overclock.Read(); });
+            if (!laptop) Busy(delegate { oc = Overclock.Read(); });
             TuneDialog d = null;
             try
             {
-                d = new TuneDialog(oc, OcPresets.For(Nvml.Name), Nvml.Name);
-                if (d.ShowDialog(this) != DialogResult.OK) { modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode); return; }
+                d = new TuneDialog(oc, OcPresets.For(Nvml.Name), Nvml.Name, laptop);
+                if (d.ShowDialog(this) != DialogResult.OK)
+                {
+                    if (laptop) RefreshLaptop(); else modeSeg.Selected = Array.IndexOf(Tuning.Modes, Tuning.Mode);
+                    return;
+                }
                 int core = d.Core, mem = d.Mem;
                 bool ocChanged = oc != null && oc.Ok && (Math.Abs(oc.CoreMHz - core) >= 1 || Math.Abs(oc.MemMHz - mem) >= 1);
                 Tuning.ManPowerW = d.PowerW; Tuning.ManFan = d.Fan; Tuning.ManFanPct = d.FanPct; Tuning.ManCpu = d.Cpu; Tuning.ManCpuMHz = d.CpuMHz;
@@ -2467,7 +2418,7 @@ namespace VrOptimizer
 
         // ---------- «Ноутбук»
         Timer lapTimer;
-        SettingRow lapInfoRow, lapModeRow, lapChargeRow, lapHzRow;
+        SettingRow lapInfoRow, lapModeRow, lapChargeRow, lapHzRow, lapCoolRow;
         Segmented lapModeSeg, lapChargeSeg, lapHzSeg;
         int lapLowHz, lapMaxHz;
 
@@ -2477,7 +2428,7 @@ namespace VrOptimizer
             Laptop.Load();
             lapInfoRow = new SettingRow(Glyph.Laptop, Laptop.Title, "…", null);
 
-            lapModeSeg = new Segmented(Laptop.ModeNames);
+            lapModeSeg = new Segmented(Laptop.ModeNamesFor);
             lapModeSeg.ItemClicked += delegate { OnLaptopMode(lapModeSeg.Clicked); };
             buttons.Add(lapModeSeg);
             lapModeRow = new SettingRow(Glyph.Speed, "Режим ноутбука", Laptop.ModeHint(), lapModeSeg);
@@ -2524,6 +2475,18 @@ namespace VrOptimizer
                     "Бывает, что игра запускается на встроенной графике — FPS в разы ниже. Найденные игры и VR-программы будут всегда на " + (Laptop.DiscreteName() ?? "дискретной видеокарте") + ".",
                     Btn("Включить", true, StartLaptopGpu)));
 
+            // Разгон и охлаждение — теперь здесь, в разделе «Ноутбук»: температура и вентилятор сейчас, пределы разгона, объяснение
+            // Охлаждение есть у любого ноутбука; цифры видеокарты показываем только у NVIDIA, у AMD и Intel — ссылка на датчики
+            lapCoolRow = new SettingRow(Glyph.Speed, "Охлаждение сейчас", "…", Btn("Открыть датчики", false, OpenSensorsWindow));
+            rows.Add(lapCoolRow);
+            // Пределы разгона читает драйвер NVIDIA; у AMD и Intel этой строки нет
+            if (GpuVendor.ShowNvidia)
+                rows.Add(new SettingRow(Glyph.Info, "Сколько можно разогнать",
+                    "Пределы драйвера, запас по мощности и температуре. Ничего не меняет.",
+                    Btn("Показать", false, delegate { Busy(delegate { ClearOut(); Overclock.ShowStatus(); }); })));
+            // Общее для любого ноутбука: ни видеокарту, ни процессор программа не разгоняет
+            rows.Add(new SettingRow(Glyph.Power, "Разгон на ноутбуке",
+                "Программа не разгоняет видеокарту и процессор ноутбука: производитель ограничивает разгон, а перегрев быстро съедает батарею и железо. Пределы задаёт режим ноутбука.", null));
             rows.Add(new SettingRow(Glyph.History, "Вернуть как было",
                 "Режим «Баланс», заряд до 100 %, частота экрана — максимум, «Авто» выключено.", Btn("Вернуть", false, StartLaptopReset)));
             pageTitles["laptop"] = "Ноутбук";
@@ -2534,10 +2497,11 @@ namespace VrOptimizer
         {
             if (lapInfoRow == null) return;
             string via = Laptop.ModeVia == "asus" ? "режимы — через прошивку ASUS (как в G-Helper)"
-                       : Laptop.ModeVia == "lenovo" ? "режимы — через прошивку Lenovo (как Fn+Q)"
+                       : Laptop.ModeVia == "lenovo" ? "режимы — через прошивку Lenovo"
                        : "режимы — через режим питания Windows";
             lapInfoRow.Description = Laptop.BatteryText() + " · Windows Power Mode: " + WinPowerMode.CurrentName() + " · " + via;
             lapModeSeg.Selected = Laptop.CurrentModeIndex();
+            RefreshLaptopCooling();
             if (lapChargeSeg != null)
             {
                 int lim = Laptop.ChargeLimit > 0 ? Laptop.ChargeLimit : 100;
@@ -2556,18 +2520,20 @@ namespace VrOptimizer
         void OnLaptopMode(int i)
         {
             if (i < 0) return;
-            string key = Laptop.ModeKeys[i];
+            string key = Laptop.ModeKeysFor[i];
             Busy(delegate
             {
                 ClearOut();
-                Log.Head("Режим ноутбука «" + Laptop.ModeNames[i] + "»");
+                Log.Head("Режим ноутбука «" + Laptop.ModeNamesFor[i] + "»");
                 string err = noSideEffects ? null : Laptop.ApplyMode(key, true);
                 if (err != null) { Log.Warn("Не получилось: " + err + "."); return; }
                 if (Laptop.ModeVia == "windows") Log.Ok("Windows Power Mode: " + WinPowerMode.Names[i == 0 ? 0 : i == 2 ? 2 : 1] + ".");
-                else Log.Ok("Режим " + Laptop.VendorName + ": «" + Laptop.ModeNames[i] + "». Windows Power Mode — вместе с ним.");
+                else Log.Ok("Режим " + Laptop.VendorName + ": «" + Laptop.ModeNamesFor[i] + "». Windows Power Mode — вместе с ним.");
                 if (Laptop.ModeVia == "asus") Log.Tip("Если открыт Armoury Crate, он может вернуть свой режим — тогда выбери режим ещё раз или закрой Armoury Crate.");
             });
             RefreshLaptop();
+            // «Вручную»: сразу окно своих настроек (процессор); режим ноутбука уже включён
+            if (key == "manual" && !noSideEffects) StartManualTune(true);
         }
 
         void OnChargeLimit(int i)
@@ -2777,12 +2743,12 @@ namespace VrOptimizer
         void StartGamePrep()
         {
             var apps = Info.GetHeavyApps(true, 0).Where(a => !Info.ProtectedNames.Contains(a.Name, StringComparer.OrdinalIgnoreCase)).ToList();
-            var labels = apps.Select(a => a.Title + "   ·   " + Util.FormatSize(a.MB)).ToList();
-            var sel = ChoiceDialog.Show(this, "Подготовка к игре",
+            var items = apps.Select(a => new PickItem(a.Title, Util.FormatSize(a.MB), Glyph.Apps, false)).ToList();
+            var sel = GamePicker.ShowItems(this, "Подготовка к игре",
                 "Отметь программы, которые можно закрыть на время игры — они освободят память и процессор.\n" +
                 "Они закроются как по крестику, так что несохранённое лучше сохранить заранее.\n" +
                 "Даже если ничего не отмечать, VR-программы получат высокий приоритет.",
-                labels, null, "Закрыть отмеченные и ускорить VR", "accent", "Открытых программ нет — закрывать нечего", 640);
+                items, "Закрыть отмеченные и ускорить VR", "accent", "Открытых программ нет — закрывать нечего", 640, true);
             if (sel == null) return;
             var chosen = sel.Select(i => apps[i]).ToList();
             Busy(delegate { ClearOut(); Actions.GamePrep(chosen); });
@@ -2794,14 +2760,13 @@ namespace VrOptimizer
             Busy(delegate { items = Memory.GetItems(); });
             if (items == null) return;
             if (items.Count == 0) { ShowMsg("Лишнего в автозагрузке и фоновых службах не нашлось — уже чисто."); return; }
-            var labels = items.Select(it => (it.Rec ? "★   " : "      ") + it.Title + "   ·   " + (it.MB > 0 ? Util.FormatSize(it.MB) : "сейчас не запущено")).ToList();
-            var checks = items.Select(it => it.Rec).ToList();
-            var sel = ChoiceDialog.Show(this, "Освободить память",
+            var pick = items.Select(it => new PickItem((it.Rec ? "★ " : "") + it.Title, it.MB > 0 ? Util.FormatSize(it.MB) : "сейчас не запущено", Glyph.Memory, it.Rec)).ToList();
+            var sel = GamePicker.ShowItems(this, "Освободить память",
                 "Это программы и службы, которые сами запускаются вместе с Windows и сидят в оперативной памяти.\n" +
                 "★ — рекомендую выключить: для игр и VR не нужно, галочки уже стоят. Без звёздочки — по желанию.\n" +
                 "Выключение — не навсегда: программы не удаляются (кроме Copilot), их просто убирают из автозапуска.\n" +
                 "Любой пункт возвращается в «Настройках» → «Вернуть как было».",
-                labels, checks, "Выключить отмеченное", "accent", "Пусто", 900);
+                pick, "Выключить отмеченное", "accent", "Пусто", 900, false);
             if (sel == null) return;
             if (sel.Count == 0) { ShowMsg("Ничего не отмечено — ничего не меняю."); return; }
             var chosen = sel.Select(i => items[i]).ToList();
@@ -2833,11 +2798,11 @@ namespace VrOptimizer
             if (groups.Count == 0) { ShowMsg("Возвращать нечего — программа ещё ничего не меняла (или всё уже возвращено)."); return; }
             // Права администратора нужны только там, где Windows без них не даст вернуть (см. Backup.GroupNeedsAdmin)
             bool admin = Util.IsAdmin();
-            var titles = groups.Select(g => b.GroupTitle(g) + (!admin && b.GroupNeedsAdmin(g) ? "   ·   " + Lang.T("нужны права администратора") : "")).ToList();
-            var sel = ChoiceDialog.Show(this, "Вернуть как было",
+            var pick = groups.Select(g => new PickItem(b.GroupTitle(g), !admin && b.GroupNeedsAdmin(g) ? "нужны права администратора" : "", Glyph.Restart, true)).ToList();
+            var sel = GamePicker.ShowItems(this, "Вернуть как было",
                 "Отметь, что вернуть как было до оптимизации. Неотмеченное останется как сейчас — его можно вернуть потом." +
                 (admin ? "" : "\n\nПункты с пометкой «нужны права администратора» без них Windows не вернёт. Остальное вернётся сразу."),
-                titles, groups.Select(g => true).ToList(), "Вернуть отмеченное", "accent", "Пусто", 700);
+                pick, "Вернуть отмеченное", "accent", "Пусто", 700, false);
             if (sel == null) return;
             if (sel.Count == 0) { ShowMsg("Ничего не отмечено — ничего не меняю."); return; }
             var chosen = sel.Select(i => groups[i]).ToList();
@@ -2969,8 +2934,7 @@ namespace VrOptimizer
             sb.AppendLine("--- OC STATUS ---"); sb.Append(capture(Overclock.ShowStatus));
             sb.AppendLine("--- PROFILE ADVICE ---"); sb.Append(capture(Profiles.ShowAdvice));
             sb.AppendLine("--- AMD GUIDE (" + AmdGpu.Name + ", gen " + AmdGpu.Gen + ") ---"); sb.Append(capture(AmdGpu.ShowSettings)); sb.Append(capture(AmdGpu.ShowTech));
-            sb.AppendLine("--- NVIDIA TECH (" + NvTech.Name + ", gen " + NvTech.Generation(NvTech.Name) + ") ---"); sb.Append(capture(NvTech.ShowTech));
-            sb.AppendLine("--- DLSS 5 ---"); sb.Append(capture(delegate { NvTech.ShowDlss5(games); }));
+            sb.AppendLine("--- NVIDIA TECH (" + NvTech.Name + ", gen " + NvTech.Generation(NvTech.Name) + ") ---"); sb.Append(capture(delegate { NvTech.ShowTech(games); }));
             sb.AppendLine("--- REAL BACKUP (read-only) ---");
             var bk = Backup.Load();
             foreach (var g in bk.Groups()) sb.AppendLine(g + " = " + bk.GroupTitle(g));
@@ -3110,9 +3074,6 @@ namespace VrOptimizer
                         Util.Wait(2.5);
                         Application.DoEvents();
                         Snap(sensorsWin, Path.Combine(dir, "sensors-window-card.png"));
-                        sensorsWin.ShowTabForTest(2);   // «Расширенно»
-                        Application.DoEvents();
-                        Snap(sensorsWin, Path.Combine(dir, "sensors-window-adv.png"));
                         sensorsWin.ShowTabForTest(1);   // обратно на «Датчики», чтобы проверка не запомнила вкладку
                         sensorsWin.Close();
                     }
@@ -3174,6 +3135,16 @@ namespace VrOptimizer
                 Application.DoEvents();
                 Snap(td, Path.Combine(dir, "tune-dialog-min-cpu.png"));
                 td.Close();
+            }
+            // окно «Вручную» на ноутбуке: только процессор, без вентиляторов и разгона видеокарты
+            using (var tl = new TuneDialog(null, OcPresets.For(Nvml.Name), Nvml.Name, true))
+            {
+                tl.StartPosition = FormStartPosition.Manual;
+                tl.Location = new Point(-30000, -30000);
+                tl.Show();
+                Application.DoEvents();
+                Snap(tl, Path.Combine(dir, "tune-dialog-laptop.png"));
+                tl.Close();
             }
             var pre = OcPresets.For(Nvml.Name);
             using (var bd = new ButtonsDialog("Разогнать автоматически", "RTX 5070 — по отзывам владельцев обычно держат " + pre.Typical + ".\n\n•  «Выше среднего» — …\n•  «Осторожно» — …\n\nНапряжение не меняется.",
@@ -3258,6 +3229,58 @@ namespace VrOptimizer
                 Application.DoEvents();
                 Snap(pd, Path.Combine(dir, "privacy-dialog.png"));
                 pd.Close();
+            }
+            // выбор игры для DLSS-мода (стиль «Твои игры»): список подставной, настоящие игры не нужны
+            var demoGames = new List<GameInfo>
+            {
+                new GameInfo { Name = "Half-Life: Alyx", Dir = "", Source = "Steam", IsVr = true, Kind = "vr", Profile = "auto" },
+                new GameInfo { Name = "Marvel's Spider-Man 2", Dir = "", Source = "Steam", Kind = "fps", Profile = "auto" },
+                new GameInfo { Name = "S.T.A.L.K.E.R. 2: Heart of Chornobyl", Dir = "", Source = "Epic", Kind = "quality", Profile = "auto" },
+                new GameInfo { Name = "Zenless Zone Zero", Dir = "", Source = "Steam", Kind = "fps", Profile = "auto" }
+            };
+            Func<int> pickChosen;
+            using (var gp = GamePicker.Build("Установить нашу сборку DLSS", "Выбери одну игру. Программа скачает архив с GitHub, проверит его и скопирует только файлы мода.", demoGames, "Дальше", "Игры не найдены", 520, out pickChosen))
+            {
+                gp.StartPosition = FormStartPosition.Manual;
+                gp.Location = new Point(-30000, -30000);
+                gp.Show();
+                Application.DoEvents();
+                Snap(gp, Path.Combine(dir, "game-picker.png"));
+                GamePicker.SelectForTest(gp, 1);
+                Application.DoEvents();
+                Snap(gp, Path.Combine(dir, "game-picker-selected.png"));
+                gp.Close();
+            }
+            // проверка DLSS-модов: квадратики, две игры отмечены
+            Func<List<int>> checkChosen;
+            using (var cp = GamePicker.BuildMany("Проверка DLSS-модов в игре", "Отметь игры, которые проверить. Ничего не меняется.", demoGames, "Проверить", "Игры не найдены", 520, out checkChosen))
+            {
+                cp.StartPosition = FormStartPosition.Manual;
+                cp.Location = new Point(-30000, -30000);
+                cp.Show();
+                Application.DoEvents();
+                GamePicker.SelectForTest(cp, 0);
+                GamePicker.SelectForTest(cp, 2);
+                Application.DoEvents();
+                Snap(cp, Path.Combine(dir, "game-picker-check.png"));
+                cp.Close();
+            }
+            // окно с карточками для любых пунктов (как «Вернуть как было»): у одного пункта есть пояснение
+            var shotItems = new List<PickItem>
+            {
+                new PickItem("Энергосхема Windows", "", Glyph.Restart, true),
+                new PickItem("Автозапуск программ", "нужны права администратора", Glyph.Restart, true),
+                new PickItem("Настройки NVIDIA", "", Glyph.Restart, false)
+            };
+            Func<List<int>> itemsChosen;
+            using (var ip = GamePicker.BuildItems("Вернуть как было", "Отметь, что вернуть как было до оптимизации. Неотмеченное останется как сейчас.", shotItems, "Вернуть отмеченное", "accent", "Пусто", 700, false, out itemsChosen))
+            {
+                ip.StartPosition = FormStartPosition.Manual;
+                ip.Location = new Point(-30000, -30000);
+                ip.Show();
+                Application.DoEvents();
+                Snap(ip, Path.Combine(dir, "game-picker-items.png"));
+                ip.Close();
             }
             using (var sp = new UpdateSplash(0))
             {

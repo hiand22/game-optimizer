@@ -111,7 +111,12 @@ namespace VrOptimizer
             if (!double.IsNaN(g.VramTotalMB)) gr.Info("Видеопамять всего", SensorFmt.Num(g.VramTotalMB / 1024, 1, "ГБ"));
             if (nv)
             {
+                if (!double.IsNaN(g.MaxCoreMHz)) gr.Info("Макс. частота ядра", SensorFmt.Num(g.MaxCoreMHz, 0, "МГц"));
+                if (!double.IsNaN(g.MaxMemMHz)) gr.Info("Макс. частота памяти", SensorFmt.Num(g.MaxMemMHz, 0, "МГц"));
                 if (!double.IsNaN(g.PowerLimitW)) gr.Info("Лимит мощности", SensorFmt.Num(g.PowerLimitW, 0, "Вт"));
+                // диапазон, в котором можно двигать лимит мощности (драйвер отдаёт его для карты целиком)
+                if (!double.IsNaN(g.PowerMinW) && !double.IsNaN(g.PowerMaxW) && !double.IsNaN(g.PowerDefaultW))
+                    gr.Info("Диапазон мощности", Lang.F("{0}–{1} Вт, по умолчанию {2} Вт", SensorFmt.Num(g.PowerMinW, 0, ""), SensorFmt.Num(g.PowerMaxW, 0, ""), SensorFmt.Num(g.PowerDefaultW, 0, "")));
                 string mode = g.PState + (double.IsNaN(g.PcieGen) ? "" : string.Format(" · PCIe {0:0}.0 x{1:0}", g.PcieGen, g.PcieWidth));
                 gr.Info("Режим", mode.Trim());
                 gr.Info("Снижение частоты", g.Throttle.Count > 0 ? string.Join(", ", g.Throttle) : "нет");
@@ -185,6 +190,18 @@ namespace VrOptimizer
             BackColor = Theme.Card;
         }
 
+        // Стиль Windows 11 (только в отдельном окне «Датчики»): каждая группа — своя скруглённая карточка на сером фоне.
+        // На главной странице «Датчики» остаётся прежний вид.
+        bool cards;
+        public bool Cards
+        {
+            get { return cards; }
+            set { cards = value; BackColor = value ? Theme.Bg : Theme.Card; Invalidate(); }
+        }
+        int Side { get { return cards ? Ui.Px(12) : 0; } }      // поля между карточками и краем окна
+        int Pad { get { return Side + Ui.Px(18); } }            // отступ текста от края (внутри карточки — от её края)
+        DateTime since = DateTime.Now;                           // с какого времени идут минимум и максимум
+
         int HeadTop { get { return Ui.Px(48); } }
         int ColH { get { return Ui.Px(22); } }
         int RowsTop { get { return HeadTop + ColH + Ui.Px(8); } }
@@ -204,21 +221,28 @@ namespace VrOptimizer
             return n;
         }
 
+        // Высота одной группы: заголовок, строки и плитки ядер (в карточке — с отступами сверху и снизу)
+        int GroupHeight(SensorGroup g, int width)
+        {
+            int h = GroupH + (cards ? Ui.Px(4) : 0);
+            int k = 0;
+            while (k < g.Items.Count)
+            {
+                if (IsCore(g.Items[k])) { int n = CoreRun(g.Items, k); h += CoreRows(n, width) * (CardH + CardGap); k += n; }
+                else { h += RowH; k++; }
+            }
+            return cards ? h + Ui.Px(8) : h;
+        }
+
         public int HeightFor(int width)
         {
             int h = RowsTop;
             foreach (var g in groups)
             {
                 if (g.Items.Count == 0) continue;
-                h += GroupH;
-                int k = 0;
-                while (k < g.Items.Count)
-                {
-                    if (IsCore(g.Items[k])) { int n = CoreRun(g.Items, k); h += CoreRows(n, width) * (CardH + CardGap); k += n; }
-                    else { h += RowH; k++; }
-                }
+                h += GroupHeight(g, width) + (cards ? Ui.Px(10) : 0);
             }
-            return h + Ui.Px(14);
+            return h + (cards ? Side + Ui.Px(8) : Ui.Px(14));
         }
 
         // record: писать замер в минимум, максимум и график (до первого замера памяти — нет)
@@ -240,6 +264,7 @@ namespace VrOptimizer
         public void ResetMinMax()
         {
             foreach (var st in stats.Values) st.ResetMinMax();
+            since = DateTime.Now;
             Invalidate();
         }
 
@@ -247,10 +272,10 @@ namespace VrOptimizer
         // Окно может быть самым узким (880 px — минимум программы): тогда график прячется, числа сжимаются, название остаётся.
         internal class Cols { public int NameX, NameW, GraphX, GraphW, NumW; public int[] NumX = new int[4]; }
 
-        internal static Cols MakeCols(int width)
+        internal static Cols MakeCols(int width, int margin = 0)
         {
             var c = new Cols();
-            int pad = Ui.Px(18), gap = Ui.Px(8), nameMin = Ui.Px(150);
+            int pad = margin + Ui.Px(18), gap = Ui.Px(8), nameMin = Ui.Px(150);
             int avail = Math.Max(0, width - pad * 2);
             c.GraphW = avail >= Ui.Px(620) ? Ui.Px(130) : 0;
             int gaps = gap * (c.GraphW > 0 ? 5 : 4);
@@ -277,34 +302,66 @@ namespace VrOptimizer
         {
             base.OnLayout(e);
             if (Action == null) return;
-            Action.SetBounds(Width - Ui.Px(18) - Action.Width, Ui.Px(12), Action.Width, Action.Height);
+            Action.SetBounds(Width - Pad - Action.Width, Ui.Px(12), Action.Width, Action.Height);
+        }
+
+        // Карточка группы в стиле Windows 11: скруглённые углы и тонкая рамка
+        void DrawCard(Graphics g, Rectangle r)
+        {
+            var mode = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var p = Theme.Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f), Ui.Px(8)))
+            {
+                using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+                using (var pen = new Pen(Theme.Stroke)) g.DrawPath(pen, p);
+            }
+            g.SmoothingMode = mode;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
-            int pad = Ui.Px(18);
-            TextRenderer.DrawText(g, Glyph.Chart, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, Lang.T("Датчики"), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
+            int pad = Pad;
+            Color surface = cards ? Theme.Bg : Theme.Card;   // фон, на котором стоят заголовки
+            if (cards) g.Clear(Theme.Bg);
+            else Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
+            TextRenderer.DrawText(g, Glyph.Chart, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, surface, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, Lang.T("Датчики"), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, surface, TextWrap.Flags);
+            if (cards)
+            {
+                // подпись справа от заголовка: с какого времени считаются минимум и максимум (место — до кнопки «Сбросить»)
+                int tx = pad + Ui.Px(34) + TextRenderer.MeasureText(Lang.T("Датчики"), Theme.Semibold).Width + Ui.Px(14);
+                int right = Width - pad - (Action != null ? Action.Width + Ui.Px(12) : 0);
+                if (right > tx + Ui.Px(40))
+                    TextRenderer.DrawText(g, Lang.F("Минимум и максимум — с {0}. Обновляется каждую секунду.", since.ToString("HH:mm:ss")), Theme.Small,
+                        new Rectangle(tx, Ui.Px(18), right - tx, Ui.Px(22)), Theme.TextDim, surface,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextWrap.Flags);
+            }
 
-            var c = MakeCols(Width);
+            var c = MakeCols(Width, Side);
             var head = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextWrap.Flags;
-            TextRenderer.DrawText(g, Lang.T("Датчик"), Theme.Small, new Rectangle(c.NameX + Ui.Px(8), HeadTop, c.NameW, ColH), Theme.TextDim, Theme.Card, head | TextFormatFlags.Left);
+            TextRenderer.DrawText(g, Lang.T("Датчик"), Theme.Small, new Rectangle(c.NameX + Ui.Px(8), HeadTop, c.NameW, ColH), Theme.TextDim, surface, head | TextFormatFlags.Left);
             string[] heads = { "Сейчас", "Минимум", "Максимум", "Среднее" };
             for (int i = 0; i < heads.Length; i++)
-                TextRenderer.DrawText(g, Lang.T(heads[i]), Theme.Small, new Rectangle(c.NumX[i], HeadTop, c.NumW - Ui.Px(8), ColH), Theme.TextDim, Theme.Card, head | TextFormatFlags.Right);
+                TextRenderer.DrawText(g, Lang.T(heads[i]), Theme.Small, new Rectangle(c.NumX[i], HeadTop, c.NumW - Ui.Px(8), ColH), Theme.TextDim, surface, head | TextFormatFlags.Right);
             if (c.GraphW > 0)
-                TextRenderer.DrawText(g, Lang.T("За минуту"), Theme.Small, new Rectangle(c.GraphX, HeadTop, c.GraphW, ColH), Theme.TextDim, Theme.Card, head | TextFormatFlags.Right);
-            using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255))) g.DrawLine(pen, pad, RowsTop - Ui.Px(3), Width - pad, RowsTop - Ui.Px(3));
+                TextRenderer.DrawText(g, Lang.T("За минуту"), Theme.Small, new Rectangle(c.GraphX, HeadTop, c.GraphW, ColH), Theme.TextDim, surface, head | TextFormatFlags.Right);
+            if (!cards)
+                using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255))) g.DrawLine(pen, pad, RowsTop - Ui.Px(3), Width - pad, RowsTop - Ui.Px(3));
 
             int y = RowsTop;
             foreach (var grp in groups)
             {
                 if (grp.Items.Count == 0) continue;
-                TextRenderer.DrawText(g, Lang.T(grp.Title), Theme.Semibold, new Rectangle(c.NameX, y, Width - pad * 2, GroupH), Theme.Accent, Theme.Card,
+                if (cards)
+                {
+                    y += Ui.Px(10);
+                    DrawCard(g, new Rectangle(Side, y, Width - Side * 2, GroupHeight(grp, Width)));
+                }
+                int inset = cards ? Ui.Px(4) : 0;
+                TextRenderer.DrawText(g, Lang.T(grp.Title), Theme.Semibold, new Rectangle(c.NameX, y + inset, Width - pad * 2, GroupH), Theme.Accent, Theme.Card,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextWrap.Flags);
-                y += GroupH;
+                y += GroupH + inset;
                 int k = 0;
                 while (k < grp.Items.Count)
                 {
@@ -317,17 +374,21 @@ namespace VrOptimizer
                     else
                     {
                         DrawItem(g, c, grp.Items[k], y);
+                        // тонкая линия между строками внутри карточки (после последней строки и перед плитками ядер — нет)
+                        if (cards && k + 1 < grp.Items.Count && !IsCore(grp.Items[k + 1]))
+                            using (var pen = new Pen(Color.FromArgb(22, 255, 255, 255))) g.DrawLine(pen, c.NameX, y + RowH - 1, Width - pad, y + RowH - 1);
                         y += RowH;
                         k++;
                     }
                 }
+                if (cards) y += Ui.Px(8);
             }
         }
 
         // Карточки ядер подряд: сетка, как на фото
         int DrawCores(Graphics g, List<Sensor> items, int from, int n, int y)
         {
-            int cols = CoreCols(Width), pad = Ui.Px(18), gap = Ui.Px(8);
+            int cols = CoreCols(Width), pad = Pad, gap = Ui.Px(8);
             int cardW = (Width - pad * 2 - gap * (cols - 1)) / cols;
             for (int i = 0; i < n; i++)
                 DrawCore(g, items[from + i], new Rectangle(pad + (i % cols) * (cardW + gap), y + (i / cols) * (CardH + CardGap), cardW, CardH));

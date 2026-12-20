@@ -174,22 +174,16 @@ namespace VrOptimizer
             return list;
         }
 
-        // Вкладка «Расширенно»
+        // Дополнение к карточке: лимит мощности. Версия BIOS и объём памяти уже есть в «Видеокарте», их не повторяем
         public static List<InfoGroup> AdvancedPage(GpuCardData d)
         {
             var list = new List<InfoGroup>();
-            var bios = new InfoGroup("BIOS");
-            bios.Add(Lang.T("Версия"), d.Vbios);
-            list.Add(bios);
             var power = new InfoGroup(Lang.T("Лимит мощности"));
             power.Add(Lang.T("Минимум"), Wt(d.PowerMin));
             power.Add(Lang.T("По умолчанию"), Wt(d.PowerDefault));
             power.Add(Lang.T("Максимум"), Wt(d.PowerMax));
             power.Add(Lang.T("Диапазон регулировки"), AdjustText(d.PowerMin, d.PowerDefault, d.PowerMax));
             list.Add(power);
-            var mem = new InfoGroup(Lang.T("Видеопамять"));
-            mem.Add(Lang.T("Всего"), Mb(d.VramMB));
-            list.Add(mem);
             return list;
         }
     }

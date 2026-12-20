@@ -5,17 +5,17 @@ using System.Windows.Forms;
 
 namespace VrOptimizer
 {
-    // Окно «Датчики», как GPU-Z: три вкладки — «Видеокарта» (что это за карта), «Датчики» (живые цифры),
-    // «Расширенно» (BIOS и лимит мощности), внизу — «Поверх всех окон» и «Закрыть».
+    // Окно «Датчики», как GPU-Z: две вкладки — «Датчики» (живые цифры) и «Видеокарта» (что это за карта,
+    // вместе с BIOS и лимитом мощности), внизу — «Поверх всех окон» и «Закрыть».
     // Сбор показателей идёт только на вкладке «Датчики» (SysMonitor.Acquire / Release): на других вкладках ничего не опрашивается.
     class SensorsWindow : Form
     {
-        const int TabCard = 0, TabSensors = 1, TabAdvanced = 2;
+        const int TabCard = 0, TabSensors = 1;
         readonly Func<int> cores;
         readonly Segmented tabs;
-        readonly Panel body, sensorScroll, cardScroll, advScroll;
+        readonly Panel body, sensorScroll, cardScroll;
         readonly SensorTable table;
-        readonly InfoTable cardTable, advTable;
+        readonly InfoTable cardTable;
         readonly Label loading;
         readonly System.Windows.Forms.Timer timer;
         readonly ToggleSwitch topSwitch;
@@ -37,7 +37,7 @@ namespace VrOptimizer
 
             // Шапка: вкладки
             var head = new Panel { Dock = DockStyle.Top, Height = Ui.Px(50), BackColor = Theme.Bg };
-            tabs = new Segmented(new[] { "Видеокарта", "Датчики", "Расширенно" });
+            tabs = new Segmented(new[] { "Видеокарта", "Датчики" });
             tabs.Location = new Point(Ui.Px(12), Ui.Px(8));
             tabs.ItemClicked += delegate { ShowTab(tabs.Clicked); };
             head.Controls.Add(tabs);
@@ -70,7 +70,7 @@ namespace VrOptimizer
 
             sensorScroll = new Panel { AutoScroll = true, BackColor = Theme.Bg };
             Native.DarkControl(sensorScroll);   // тёмная полоса прокрутки, как в остальной программе
-            table = new SensorTable();
+            table = new SensorTable { Cards = true };   // стиль Windows 11: карточки групп
             resetBtn = new RoundButton { Text = Lang.T("Сбросить"), Height = Ui.Px(34), Accent = false };
             resetBtn.FitWidth(130);
             resetBtn.Click += delegate { SysMonitor.ResetPeaks(); table.ResetMinMax(); Feed(); };
@@ -87,15 +87,8 @@ namespace VrOptimizer
             cardScroll.Controls.Add(loading);
             cardScroll.Resize += delegate { RelayoutInfo(); };
 
-            advScroll = new Panel { AutoScroll = true, BackColor = Theme.Bg };
-            Native.DarkControl(advScroll);
-            advTable = new InfoTable();
-            advScroll.Controls.Add(advTable);
-            advScroll.Resize += delegate { RelayoutInfo(); };
-
             body.Controls.Add(sensorScroll);
             body.Controls.Add(cardScroll);
-            body.Controls.Add(advScroll);
             body.Resize += delegate { LayoutPages(); };
 
             Controls.Add(body);
@@ -116,10 +109,10 @@ namespace VrOptimizer
             return int.TryParse(s ?? "", out v) ? v : def;
         }
 
-        // Все три вкладки занимают всё место под шапкой
+        // Обе вкладки занимают всё место под шапкой
         void LayoutPages()
         {
-            foreach (var p in new[] { sensorScroll, cardScroll, advScroll })
+            foreach (var p in new[] { sensorScroll, cardScroll })
                 p.SetBounds(0, 0, body.ClientSize.Width, body.ClientSize.Height);
         }
 
@@ -133,7 +126,6 @@ namespace VrOptimizer
         {
             int w = Math.Max(200, cardScroll.ClientSize.Width);
             cardTable.SetBounds(0, 0, w, cardTable.HeightFor(w));
-            advTable.SetBounds(0, 0, w, advTable.HeightFor(w));
         }
 
         void Feed()
@@ -215,13 +207,11 @@ namespace VrOptimizer
             {
                 sensorScroll.AutoScrollPosition = Point.Empty;
                 cardScroll.AutoScrollPosition = Point.Empty;
-                advScroll.AutoScrollPosition = Point.Empty;
             }
             sensorScroll.Visible = i == TabSensors;
             cardScroll.Visible = i == TabCard;
-            advScroll.Visible = i == TabAdvanced;
             // новая вкладка плавно встаёт на место (при повторном нажатии той же вкладки — без анимации)
-            if (changed) Slide.In(i == TabSensors ? (Control)table : i == TabCard ? cardTable : advTable, Ui.Px(24), 180);
+            if (changed) Slide.In(i == TabSensors ? (Control)table : cardTable, Ui.Px(24), 180);
             SetSampling(i == TabSensors || (log != null && log.Active));
             if (i == TabSensors) Feed();
             else LoadCardData();
@@ -253,8 +243,10 @@ namespace VrOptimizer
 
         void ApplyCardData(GpuCardData d)
         {
-            cardTable.Groups = GpuCard.CardPage(d);
-            advTable.Groups = GpuCard.AdvancedPage(d);
+            // «Расширенно» больше не отдельная вкладка: BIOS и лимит мощности идут сразу после карты
+            var all = GpuCard.CardPage(d);
+            all.AddRange(GpuCard.AdvancedPage(d));
+            cardTable.Groups = all;
             loading.Visible = false;
             RelayoutInfo();
         }
@@ -263,7 +255,7 @@ namespace VrOptimizer
         {
             base.OnLoad(e);
             try { Native.DarkTitle(Handle); Native.PlainCaption(Handle); } catch { }
-            ShowTab(StartTab >= 0 ? StartTab : Clamp(ReadInt(AppSettings.GetString("SensorsTab"), TabSensors), TabCard, TabAdvanced));
+            ShowTab(StartTab >= 0 ? StartTab : Clamp(ReadInt(AppSettings.GetString("SensorsTab"), TabSensors), TabCard, TabSensors));
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

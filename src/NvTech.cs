@@ -30,7 +30,8 @@ namespace VrOptimizer
 
         public static bool HasDlss5 { get { return Generation(Name) >= 5; } }
 
-        public static void ShowDlss5(IEnumerable<GameInfo> games)
+        // Раздел «DLSS 5» внутри отчёта о возможностях видеокарты (раньше был отдельной карточкой)
+        static void ShowDlss5Part(IEnumerable<GameInfo> games)
         {
             Log.Head("DLSS 5");
             Log.Info("DLSS 5 — нейросеть дорисовывает поверх картинки игры реалистичный свет и материалы. Вышел 3 сентября 2026 года.");
@@ -66,7 +67,7 @@ namespace VrOptimizer
             }
         }
 
-        public static void ShowTech()
+        public static void ShowTech(IEnumerable<GameInfo> games)
         {
             string name = Name;
             int g = Generation(name);
@@ -82,7 +83,7 @@ namespace VrOptimizer
             }
             Log.Ok("DLSS 4.5 Super Resolution — апскейлер на нейросети второго поколения: больше FPS почти без потери картинки. Новейшую модель во всех играх включает раздел NVIDIA → «Открыть настройки…» → DLSS.");
             if (g <= 3) Log.Dim("На RTX 20 и 30 новая модель DLSS тяжелее, чем на RTX 40 и 50: если FPS просел, ставь режим «Баланс» вместо «Качество».");
-            if (g >= 5) Log.Ok("DLSS 5 — реалистичный свет и материалы от нейросети, в поддерживаемых играх. Подробнее — строка «DLSS 5» в разделе NVIDIA.");
+            if (g >= 5) Log.Ok("DLSS 5 — реалистичный свет и материалы от нейросети, в поддерживаемых играх. Подробнее — ниже, в разделе «DLSS 5».");
             Log.Ok("DLAA — то же сглаживание нейросетью, но без снижения разрешения: самая чёткая картинка, если FPS и так хватает.");
             Log.Ok("Ray Reconstruction — чище трассировка лучей в играх, где она есть (например Cyberpunk 2077, Alan Wake 2).");
             if (g >= 5)
@@ -97,6 +98,7 @@ namespace VrOptimizer
             Log.Ok("RTX HDR — HDR для игр, где его нет (нужен HDR-монитор): NVIDIA App → «Графика» → RTX HDR.");
             Log.Ok("DLDSR — для лёгких игр: игра рисуется в большем разрешении и сжимается до экрана, картинка чище. Панель управления NVIDIA → «Управление параметрами 3D» → «Коэффициенты DSR».");
             Log.Ok("G-SYNC — без разрывов и рывков: Панель управления NVIDIA → «Настройка G-SYNC». Ограничь FPS на 3 ниже частоты монитора.");
+            if (g >= 2) ShowDlss5Part(games);
             if (g >= 3) Log.Tip("Resizable BAR — процессор видит всю видеопамять, в части игр FPS выше. Включается в BIOS: «Above 4G Decoding» и «Re-Size BAR Support».");
         }
     }

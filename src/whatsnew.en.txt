@@ -1,5 +1,7 @@
-In the sensors window, processor cores are shown as tiles with a one-minute load graph: five per row, two in a narrow window.
-The same tiles appear on the Sensors page in the main window.
-The PawnIO module for Intel CPU temperature is now built into the app and replaces the old file by itself.
-Core labels are translated into four languages.
-The core list takes less space than rows one after another.
+Games that are not in Steam or Epic (for example from GOG, Ubisoft or Rockstar) are found by their shortcuts on the desktop and in the Start menu. Such games get a Play button.
+The Sensors window is redone in the Windows 11 style: groups are shown as cards. There are two tabs, Sensors and GPU; the power limit is now on the GPU tab.
+Choosing a game for a DLSS mod install and the DLSS mod check now use cards instead of checkboxes. The check lets you tick several games at once.
+Getting ready to play, Free memory, Restore and shader cache cleanup also use cards.
+Laptop mode hints are clearer: on ASUS the mode key depends on the model, on Lenovo it is Fn+Q.
+Game icons come from the new Steam cache; if there is none, from the game file or its shortcut.
+Programs that are not games, for example Porthole, are removed from the Steam game list.

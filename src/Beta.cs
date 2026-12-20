@@ -285,10 +285,17 @@ namespace VrOptimizer
             return null;
         }
 
-        // Копирует план в папку игры. Существующий файл сначала переименовывается в .bak-<время>. Возвращает строки для журнала
-        public static List<string> Copy(string source, string target, List<string> plan)
+        // Строка журнала установки. Error = true — не получилось (в журнале красным). Текст уже на языке программы
+        public class CopyLine
         {
-            var log = new List<string>();
+            public bool Error;
+            public string Text;
+        }
+
+        // Копирует план в папку игры. Существующий файл сначала переименовывается в .bak-<время>. Возвращает строки для журнала
+        public static List<CopyLine> Copy(string source, string target, List<string> plan)
+        {
+            var log = new List<CopyLine>();
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
             foreach (var rel in plan)
             {
@@ -300,13 +307,13 @@ namespace VrOptimizer
                     {
                         string bak = dst + ".bak-" + stamp;
                         File.Move(dst, bak);
-                        log.Add("сохранил старый: " + rel + " → " + Path.GetFileName(bak));
+                        log.Add(new CopyLine { Text = Lang.F("сохранил старый: {0} → {1}", rel, Path.GetFileName(bak)) });
                     }
                     File.Copy(src, dst, false);
-                    if (new FileInfo(dst).Length != new FileInfo(src).Length) throw new IOException("размер не совпал");
-                    log.Add("скопировал: " + rel);
+                    if (new FileInfo(dst).Length != new FileInfo(src).Length) throw new IOException(Lang.T("размер не совпал"));
+                    log.Add(new CopyLine { Text = Lang.F("скопировал: {0}", rel) });
                 }
-                catch (Exception ex) { log.Add("ошибка: " + rel + " — " + ex.Message); }
+                catch (Exception ex) { log.Add(new CopyLine { Error = true, Text = Lang.F("ошибка: {0} — {1}", rel, ex.Message) }); }
             }
             return log;
         }
@@ -347,7 +354,7 @@ namespace VrOptimizer
         public static Release Fetch(out string error)
         {
             error = null;
-            if (!Configured) { error = "сборка ещё не опубликована"; return null; }
+            if (!Configured) { error = Lang.T("сборка ещё не опубликована"); return null; }
             try
             {
                 Updater.EnableTls();
@@ -372,7 +379,7 @@ namespace VrOptimizer
                     d = cand;
                     break;
                 }
-                if (d == null) { error = "на GitHub нет выпуска с файлом " + AssetName; return null; }
+                if (d == null) { error = Lang.F("на GitHub нет выпуска с файлом {0}", AssetName); return null; }
                 var rel = new Release();
                 object tag, body, assets;
                 rel.Tag = d.TryGetValue("tag_name", out tag) ? tag as string : null;
@@ -393,23 +400,23 @@ namespace VrOptimizer
                         if (ad.TryGetValue("size", out size)) { try { rel.Size = Convert.ToInt64(size); } catch { } }
                     }
                 }
-                if (rel.Tag == null || rel.Url == null) { error = "в последнем выпуске нет файла " + AssetName; return null; }
+                if (rel.Tag == null || rel.Url == null) { error = Lang.F("в последнем выпуске нет файла {0}", AssetName); return null; }
                 // качаем только с GitHub этого репозитория и только с контрольной суммой
                 Uri u;
                 if (!Uri.TryCreate(rel.Url, UriKind.Absolute, out u) || u.Scheme != Uri.UriSchemeHttps ||
                     !u.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
                     !u.AbsolutePath.StartsWith("/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
-                { error = "ссылка на архив ведёт не туда"; return null; }
-                if (rel.Sha256 == null) { error = "в описании выпуска нет строки «NR-SHA256»"; return null; }
-                if (!UpdateSignature.Required) { error = "в программе нет ключа проверки подписи — сборка не ставится"; return null; }
-                if (rel.Signature == null) { error = "в описании выпуска нет строки «NR-SIGNATURE» — без подписи сборка не ставится"; return null; }
-                if (rel.Size <= 0 || rel.Size > MaxBytes) { error = "размер архива подозрительный"; return null; }
+                { error = Lang.T("ссылка на архив ведёт не туда"); return null; }
+                if (rel.Sha256 == null) { error = Lang.T("в описании выпуска нет строки «NR-SHA256»"); return null; }
+                if (!UpdateSignature.Required) { error = Lang.T("в программе нет ключа проверки подписи — сборка не ставится"); return null; }
+                if (rel.Signature == null) { error = Lang.T("в описании выпуска нет строки «NR-SIGNATURE» — без подписи сборка не ставится"); return null; }
+                if (rel.Size <= 0 || rel.Size > MaxBytes) { error = Lang.T("размер архива подозрительный"); return null; }
                 return rel;
             }
             catch (System.Net.WebException ex)
             {
                 var hr = ex.Response as System.Net.HttpWebResponse;
-                error = hr != null && hr.StatusCode == System.Net.HttpStatusCode.NotFound ? "на GitHub пока нет выпусков" : "нет связи с GitHub (" + ex.Message + ")";
+                error = hr != null && hr.StatusCode == System.Net.HttpStatusCode.NotFound ? Lang.T("на GitHub пока нет выпусков") : Lang.F("нет связи с GitHub ({0})", ex.Message);
                 return null;
             }
             catch (Exception ex) { error = ex.Message; return null; }
@@ -450,14 +457,14 @@ namespace VrOptimizer
                     while ((n = input.Read(buf, 0, buf.Length)) > 0)
                     {
                         done += n;
-                        if (done > MaxBytes) throw new IOException("архив подозрительно большой");
+                        if (done > MaxBytes) throw new IOException(Lang.T("архив подозрительно большой"));
                         output.Write(buf, 0, n);
                         sha.TransformBlock(buf, 0, n, null, 0);
                     }
                     sha.TransformFinalBlock(new byte[0], 0, 0);
                     string got = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
-                    if (got != rel.Sha256) throw new IOException("контрольная сумма не совпала");
-                    if (!SignatureOk(got, rel.Signature)) throw new IOException("подпись сборки не совпала — это не наша сборка, ставить нельзя");
+                    if (got != rel.Sha256) throw new IOException(Lang.T("контрольная сумма не совпала"));
+                    if (!SignatureOk(got, rel.Signature)) throw new IOException(Lang.T("подпись сборки не совпала — это не наша сборка, ставить нельзя"));
                 }
                 return file;
             }
@@ -520,9 +527,13 @@ namespace VrOptimizer
         }
 
         // Распаковка zip в папку dir. Пути, которые уходят за её пределы, и исполняемые файлы пропускаются
+        // Предел распаковки: защита от архива-бомбы (сама сборка ~130 МБ, распакованная около 175 МБ)
+        const long MaxUnpackedBytes = 2L * 1024 * 1024 * 1024;
+
         public static void Extract(string zipPath, string dir)
         {
             string full = System.IO.Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+            long unpacked = 0;
             using (var zip = new System.IO.Compression.ZipArchive(File.OpenRead(zipPath), System.IO.Compression.ZipArchiveMode.Read))
             {
                 foreach (var e in zip.Entries)
@@ -536,7 +547,16 @@ namespace VrOptimizer
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dst));
                     using (var src = e.Open())
                     using (var outFs = File.Create(dst))
-                        src.CopyTo(outFs);
+                    {
+                        var buf = new byte[65536];
+                        int n;
+                        while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            unpacked += n;
+                            if (unpacked > MaxUnpackedBytes) throw new IOException(Lang.T("архив распаковывается слишком большим"));
+                            outFs.Write(buf, 0, n);
+                        }
+                    }
                 }
             }
         }

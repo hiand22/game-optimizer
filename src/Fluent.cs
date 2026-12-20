@@ -643,6 +643,8 @@ namespace VrOptimizer
             Description = description;
             RightControl = right;
             if (right != null) Controls.Add(right);
+            if (right is Panel && right.Controls.Count > 0)
+                rightItems = right.Controls.Cast<Control>().OrderBy(c => c.Location.X).ThenBy(c => c.Location.Y).ToList();
             Height = Ui.Px(68);
         }
 
@@ -653,22 +655,81 @@ namespace VrOptimizer
         }
 
         int TextLeft { get { return Ui.Px(Icon == null && Picture == null ? 20 : 58); } }
-        int TextWidth(int width) { return Math.Max(Ui.Px(120), width - TextLeft - (RightControl != null ? RightControl.Width + Ui.Px(40) : Ui.Px(20))); }
+
+        // Кнопки справа: если это панель с кнопками (Pair), запоминаем их в исходном порядке — для переноса на ряды
+        readonly List<Control> rightItems;
+
+        // Ширина кнопок в один ряд (не зависит от того, как их сейчас переставили)
+        int RightNaturalWidth()
+        {
+            if (RightControl == null) return 0;
+            if (rightItems == null) return RightControl.Width;
+            int w = 0;
+            foreach (var c in rightItems.Where(x => x.Visible)) w += c.Width + Ui.Px(8);   // скрытые кнопки (например полоска проверки) место не занимают
+            return Math.Max(0, w - Ui.Px(8));
+        }
+
+        // Раскладывает кнопки в ряды не шире maxWidth (apply = false — только посчитать). Возвращает высоту блока кнопок
+        int WrapRight(int maxWidth, bool apply)
+        {
+            if (RightControl == null) return 0;
+            if (rightItems == null) return RightControl.Height;
+            int x = 0, y = 0, rowH = 0, w = 0;
+            foreach (var c in rightItems.Where(ch => ch.Visible))
+            {
+                if (x > 0 && x + c.Width > maxWidth) { x = 0; y += rowH + Ui.Px(8); rowH = 0; }
+                if (apply) c.Location = new Point(x, y);
+                x += c.Width + Ui.Px(8);
+                w = Math.Max(w, x - Ui.Px(8));
+                rowH = Math.Max(rowH, c.Height);
+            }
+            if (apply) RightControl.Size = new Size(Math.Min(w, maxWidth), y + rowH);
+            return y + rowH;
+        }
+
+        // Узкое окно: если справа не остаётся места под текст нормальной ширины, кнопки уходят под текст,
+        // и при нехватке ширины переносятся на несколько рядов. Раньше текст сжимался в узкий столбик,
+        // а кнопки налезали на него и вылезали за левый край карточки.
+        bool Stacked(int width)
+        {
+            return RightControl != null && width - TextLeft - RightNaturalWidth() - Ui.Px(40) < Ui.Px(260);
+        }
+
+        int TextWidth(int width)
+        {
+            int reserved = RightControl == null || Stacked(width) ? Ui.Px(20) : RightNaturalWidth() + Ui.Px(40);
+            return Math.Max(Ui.Px(120), width - TextLeft - reserved);
+        }
 
         public int HeightFor(int width)
         {
             int tw = TextWidth(width);
             int th = TextWrap.Measure(TextWrap.Wrap(Lang.T(Title), Theme.Body, tw), Theme.Body).Height;
             int dh = string.IsNullOrEmpty(Description) ? 0 : TextWrap.Measure(TextWrap.Wrap(Lang.T(Description), Theme.Small, tw), Theme.Small).Height;
-            int h = Ui.Px(16) + th + (dh > 0 ? Ui.Px(3) + dh : 0) + Ui.Px(16);
-            if (RightControl != null) h = Math.Max(h, RightControl.Height + Ui.Px(24));
+            int text = th + (dh > 0 ? Ui.Px(3) + dh : 0);
+            int h = Ui.Px(16) + text + Ui.Px(16);
+            if (RightControl != null)
+            {
+                if (Stacked(width)) h = Ui.Px(14) + text + Ui.Px(12) + WrapRight(width - TextLeft - Ui.Px(16), false) + Ui.Px(14);
+                else h = Math.Max(h, WrapRight(int.MaxValue, false) + Ui.Px(24));
+            }
             return Math.Max(h, Ui.Px(68));
         }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (RightControl != null) RightControl.Location = new Point(Width - RightControl.Width - Ui.Px(16), (Height - RightControl.Height) / 2);
+            if (RightControl == null) return;
+            if (Stacked(Width))
+            {
+                int blockH = WrapRight(Width - TextLeft - Ui.Px(16), true);
+                RightControl.Location = new Point(TextLeft, Height - blockH - Ui.Px(14));
+            }
+            else
+            {
+                WrapRight(int.MaxValue, true);
+                RightControl.Location = new Point(Math.Max(TextLeft, Width - RightControl.Width - Ui.Px(16)), (Height - RightControl.Height) / 2);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -690,7 +751,8 @@ namespace VrOptimizer
             int th = TextWrap.Measure(title, Theme.Body).Height;
             int dh = desc.Length == 0 ? 0 : TextWrap.Measure(desc, Theme.Small).Height;
             int total = th + (dh > 0 ? Ui.Px(3) + dh : 0);
-            int y = (Height - total) / 2;
+            // в обычном режиме текст по центру высоты; с кнопками под ним — прижат к верху
+            int y = Stacked(Width) ? Ui.Px(14) : (Height - total) / 2;
             TextWrap.Draw(g, title, Theme.Body, new Rectangle(TextLeft, y, tw + Ui.Px(4), th), Theme.Text, Theme.Card);
             if (dh > 0)
                 TextWrap.Draw(g, desc, Theme.Small, new Rectangle(TextLeft, y + th + Ui.Px(3), tw + Ui.Px(4), dh), Theme.TextDim, Theme.Card);
