@@ -3,6 +3,21 @@
     {
       "date": "2026-12-20",
       "title": {
+        "ru": "Версия 1.8.40: игры из ярлыков и новые окна выбора",
+        "uk": "Версія 1.8.40: ігри з ярликів і нові вікна вибору",
+        "en": "Version 1.8.40: games from shortcuts and new selection windows",
+        "de": "Version 1.8.40: Spiele aus Verknüpfungen und neue Auswahlfenster"
+      },
+      "text": {
+        "ru": "Игры из GOG, Ubisoft, Rockstar и других лаунчеров, которых нет в Steam и Epic, программа ищет по ярлыкам на рабочем столе и в «Пуске». Такая игра получает кнопку «Играть».\nОкно «Датчики» переделано в стиле Windows 11: вкладки «Датчики» и «Видеокарта», лимит мощности — на вкладке «Видеокарта».\nВыбор игры для DLSS-мода и проверка DLSS-модов — карточками вместо списка с галочками. «Подготовка к игре», «Освободить память», «Вернуть как было» и очистка кэша шейдеров тоже карточками.\nПодсказки режимов ноутбука уточнены: у ASUS клавиша режима зависит от модели, у Lenovo — Fn+Q.",
+        "uk": "Ігри з GOG, Ubisoft, Rockstar та інших лаунчерів, яких немає в Steam і Epic, програма шукає за ярликами на робочому столі та в «Пуску». Така гра отримує кнопку «Грати».\nВікно «Датчики» переробили в стилі Windows 11: вкладки «Датчики» і «Відеокарта», ліміт потужності — на вкладці «Відеокарта».\nВибір гри для DLSS-мода і перевірка DLSS-модів — картками замість списку з позначками. «Підготовка до гри», «Звільнити пам'ять», «Повернути як було» і очищення кешу шейдерів теж картками.\nПідказки режимів ноутбука уточнено: у ASUS клавіша режиму залежить від моделі, у Lenovo — Fn+Q.",
+        "en": "Games from GOG, Ubisoft, Rockstar and other launchers that are not in Steam or Epic are found by their shortcuts on the desktop and in the Start menu. Such a game gets a «Play» button.\nThe Sensors window is redone in the Windows 11 style: the «Sensors» and «GPU» tabs, with the power limit on the «GPU» tab.\nChoosing a game for a DLSS mod and the DLSS mod check now use cards instead of checkboxes. Getting ready to play, Free memory, «Restore» and shader cache cleanup also use cards.\nLaptop mode hints are clearer: on ASUS the mode key depends on the model, on Lenovo it is Fn+Q.",
+        "de": "Spiele von GOG, Ubisoft, Rockstar und anderen Launchern, die nicht in Steam oder Epic sind, findet das Programm anhand ihrer Verknüpfungen auf dem Desktop und im Startmenü. Solche Spiele bekommen eine Schaltfläche „Spielen“.\nDas Fenster „Sensoren“ ist im Stil von Windows 11 neu gestaltet: die Reiter „Sensoren“ und „GPU“, das Leistungslimit steht auf dem Reiter „GPU“.\nDie Auswahl des Spiels für einen DLSS-Mod und die DLSS-Mod-Prüfung nutzen jetzt Karten statt Kontrollkästchen. „Vorbereitung aufs Spiel“, „Speicher freigeben“, „Wiederherstellen“ und das Leeren des Shader-Caches nutzen ebenfalls Karten.\nDie Hinweise zu den Laptop-Modi sind genauer: Bei ASUS hängt die Modustaste vom Modell ab, bei Lenovo ist es Fn+Q."
+      }
+    },
+    {
+      "date": "2026-12-20",
+      "title": {
         "ru": "Версия 1.8.39: установка DLSS-модов и авторы",
         "uk": "Версія 1.8.39: установка DLSS-модів і автори",
         "en": "Version 1.8.39: DLSS mod installation and authors",
