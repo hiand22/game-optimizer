@@ -137,6 +137,8 @@ namespace VrOptimizer
                 c.Info("Самые загруженные", string.Join(", ", busiest.Select(x => "№" + (x.i + 1) + " " + x.v.ToString("0") + "%")));
                 c.Info("Загружено больше 80%", s.Cores.Count(v => v > 80) + " из " + s.Cores.Length);
                 c.Info("Простаивает", s.Cores.Count(v => v < 5) + " из " + s.Cores.Length);
+                // каждое ядро — отдельной строкой: загрузка сейчас, минимум, максимум, среднее и график за минуту
+                for (int ci = 0; ci < s.Cores.Length; ci++) c.Add("cpu.core" + ci, "Ядро " + (ci + 1), "%", s.Cores[ci], 0);
             }
             return c;
         }
@@ -188,11 +190,34 @@ namespace VrOptimizer
         int RowsTop { get { return HeadTop + ColH + Ui.Px(8); } }
         int GroupH { get { return Ui.Px(30); } }
         int RowH { get { return Ui.Px(24); } }
+        int CardH { get { return Ui.Px(84); } }      // плитка одного ядра
+        int CardGap { get { return Ui.Px(8); } }
+
+        // Ядра идут плитками с графиками: 5 в ряд на широком окне, 2 — на узком
+        static bool IsCore(Sensor it) { return it.Key != null && it.Key.StartsWith("cpu.core", StringComparison.Ordinal); }
+        static int CoreCols(int width) { return width >= Ui.Px(640) ? 5 : 2; }
+        static int CoreRows(int n, int width) { int cols = CoreCols(width); return (n + cols - 1) / cols; }
+        static int CoreRun(List<Sensor> items, int from)
+        {
+            int n = 0;
+            while (from + n < items.Count && IsCore(items[from + n])) n++;
+            return n;
+        }
 
         public int HeightFor(int width)
         {
             int h = RowsTop;
-            foreach (var g in groups) if (g.Items.Count > 0) h += GroupH + g.Items.Count * RowH;
+            foreach (var g in groups)
+            {
+                if (g.Items.Count == 0) continue;
+                h += GroupH;
+                int k = 0;
+                while (k < g.Items.Count)
+                {
+                    if (IsCore(g.Items[k])) { int n = CoreRun(g.Items, k); h += CoreRows(n, width) * (CardH + CardGap); k += n; }
+                    else { h += RowH; k++; }
+                }
+            }
             return h + Ui.Px(14);
         }
 
@@ -280,12 +305,48 @@ namespace VrOptimizer
                 TextRenderer.DrawText(g, Lang.T(grp.Title), Theme.Semibold, new Rectangle(c.NameX, y, Width - pad * 2, GroupH), Theme.Accent, Theme.Card,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextWrap.Flags);
                 y += GroupH;
-                foreach (var it in grp.Items)
+                int k = 0;
+                while (k < grp.Items.Count)
                 {
-                    DrawItem(g, c, it, y);
-                    y += RowH;
+                    if (IsCore(grp.Items[k]))
+                    {
+                        int n = CoreRun(grp.Items, k);
+                        y = DrawCores(g, grp.Items, k, n, y);
+                        k += n;
+                    }
+                    else
+                    {
+                        DrawItem(g, c, grp.Items[k], y);
+                        y += RowH;
+                        k++;
+                    }
                 }
             }
+        }
+
+        // Карточки ядер подряд: сетка, как на фото
+        int DrawCores(Graphics g, List<Sensor> items, int from, int n, int y)
+        {
+            int cols = CoreCols(Width), pad = Ui.Px(18), gap = Ui.Px(8);
+            int cardW = (Width - pad * 2 - gap * (cols - 1)) / cols;
+            for (int i = 0; i < n; i++)
+                DrawCore(g, items[from + i], new Rectangle(pad + (i % cols) * (cardW + gap), y + (i / cols) * (CardH + CardGap), cardW, CardH));
+            return y + CoreRows(n, Width) * (CardH + CardGap);
+        }
+
+        // Плитка ядра, как на образце: название и текущая загрузка сверху, график за минуту снизу
+        void DrawCore(Graphics g, Sensor it, Rectangle r)
+        {
+            Color card = Theme.Blend(Theme.Card, Color.White, 0.05f);
+            using (var p = Theme.Round(r, Ui.Px(6)))
+            using (var b = new SolidBrush(card)) g.FillPath(b, p);
+            SensorStat st = null;
+            if (it.Key != null) stats.TryGetValue(it.Key, out st);
+            int pad = Ui.Px(8), inner = r.Width - pad * 2;
+            var left = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextWrap.Flags;
+            TextRenderer.DrawText(g, Lang.T(it.Name), Theme.Small, new Rectangle(r.X + pad, r.Y + Ui.Px(4), inner, Ui.Px(16)), Theme.TextSecondary, card, left);
+            TextRenderer.DrawText(g, Lang.T(SensorFmt.Num(it.Value, it.Decimals, it.Unit)), Theme.Semibold, new Rectangle(r.X + pad, r.Y + Ui.Px(19), inner, Ui.Px(20)), Theme.Text, card, left);
+            Spark(g, new Rectangle(r.X + pad, r.Y + Ui.Px(42), inner, r.Height - Ui.Px(48)), st, it.Unit);
         }
 
         void DrawItem(Graphics g, Cols c, Sensor it, int y)

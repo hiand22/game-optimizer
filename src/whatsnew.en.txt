@@ -1,5 +1,5 @@
-The app folder in Program Files is now called GameOptimizer. On update the old folder moves by itself; shortcuts and settings are kept.
-Intel CPU temperature: the installer can install the PawnIO driver. The tick is off by default; the files are checked by checksum.
-The uninstall window shows what will be removed and lets you keep game history, reports and game profiles.
-The home check compares your processor with the minimum: Intel Core i5 3rd gen, 4 cores. The minimum is listed in the README.
-Smooth transitions between sections, a dark scrollbar in the sensors window, tabs open at the top; sensor recordings go to Documents\GameOptimizer.
+In the sensors window, processor cores are shown as tiles with a one-minute load graph: five per row, two in a narrow window.
+The same tiles appear on the Sensors page in the main window.
+The PawnIO module for Intel CPU temperature is now built into the app and replaces the old file by itself.
+Core labels are translated into four languages.
+The core list takes less space than rows one after another.

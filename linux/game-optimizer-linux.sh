@@ -21,6 +21,7 @@ CPU="$R/sys/devices/system/cpu"
 PROFILE="$R/sys/firmware/acpi/platform_profile"
 PSUP="$R/sys/class/power_supply"
 MAXMAP="$R/proc/sys/vm/max_map_count"
+SWAPPINESS="$R/proc/sys/vm/swappiness"
 SPLITLOCK="$R/proc/sys/kernel/split_lock_mitigate"
 GAME_MAXMAP=2147483642                             # как в SteamOS и Fedora
 
@@ -73,6 +74,15 @@ RU=(
  [nvset]="Мощность видеокарты: %s Вт (заводская %s Вт)."
  [nvfail]="Мощность видеокарты не поменялась: %s"
  [maxmap]="vm.max_map_count = %s — некоторым играм (CS2, DayZ, Hogwarts Legacy) прежнего значения не хватало."
+ [h_swap]="Подкачка (swap)"
+ [swap_set]="vm.swappiness = %s — насколько охотно система уходит в подкачку. Меньше — память держится в ОЗУ (для игр и работы при достатке памяти); 60 — по умолчанию в Linux. Действует до перезагрузки."
+ [swap_bad]="Нужно число от 0 до 100, а не «%s»."
+ [swap_fail]="Не получилось записать vm.swappiness."
+ [swap_none]="В этой системе нет параметра vm.swappiness."
+ [h_journal]="Журнал системы"
+ [journal_done]="Журнал системы не больше 200 МБ. Старые записи удалены."
+ [journal_none]="Журнал systemd (journalctl) в этой системе не найден."
+ [journal_fail]="Не получилось уменьшить журнал."
  [split]="Split lock mitigation выключена — меньше подтормаживаний в некоторых играх через Proton."
  [fail]="Не получилось: %s"
  [untilreboot]="Действует до перезагрузки. Вернуть сразу — «Вернуть как было»."
@@ -148,6 +158,8 @@ RU=(
   --gpu-power ВАТТ   мощность видеокарты NVIDIA или AMD
   --charge-limit N   заряжать батарею до N %% (50–100)
   --restore          вернуть как было
+  --swappiness N     подкачка: 10 — меньше, 60 — по умолчанию (до перезагрузки)
+  --journal-trim     журнал системы не больше 200 МБ (старые записи удаляются)
   --info             сведения о компьютере
   --gui              окно программы
   --menu             меню в терминале
@@ -203,6 +215,15 @@ UK=(
  [nvset]="Потужність відеокарти: %s Вт (заводська %s Вт)."
  [nvfail]="Потужність відеокарти не змінилася: %s"
  [maxmap]="vm.max_map_count = %s — деяким іграм (CS2, DayZ, Hogwarts Legacy) попереднього значення не вистачало."
+ [h_swap]="Підкачка (swap)"
+ [swap_set]="vm.swappiness = %s — наскільки охоче система йде в підкачку. Менше — пам'ять лишається в ОЗП (для ігор і роботи за достатку пам'яті); 60 — за замовчуванням у Linux. Діє до перезавантаження."
+ [swap_bad]="Потрібне число від 0 до 100, а не «%s»."
+ [swap_fail]="Не вдалося записати vm.swappiness."
+ [swap_none]="У цій системі немає параметра vm.swappiness."
+ [h_journal]="Системний журнал"
+ [journal_done]="Системний журнал не більший за 200 МБ. Старі записи видалено."
+ [journal_none]="Журнал systemd (journalctl) у цій системі не знайдено."
+ [journal_fail]="Не вдалося зменшити журнал."
  [split]="Split lock mitigation вимкнено — менше підгальмовувань у деяких іграх через Proton."
  [fail]="Не вдалося: %s"
  [untilreboot]="Діє до перезавантаження. Повернути одразу — «Повернути як було»."
@@ -278,6 +299,8 @@ UK=(
   --gpu-power ВАТТ   потужність відеокарти NVIDIA або AMD
   --charge-limit N   заряджати батарею до N %% (50–100)
   --restore          повернути як було
+  --swappiness N     підкачка: 10 — менше, 60 — за замовчуванням (до перезавантаження)
+  --journal-trim     системний журнал не більший за 200 МБ (старі записи видаляються)
   --info             відомості про комп'ютер
   --gui              вікно програми
   --menu             меню в терміналі
@@ -333,6 +356,15 @@ EN=(
  [nvset]="GPU power limit: %s W (default %s W)."
  [nvfail]="GPU power limit unchanged: %s"
  [maxmap]="vm.max_map_count = %s — some games (CS2, DayZ, Hogwarts Legacy) needed more than before."
+ [h_swap]="Swap"
+ [swap_set]="vm.swappiness = %s — how eagerly the system swaps. Lower keeps memory in RAM (for games and work when RAM is plenty); 60 is the Linux default. Lasts until reboot."
+ [swap_bad]="Need a number from 0 to 100, not “%s”."
+ [swap_fail]="Could not write vm.swappiness."
+ [swap_none]="This system has no vm.swappiness setting."
+ [h_journal]="System journal"
+ [journal_done]="The system journal is at most 200 MB now. Old entries were deleted."
+ [journal_none]="No systemd journal (journalctl) found on this system."
+ [journal_fail]="Could not shrink the journal."
  [split]="Split lock mitigation off — fewer stutters in some games under Proton."
  [fail]="Failed: %s"
  [untilreboot]="Lasts until reboot. To undo now — «Restore»."
@@ -408,6 +440,8 @@ EN=(
   --gpu-power WATTS  NVIDIA or AMD GPU power limit
   --charge-limit N   charge the battery up to N %% (50–100)
   --restore          restore
+  --swappiness N     swap: 10 — less, 60 — default (until reboot)
+  --journal-trim     system journal at most 200 MB (old entries are deleted)
   --info             PC information
   --gui              app window
   --menu             terminal menu
@@ -463,6 +497,15 @@ DE=(
  [nvset]="Leistungslimit der Grafikkarte: %s W (Standard %s W)."
  [nvfail]="Leistungslimit der Grafikkarte nicht geändert: %s"
  [maxmap]="vm.max_map_count = %s — manche Spiele (CS2, DayZ, Hogwarts Legacy) brauchten mehr als vorher."
+ [h_swap]="Auslagerung (swap)"
+ [swap_set]="vm.swappiness = %s — wie schnell das System in den Auslagerungsspeicher wechselt. Niedriger hält Daten im RAM (für Spiele und Arbeit bei genug Speicher); 60 ist der Linux-Standard. Gilt bis zum Neustart."
+ [swap_bad]="Nötig ist eine Zahl von 0 bis 100, nicht „%s“."
+ [swap_fail]="vm.swappiness konnte nicht geschrieben werden."
+ [swap_none]="Dieses System hat keinen Parameter vm.swappiness."
+ [h_journal]="Systemprotokoll"
+ [journal_done]="Das Systemprotokoll ist jetzt höchstens 200 MB groß. Alte Einträge wurden gelöscht."
+ [journal_none]="In diesem System wurde kein systemd-Journal (journalctl) gefunden."
+ [journal_fail]="Das Protokoll konnte nicht verkleinert werden."
  [split]="Split-Lock-Schutz aus — weniger Ruckler in manchen Spielen unter Proton."
  [fail]="Fehlgeschlagen: %s"
  [untilreboot]="Gilt bis zum Neustart. Jetzt rückgängig machen — „Wiederherstellen“."
@@ -538,6 +581,8 @@ DE=(
   --gpu-power WATT   Leistungslimit der NVIDIA- oder AMD-Grafikkarte
   --charge-limit N   den Akku bis N %% laden (50–100)
   --restore          wiederherstellen
+  --swappiness N     Auslagerung: 10 — weniger, 60 — Standard (bis zum Neustart)
+  --journal-trim     Systemprotokoll höchstens 200 MB (alte Einträge werden gelöscht)
   --info             PC-Informationen
   --gui              App-Fenster
   --menu             Terminal-Menü
@@ -838,6 +883,29 @@ apply_mode() {
   ok done
 }
 
+journal_trim() {   # --journal-trim: журнал не больше 200 МБ; старые записи удаляются — это необратимо
+  need_root || return 1
+  head_ h_journal
+  if ! has journalctl; then warn journal_none; return 1; fi
+  if journalctl --vacuum-size=200M >/dev/null 2>&1; then ok journal_done
+  else warn journal_fail; return 1; fi
+}
+
+set_swappiness() {   # --swappiness N: подкачка до перезагрузки; старое значение запоминаем для «Вернуть как было»
+  need_root || return 1
+  local n="$1" raw cur
+  if ! [[ "$n" =~ ^[0-9]{1,3}$ ]] || [ "$n" -gt 100 ]; then warn swap_bad "$n"; return 1; fi
+  head_ h_swap
+  if [ ! -e "$SWAPPINESS" ]; then warn swap_none; return 1; fi
+  raw="$(rd "$SWAPPINESS")"
+  [ -n "$raw" ] || { warn swap_none; return 1; }
+  cur="$(int "$raw")"
+  if [ "$cur" = "$n" ]; then ok swap_set "$n"; return 0; fi
+  bk_put swappiness "$cur"
+  if wr "$SWAPPINESS" "$n"; then ok swap_set "$n"; dim untilreboot
+  else warn swap_fail; return 1; fi
+}
+
 set_gpu_power() {
   need_root || return 1
   local w="$1" err
@@ -904,6 +972,7 @@ restore_all() {
     if amd_read && wr "$AMD_HW/power1_cap" "$v"; then ok back "AMD power limit" "$(( v / 1000000 )) W"; else keep amd_power_uw "$v"; fi
   fi
   v="$(bk_get maxmap)";    if [[ "$v" =~ ^[0-9]+$ ]]; then if wr "$MAXMAP" "$v"; then ok back "vm.max_map_count" "$v"; else keep maxmap "$v"; fi; fi
+  v="$(bk_get swappiness)"; if [[ "$v" =~ ^[0-9]+$ ]]; then if wr "$SWAPPINESS" "$v"; then ok back "vm.swappiness" "$v"; else keep swappiness "$v"; fi; fi
   v="$(bk_get splitlock)"; if [[ "$v" =~ ^[0-9]+$ ]]; then if wr "$SPLITLOCK" "$v"; then ok back "split_lock_mitigate" "$v"; else keep splitlock "$v"; fi; fi
   if bd="$(bat_dir)"; then
     v="$(bk_get charge)";       if [[ "$v" =~ ^[0-9]+$ ]]; then if wr "$bd/charge_control_end_threshold" "$v"; then ok back "charge_control_end_threshold" "$v"; else keep charge "$v"; fi; fi
@@ -1068,6 +1137,7 @@ status_kv() {
     else kv charge_kind none; fi
   else kv bat 0; fi
   [ -e "$MAXMAP" ] && kv maxmap "$(rd "$MAXMAP")"
+  [ -e "$SWAPPINESS" ] && kv swappiness "$(rd "$SWAPPINESS")"
   [ -e "$SPLITLOCK" ] && kv splitlock "$(rd "$SPLITLOCK")"
   if has gamemoderun; then kv gamemode 1; else kv gamemode 0; fi
   if has mangohud; then kv mangohud 1; else kv mangohud 0; fi
@@ -1272,6 +1342,8 @@ main() {
       --status) status ;;
       --game) apply_mode game || rc=1 ;;
       --quiet) apply_mode quiet || rc=1 ;;
+      --swappiness) set_swappiness "${2:-}" || rc=1; shift ;;
+      --journal-trim) journal_trim || rc=1 ;;
       --gpu-power) set_gpu_power "${2:-}" || rc=1; shift ;;
       --charge-limit) set_charge "${2:-}" || rc=1; shift ;;
       --restore) restore_all || rc=1 ;;

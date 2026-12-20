@@ -1383,7 +1383,9 @@ namespace VrOptimizer
             int W = Ui.Px(620);
             var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(Ui.Px(22), Ui.Px(18), Ui.Px(22), Ui.Px(8)) };
             Controls.Add(layout);
-            var lbl = Ui.NewLabel(text, 10f, "#E0E0E0", false, 0, W);
+            // NewLabel сам умножает ширину на масштаб экрана, а W уже умножено — поэтому передаём 620 без масштаба,
+            // иначе текст переносится шире окна и обрезается справа (ошибка на масштабе 125%)
+            var lbl = Ui.NewLabel(text, 10f, "#E0E0E0", false, 0, 620);
             layout.Controls.Add(lbl);
 
             var row = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(Ui.Px(22), Ui.Px(8), Ui.Px(22), Ui.Px(16)), BackColor = Theme.Bg };

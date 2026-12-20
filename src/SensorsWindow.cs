@@ -202,6 +202,8 @@ namespace VrOptimizer
 
         // для снимков: прокрутка вкладки «Видеокарта» (как колесом мыши)
         public void ScrollCardForTest(int y) { cardScroll.AutoScrollPosition = new Point(0, y); }
+        // для снимков: прокрутка таблицы датчиков (чтобы увидеть строки процессора)
+        public void ScrollSensorsForTest(int y) { sensorScroll.AutoScrollPosition = new Point(0, y); }
 
         void ShowTab(int i)
         {

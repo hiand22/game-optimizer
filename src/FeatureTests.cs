@@ -456,6 +456,98 @@ namespace VrOptimizer
                 var snap = new MonSnapshot { RamTotalGB = 32, RamUsedGB = 12, RamPct = 37 };
                 check(Sensors.Build(new MonSnapshot(), 0).Count == 1 && Sensors.Build(snap, 0).Count == 5 && Sensors.Build(snap, 0).All(gr => gr.Items.Count > 0),
                     "sensors: waiting line before first snapshot, five groups after");
+                // по ядрам: одна строка на каждое ядро, со своей загрузкой
+                var coreSnap = new MonSnapshot { RamTotalGB = 32, RamUsedGB = 12, RamPct = 37, Cores = new double[] { 10, 90, 0, 55 } };
+                var coreRows = Sensors.Build(coreSnap, 4).Where(gr => gr.Title == "Процессор").SelectMany(gr => gr.Items).Where(it => it.Key != null && it.Key.StartsWith("cpu.core")).ToList();
+                check(coreRows.Count == 4 && coreRows[1].Name == "Ядро 2" && coreRows[1].Value == 90, "per-core rows: one line per core with its load (" + coreRows.Count + ")");
+                // модуль PawnIO, вшитый в программу, — ровно тот, чей хеш закреплён (иначе программа его не примет)
+                var embeddedModule = PawnIoCpu.EmbeddedModule();
+                using (var embSha = System.Security.Cryptography.SHA256.Create())
+                    check(embeddedModule != null && BitConverter.ToString(embSha.ComputeHash(embeddedModule)).Replace("-", "") == PawnIoCpu.ModuleSha256, "PawnIO module built into the program has the pinned hash");
+                // установка мода из папки: исполняемые не переносятся, главный exe ищется в Win64 игры, старый файл сохраняется как .bak
+                string dmRoot = Path.Combine(Path.GetTempPath(), "go-dlssmod-" + Guid.NewGuid().ToString("N"));
+                string dmSrc = Path.Combine(dmRoot, "mod"), dmGame = Path.Combine(dmRoot, "game");
+                string dmWin = Path.Combine(dmGame, "Stalker2", "Binaries", "Win64"), dmEngine = Path.Combine(dmGame, "Engine", "Binaries", "Win64");
+                Directory.CreateDirectory(Path.Combine(dmSrc, "sub")); Directory.CreateDirectory(dmWin); Directory.CreateDirectory(dmEngine);
+                File.WriteAllText(Path.Combine(dmSrc, "dxgi.dll"), "new-dxgi");
+                File.WriteAllText(Path.Combine(dmSrc, "sub", "nvngx_dlssnr.dll"), "new-nv");
+                File.WriteAllText(Path.Combine(dmSrc, "installer.exe"), "bad");
+                File.WriteAllText(Path.Combine(dmSrc, "setup.bat"), "bad");
+                File.WriteAllText(Path.Combine(dmWin, "Stalker2-Win64-Shipping.exe"), "x");
+                File.WriteAllText(Path.Combine(dmEngine, "CrashReportClient.exe"), "x");
+                File.WriteAllText(Path.Combine(dmWin, "dxgi.dll"), "old-dxgi");
+                var dmPlan = DlssModInstall.Plan(dmSrc);
+                check(dmPlan.Count == 2 && !dmPlan.Any(p => p.EndsWith(".exe") || p.EndsWith(".bat")) && DlssModInstall.HasDll(dmPlan), "mod install: plan skips programs and scripts, keeps dll files");
+                // наша сборка: подпись от sign-dlss-build.ps1 принимается, подмена архива и отсутствие подписи — нет
+                const string obSha = "f9e764f670ae17f1a85965e53ac3fe6610983b55c5a21da1a5f7f6bc779c252e";
+                const string obSig = "OVsq7fVkIJJT7ifdoWszzrzgNMgjpkuehc1ddU3hJD7QVRPrWsf8x3hpGgDCZNSDUpXlDdgd/0SPMAdH/HmmW6BHavM6UyN0tCqE8AOCp46EWOrfs1LLHfbfBx1C/73yJ6mdR/ysP1DS+heNC7Me2s3HhyqNacWSzrCOE4zR2cVjANEP2HxyH1lNGZp/emRJ3Uhgtvkbo7dCx+LGQHA6ePCoBQhqjV8Yk1OnRlWLZbdldS06X9LlnOuP9f3PqW6qNu7yXqkvW0zXzyGMrUyJj4MVLoVO5WMoNC1Jg7nrn8TKdrjh9AlgnKa6JYp/Hqi5UvxqoSr5KK1OjHfA91WVcuQN3TGSRWtrdNjJCH2rMSadYfFL2o2iEaK/gCZ/c6j+3L5t5qMvx1lXP0byhg2x8AeeYqsptNl9hBFmFdltBOJ3yF99fkgM6xhSuqKFdvsFbJS+QVj1kB16LdFawKB6DIJ2Pozs3VS83E55LFS/uDYcAWap/adYHk2oJDNAWV1f";
+                check(OurDlssBuild.SignatureOk(obSha, obSig), "our build: signature from sign-dlss-build.ps1 is accepted");
+                check(!OurDlssBuild.SignatureOk(obSha.Substring(0, 63) + "f", obSig), "our build: changed archive hash is refused");
+                check(!OurDlssBuild.SignatureOk(obSha, ""), "our build: missing signature is refused");
+                check(DlssModInstall.FindGameFolder(dmGame) == dmWin,"mod install: game folder is the Win64 with the game exe, not the engine tools folder");
+                var dmLog = DlssModInstall.Copy(dmSrc, dmWin, dmPlan);
+                string dmBak = Directory.GetFiles(dmWin, "dxgi.dll.bak-*").FirstOrDefault();
+                check(File.ReadAllText(Path.Combine(dmWin, "dxgi.dll")) == "new-dxgi" && dmBak != null && File.ReadAllText(dmBak) == "old-dxgi" &&
+                      File.Exists(Path.Combine(dmWin, "sub", "nvngx_dlssnr.dll")) && dmLog.All(l => !l.StartsWith("ошибка", StringComparison.Ordinal)), "mod install: copies files, keeps the old dll as .bak");
+                try { Directory.Delete(dmRoot, true); } catch { }
+                // архивы мода: вариант и серия из названия, нужный архив под видеокарту, распаковка без «../» и программ
+                var arcNames = new[] {
+                    "OptiScaler DLSS 5 NR for RTX 40 series 2533 1 2026-09-04T22-47Z RqxkLxsZ2.zip",
+                    "OptiScaler DLSS 5 NR for RTX 50 series 2533 1 2026-09-04T22-47Z GROhYO9Av.zip",
+                    "OptiScaler DLSS NR PreSR Multipass for RTX20-30-40 2533 1 2026-09-11T22-33Z m28tJ8I9m.zip",
+                    "OptiScaler DLSS NR PreSR Multipass for RTX50 2533 1 2026-09-11T22-34Z 5XCFfCkTA.zip",
+                    "OptiScaler-DLSSNR-v0.1.1-dlssnr.zip",
+                    "RenoDx DLSS 5 NR FULL BINARIES for RTX 40 series 2533 2 2026-08-30T14-29Z MOu6RuXZp.zip",
+                    "RenoDx DLSS 5 NR FULL BINARIES for RTX 50 series 2533 1 2026-08-30T11-30Z lh6Cy6moE.zip" };
+                var arcItems = arcNames.Select(n => DlssArchive.Parse(Path.Combine("C:\\mods", n))).Where(x => x != null).ToList();
+                check(arcItems.Count == 6 && !arcItems.Any(x => x.Name.StartsWith("OptiScaler-DLSSNR", StringComparison.Ordinal)), "archives: variant and RTX series come from the name; an archive without a series is skipped");
+                var pick50 = DlssArchive.Pick(arcItems, "OptiScaler", 5);
+                check(pick50 != null && pick50.Name.Contains("50 series 2533") && !pick50.PreSR, "archives: RTX 50 gets the plain OptiScaler build, not PreSR");
+                var pick40 = DlssArchive.Pick(arcItems, "OptiScaler", 4);
+                check(pick40 != null && pick40.Name.Contains("40 series 2533"), "archives: RTX 40 gets the archive made for the 40 series");
+                var pick30 = DlssArchive.Pick(arcItems, "OptiScaler", 3);
+                var pick20 = DlssArchive.Pick(arcItems, "OptiScaler", 2);
+                check(pick30 != null && pick30.Name.Contains("RTX20-30-40") && pick20 != null && pick20.Name.Contains("RTX20-30-40"), "archives: RTX 20 and RTX 30 get the shared 20-30-40 archive");
+                var pickRenoDx30 = DlssArchive.Pick(arcItems, "RenoDx", 3);
+                var pickRenoDx40 = DlssArchive.Pick(arcItems, "RenoDx", 4);
+                check(pickRenoDx30 == null && pickRenoDx40 != null && pickRenoDx40.Name.Contains("40 series"), "archives: RenoDx has no RTX 30 archive, RTX 40 gets its own");
+                string arcRoot = Path.Combine(Path.GetTempPath(), "go-arc-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(arcRoot);
+                string arcZip = Path.Combine(arcRoot, "RenoDx DLSS 5 NR FULL BINARIES for RTX 50 series test.zip");
+                using (var zs = new System.IO.Compression.ZipArchive(File.Create(arcZip), System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    using (var w1 = new StreamWriter(zs.CreateEntry("DLSS_5_full_binaries/dxgi.dll").Open())) w1.Write("dx");
+                    using (var w2 = new StreamWriter(zs.CreateEntry("DLSS_5_full_binaries/setup.exe").Open())) w2.Write("bad");
+                    using (var w3 = new StreamWriter(zs.CreateEntry("../escape.dll").Open())) w3.Write("bad");
+                }
+                string arcOut = Path.Combine(arcRoot, "out");
+                DlssArchive.Extract(arcZip, arcOut);
+                string arcMod = DlssArchive.ModRoot(arcOut);
+                check(File.Exists(Path.Combine(arcMod, "dxgi.dll")) && !File.Exists(Path.Combine(arcMod, "setup.exe")), "archives: the mod is taken from its folder, programs are not extracted");
+                check(!File.Exists(Path.Combine(arcRoot, "escape.dll")) && !File.Exists(Path.Combine(arcOut, "escape.dll")), "archives: a path that leaves the folder is not extracted");
+                try { Directory.Delete(arcRoot, true); } catch { }
+                // настоящие архивы мода: только если указана папка в переменной GO_DLSS_ARCHIVES. Распаковка во временную папку, в игру ничего не копируется
+                string realDir = Environment.GetEnvironmentVariable("GO_DLSS_ARCHIVES");
+                if (!string.IsNullOrEmpty(realDir) && Directory.Exists(realDir))
+                {
+                    var realItems = DlssArchive.Scan(realDir);
+                    check(realItems.Count >= 4, "real archives: the folder has mod archives the program understands (" + realItems.Count + ")");
+                    foreach (var realVariant in new[] { "OptiScaler", "RenoDx" })
+                        foreach (int rgen in new[] { 2, 3, 4, 5 })
+                        {
+                            var realPick = DlssArchive.Pick(realItems, realVariant, rgen);
+                            string realLabel = "real archives: " + realVariant + " for RTX " + rgen + "0 -> " + (realPick == null ? "none" : realPick.Name);
+                            if (realPick == null) { check(realVariant == "RenoDx" && (rgen == 2 || rgen == 3), realLabel); continue; }
+                            string realTmp = Path.Combine(Path.GetTempPath(), "go-real-" + Guid.NewGuid().ToString("N"));
+                            try
+                            {
+                                DlssArchive.Extract(realPick.Path, realTmp);
+                                var realPlan = DlssModInstall.Plan(DlssArchive.ModRoot(realTmp));
+                                check(realPlan.Count > 0 && DlssModInstall.HasDll(realPlan) && !realPlan.Any(p => p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)), realLabel + " - unpacks, has dll, no programs");
+                            }
+                            finally { try { Directory.Delete(realTmp, true); } catch { } }
+                        }
+                }
                 // узкое окно (минимум программы 880 px): названия не залезают на числа; график прячется раньше
                 // ширина от минимума окна до широкого 2K/4K-экрана, масштаб Windows 100–200 %: названия не залезают на числа
                 bool layoutOk = true;
@@ -475,6 +567,24 @@ namespace VrOptimizer
                 }
                 finally { Ui.Scale = keepScale; }
                 check(layoutOk && SensorTable.MakeCols(Ui.Px(570)).GraphW == 0 && SensorTable.MakeCols(Ui.Px(1400)).GraphW > 0, "sensors: table fits at every width 480-2600 px and 100-200 % scale");
+                // диалог с кнопками: текст переносится внутри окна при любом масштабе (раньше ширину умножали на масштаб дважды и текст обрезался)
+                float keepScaleBtn = Ui.Scale;
+                bool buttonsWrap = true;
+                try
+                {
+                    foreach (float dpiScale in new[] { 1f, 1.25f, 1.5f, 2f })
+                    {
+                        Ui.Scale = dpiScale;
+                        using (var bd = new ButtonsDialog("Тест", string.Concat(Enumerable.Repeat("очень длинная строка текста диалога ", 40)), new[] { "А", "Б" }, 0))
+                        {
+                            var panel = bd.Controls.OfType<System.Windows.Forms.FlowLayoutPanel>().First();
+                            var lbl = panel.Controls.OfType<System.Windows.Forms.Label>().First();
+                            if (lbl.MaximumSize.Width != Ui.Px(620)) buttonsWrap = false;
+                        }
+                    }
+                }
+                finally { Ui.Scale = keepScaleBtn; }
+                check(buttonsWrap, "buttons dialog: text wraps inside the window at 100-200 % scale");
                 // счётчики процессора и диска (PDH): базовая частота как у WMI, один замер — миллисекунды (WMI — сотни)
                 PerfCounters.Sample();                       // первый замер только запоминает счётчики
                 System.Threading.Thread.Sleep(1100);

@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 namespace VrOptimizer
 {
-    // 2. Ускорение, возврат и 3. «Перед игрой»
+    // 2. Ускорение, возврат и 3. «Подготовка к игре»
     static class Actions
     {
         static void Step(string okText, Action a)
@@ -82,7 +82,7 @@ namespace VrOptimizer
             b.Save();
             Log.Head("Готово!");
             Log.Tip("Перезапусти игры и VR-программы, чтобы всё подхватилось (а лучше перезагрузи компьютер).");
-            Log.Tip("Перед игрой загляни в «Профили игр» — блок «Перед игрой» закроет лишнее и освободит память.");
+            Log.Tip("Перед игрой загляни в «Профили игр» — блок «Подготовка к игре» закроет лишнее и освободит память.");
             Log.Tip("Отменить всё можно в «Настройках» → «Вернуть как было».");
         }
 
@@ -250,7 +250,7 @@ namespace VrOptimizer
 
         public static void GamePrep(List<AppUsage> apps)
         {
-            Log.Head("Перед игрой");
+            Log.Head("Подготовка к игре");
             double before = Info.FreeRamGB();
 
             foreach (var a in apps)

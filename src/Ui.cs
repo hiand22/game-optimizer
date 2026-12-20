@@ -554,7 +554,7 @@ namespace VrOptimizer
         }
     }
 
-    // Окно со списком галочек (для «Перед игрой», «Освободить память», «Вернуть как было»)
+    // Окно со списком галочек (для «Подготовка к игре», «Освободить память», «Вернуть как было»)
     static class ChoiceDialog
     {
         // Возвращает номера отмеченных пунктов или null, если нажали «Отмена»
@@ -1485,8 +1485,8 @@ namespace VrOptimizer
                     Btn("Выбрать, что очистить…", false, StartCleanup))
             };
 
-            // «Перед игрой» — теперь вверху «Профилей игр» (см. ProfilesPage)
-            prepLabel = new SectionLabel("Перед игрой");
+            // «Подготовка к игре» — теперь вверху «Профилей игр» (см. ProfilesPage)
+            prepLabel = new SectionLabel("Подготовка к игре");
             prepRow = new SettingRow(Glyph.Apps, "Закрыть лишнее перед игрой",
                 "Выбираешь программы, которые закрыть, — освободятся память и процессор. VR-программы, если запущены, получат высокий приоритет.",
                 Btn("Выбрать программы…", false, StartGamePrep));
@@ -1557,9 +1557,9 @@ namespace VrOptimizer
             };
 
             // бета: «Проверка DLSS в игре» — видна, только если включены «Бета-функции»
-            dlssBetaRow = new SettingRow(Glyph.View, "Проверка DLSS в игре (бета)",
-                "Выбираешь игру — программа покажет, есть ли в ней DLSS 5 официально или только фанатские моды, какие файлы DLSS лежат в игре и какой они версии. Может включить новейшую модель DLSS через драйвер NVIDIA. Ничего чужого не скачивает.",
-                Btn("Выбрать игру…", false, StartDlssCheck)) { Visible = BetaFeatures.On };
+            dlssBetaRow = new SettingRow(Glyph.View, "Проверка DLSS-модов в игре (бета)",
+                "Выбираешь игру — программа покажет, есть ли в ней DLSS 5 официально или только фанатские моды, какие файлы DLSS лежат в игре и какой они версии. Может включить новейшую модель DLSS через драйвер NVIDIA. Для проверки программа скачивает с GitHub только список игр с официальным DLSS 5, файлы игр не трогает. Установка мода — из папки с архивами, которую ты выбираешь сам: укажи корневую папку игры. Мод может снизить FPS и вызвать артефакты или вылеты. По обзорам и тестам техноблогеров DLSS 5 снижает FPS примерно на 30–70%: зависит от игры, разрешения и версии модели. Гарантий нет: перед установкой сохрани копию файлов игры.",
+                Pair(Btn("Выбрать игру…", false, StartDlssCheck), Btn("Установить из папки…", false, InstallDlssModFromFolder), Btn("Установить нашу сборку…", false, InstallOurDlssBuild),Btn("Где скачать RenoDx…", false, delegate { Util.OpenUrl("https://www.nexusmods.com/stalker2heartofchornobyl/mods/2533?tab=files"); }))) { Visible = BetaFeatures.On };
             pageTitles["nvidia"] = "NVIDIA";
             pages["nvidia"] = new Control[] {
                 new SettingRow(Glyph.Display, "Настройки видеокарты",
@@ -1736,14 +1736,14 @@ namespace VrOptimizer
                 content.PerformLayout();
             };
             return new SettingRow(Glyph.Chip, "Бета-функции",
-                "Новые функции, которые ещё проверяются. Сейчас в бете: «Проверка DLSS в игре» (NVIDIA), «Режим VR одной кнопкой» и «Живая проверка Wi-Fi» (VR). Могут работать не идеально — пиши, если что-то не так.", tg);
+                "Новые функции, которые ещё проверяются. Сейчас в бете: «Проверка DLSS-модов в игре» (NVIDIA), «Режим VR одной кнопкой» и «Живая проверка Wi-Fi» (VR). Могут работать не идеально — пиши, если что-то не так.", tg);
         }
 
         void StartDlssCheck()
         {
             if (foundGames == null || foundGames.Count == 0) { ShowMsg("Игры ещё не найдены — открой «Профили игр» и нажми «Найти игры заново»."); return; }
             var games = foundGames.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
-            var sel = ChoiceDialog.Show(this, "Проверка DLSS в игре", "Отметь игры, которые проверить. Ничего не меняется.",
+            var sel = ChoiceDialog.Show(this, "Проверка DLSS-модов в игре", "Отметь игры, которые проверить. Ничего не меняется.",
                 games.Select(g => g.Name).ToList(), games.Select(g => false).ToList(), "Проверить", "accent", "Игры не найдены", 520);
             if (sel == null || sel.Count == 0) return;
             bool latest = false, anyDlss = false;
@@ -1760,6 +1760,140 @@ namespace VrOptimizer
                 var c = Nv.Find("dlss");
                 Busy(delegate { Nv.Apply(new List<KeyValuePair<NvControl, NvChoice>> { new KeyValuePair<NvControl, NvChoice>(c, c.Choices[1]) }); });
             }
+        }
+
+        // Установка мода из папки: человек выбирает игру и папку с файлами мода, программа показывает список и копирует после подтверждения
+        void InstallDlssModFromFolder()
+        {
+            if (foundGames == null || foundGames.Count == 0) { ShowMsg("Игры ещё не найдены — открой «Профили игр» и нажми «Найти игры заново»."); return; }
+            var games = foundGames.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var sel = ChoiceDialog.Show(this, "Установить DLSS-мод в игру", "Выбери одну игру. Программа ничего не скачивает и не запускает — только копирует файлы, которые ты выберешь.",
+                games.Select(g => g.Name).ToList(), games.Select(g => false).ToList(), "Дальше", "accent", "Игры не найдены", 520);
+            if (sel == null || sel.Count == 0) return;
+            if (sel.Count > 1) { ShowMsg("Выбери одну игру."); return; }
+            var game = games[sel[0]];
+            string target = DlssModInstall.FindGameFolder(game.Dir);
+            if (target == null) { ShowMsg("Не нашёл главный файл игры (он кончается на Shipping.exe или лежит в Win64). Программа не знает, куда копировать мод."); return; }
+            var exeNames = Directory.GetFiles(target, "*.exe").Select(f => Path.GetFileNameWithoutExtension(f)).ToArray();
+            if (Util.Running(exeNames)) { ShowMsg("Игра запущена — закрой её и попробуй снова."); return; }
+            // Программа сама берёт архив под видеокарту (RTX 20, 30, 40 или 50); человек выбирает только вариант мода
+            int gen = NvTech.Generation(NvTech.Name);
+            if (gen <= 1) { ShowMsg(Lang.F("Для DLSS-модов нужна видеокарта NVIDIA RTX 20, 30, 40 или 50 серии. У тебя: {0}.", NvTech.Name)); return; }
+            int v = ButtonsDialog.Show(this, Lang.F("Какой мод ставить?"),
+                Lang.F("Выбери вариант. Программа сама возьмёт архив под твою видеокарту (RTX {0}0 серии).\n\nOptiScaler — сборка OptiScaler с проходом DLSS Neural Rendering.\nRenoDx — готовая сборка RenoDx (файлы NVIDIA Streamline и DLSS).\n\nЭто неофициальные моды: NVIDIA и разработчики игр их не поддерживают.", gen),
+                new[] { "OptiScaler", "RenoDx" }, 0);
+            if (v < 0) return;
+            string variant = v == 0 ? "OptiScaler" : "RenoDx";
+            string source = PickModFolder();
+            if (source == null) return;
+            var items = DlssArchive.Scan(source);
+            var pick = DlssArchive.Pick(items, variant, gen);
+            if (pick == null)
+            {
+                ShowMsg(items.Count == 0
+                    ? Lang.F("В папке нет архивов мода (zip). Скачай OptiScaler или RenoDx для своей видеокарты и положи архивы в эту папку. Программа ничего не скачивает — только берёт файлы из папки, которую ты выбрал.")
+                    : Lang.F("В папке нет архива {0} для RTX {1}0 серии. Есть: {2}.", variant, gen, string.Join(", ", items.Select(i => i.Name))));
+                return;
+            }
+            // Архив распаковываем во временную папку, копируем оттуда и потом удаляем
+            string tempDir = Path.Combine(Path.GetTempPath(), "go-dlssmod-" + Guid.NewGuid().ToString("N"));
+            string err = null;
+            Busy(delegate { try { DlssArchive.Extract(pick.Path, tempDir); } catch (Exception ex) { err = ex.Message; } });
+            try
+            {
+                if (err != null) { ShowMsg(Lang.F("Не получилось распаковать архив: {0}.", err)); return; }
+                string root = DlssArchive.ModRoot(tempDir);
+                var plan = DlssModInstall.Plan(root);
+                if (plan.Count == 0 || !DlssModInstall.HasDll(plan)) { ShowMsg(Lang.F("В архиве нет DLL-файлов мода — копировать нечего.")); return; }
+                int replaces = plan.Count(rel => File.Exists(Path.Combine(target, rel)));
+                string shown = string.Join("\n", plan.Take(12)) + (plan.Count > 12 ? "\n…" : "");
+                if (!AskYesNo(Lang.F("Установить архив «{0}» в папку игры «{1}»:\n{2}\n\n{3}\n\nЗаменит существующие файлы: {4} (их сохраню рядом с расширением .bak).\n\nПрограмма ничего не запускает и не скачивает. Продолжить?",
+                                     pick.Name, game.Name, target, shown, replaces))) return;
+                Busy(delegate
+                {
+                    ClearOut();
+                    Log.Head(Lang.F("Установка DLSS-мода в «{0}»", game.Name));
+                    Log.Ok(Lang.F("Выбран архив: {0} ({1}, RTX {2}0)", pick.Name, variant, gen));
+                    foreach (var line in DlssModInstall.Copy(root, target, plan))
+                        if (line.StartsWith("ошибка", StringComparison.Ordinal)) Log.Bad(line); else Log.Ok(line);
+                    Log.Info(Lang.T(variant == "RenoDx" ? "RenoDx — автор clshortfuse (Carlos Lopez Jr.), github.com/clshortfuse/renodx." : "Основа мода: OptiScaler (github.com/optiscaler/OptiScaler) и Dagherbou/OptiScaler_DLSSNR."));
+                    Log.Tip(Lang.F("Проверить, что стоит, можно кнопкой «Выбрать игру…» — там же видно, какие файлы DLSS лежат в игре."));
+                });
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        // Скачать нашу сборку с GitHub, сверить SHA256 и поставить только файлы мода (OptiScaler.ini не трогаем)
+        void InstallOurDlssBuild()
+        {
+            if (!OurDlssBuild.Configured) { ShowMsg(Lang.F("Наша сборка пока не опубликована на GitHub. Её можно поставить из папки — кнопка «Установить из папки…».")); return; }
+            if (foundGames == null || foundGames.Count == 0) { ShowMsg("Игры ещё не найдены — открой «Профили игр» и нажми «Найти игры заново»."); return; }
+            var games = foundGames.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var sel = ChoiceDialog.Show(this, "Установить нашу сборку DLSS", "Выбери одну игру. Программа скачает архив с GitHub, проверит его и скопирует только файлы мода.",
+                games.Select(g => g.Name).ToList(), games.Select(g => false).ToList(), "Дальше", "accent", "Игры не найдены", 520);
+            if (sel == null || sel.Count == 0) return;
+            if (sel.Count > 1) { ShowMsg("Выбери одну игру."); return; }
+            var game = games[sel[0]];
+            string target = DlssModInstall.FindGameFolder(game.Dir);
+            if (target == null) { ShowMsg("Не нашёл главный файл игры (он кончается на Shipping.exe или лежит в Win64). Программа не знает, куда копировать мод."); return; }
+            var exeNames = Directory.GetFiles(target, "*.exe").Select(f => Path.GetFileNameWithoutExtension(f)).ToArray();
+            if (Util.Running(exeNames)) { ShowMsg("Игра запущена — закрой её и попробуй снова."); return; }
+            int gen = NvTech.Generation(NvTech.Name);
+            if (gen <= 1) { ShowMsg(Lang.F("Для DLSS-модов нужна видеокарта NVIDIA RTX 20, 30, 40 или 50 серии. У тебя: {0}.", NvTech.Name)); return; }
+            if (!AskYesNo(Lang.F("Скачать нашу сборку OptiScaler с GitHub и поставить её в «{0}»?\n\nПрограмма проверит контрольную сумму, распакует архив во временную папку и скопирует только файлы мода. Старые файлы сохраню рядом с расширением .bak. Файл OptiScaler.ini не трогаю — это твои настройки.\n\nЗапускать ничего не будет. Продолжить?", game.Name))) return;
+
+            OurDlssBuild.Release rel = null;
+            string err = null;
+            Busy(delegate { rel = OurDlssBuild.Fetch(out err); });
+            if (rel == null) { ShowMsg(Lang.F("Не получилось получить сборку с GitHub: {0}.", err)); return; }
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "go-ourdlss-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                string zip = Path.Combine(tempDir, OurDlssBuild.AssetName);
+                string saved = null;
+                err = null;
+                Busy(delegate { saved = OurDlssBuild.Download(rel, zip, out err); });
+                if (saved == null) { ShowMsg(Lang.F("Не получилось скачать сборку: {0}.", err)); return; }
+                string modDir = Path.Combine(tempDir, "mod");
+                err = null;
+                Busy(delegate { try { DlssArchive.Extract(zip, modDir); } catch (Exception ex) { err = ex.Message; } });
+                if (err != null) { ShowMsg(Lang.F("Не получилось распаковать архив: {0}.", err)); return; }
+                string root = DlssArchive.ModRoot(modDir);
+                var plan = DlssModInstall.Plan(root);
+                // настройки игрока (OptiScaler.ini) из сборки не ставим: они у человека свои
+                plan.RemoveAll(p => string.Equals(Path.GetFileName(p), "OptiScaler.ini", StringComparison.OrdinalIgnoreCase));
+                if (plan.Count == 0 || !DlssModInstall.HasDll(plan)) { ShowMsg(Lang.F("В архиве нет DLL-файлов мода — копировать нечего.")); return; }
+                int replaces = plan.Count(rel2 => File.Exists(Path.Combine(target, rel2)));
+                string shown = string.Join("\n", plan.Take(12)) + (plan.Count > 12 ? "\n…" : "");
+                if (!AskYesNo(Lang.F("Установить сборку {0} в папку игры «{1}»:\n{2}\n\n{3}\n\nЗаменит существующие файлы: {4} (их сохраню рядом с расширением .bak).\n\nПрограмма ничего не запускает. Продолжить?",
+                                     rel.Tag, game.Name, target, shown, replaces))) return;
+                Busy(delegate
+                {
+                    ClearOut();
+                    Log.Head(Lang.F("Установка DLSS-мода в «{0}»", game.Name));
+                    Log.Ok(Lang.F("Скачана сборка {0} с GitHub, SHA256 совпала", rel.Tag));
+                    foreach (var line in DlssModInstall.Copy(root, target, plan))
+                        if (line.StartsWith("ошибка", StringComparison.Ordinal)) Log.Bad(line); else Log.Ok(line);
+                    Log.Info(Lang.T("Основа мода: OptiScaler (github.com/optiscaler/OptiScaler) и Dagherbou/OptiScaler_DLSSNR."));
+                    Log.Tip(Lang.F("Проверить, что стоит, можно кнопкой «Выбрать игру…» — там же видно, какие файлы DLSS лежат в игре."));
+                });
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        // Папка, которую выбрал человек с файлами мода
+        string PickModFolder()
+        {
+            using (var fb = new FolderBrowserDialog { Description = Lang.T("Выбери папку, где лежат скачанные архивы мода (zip)") })
+                return fb.ShowDialog(this) == DialogResult.OK ? fb.SelectedPath : null;
         }
 
         // ---------- «Главное»
@@ -2644,7 +2778,7 @@ namespace VrOptimizer
         {
             var apps = Info.GetHeavyApps(true, 0).Where(a => !Info.ProtectedNames.Contains(a.Name, StringComparer.OrdinalIgnoreCase)).ToList();
             var labels = apps.Select(a => a.Title + "   ·   " + Util.FormatSize(a.MB)).ToList();
-            var sel = ChoiceDialog.Show(this, "Перед игрой",
+            var sel = ChoiceDialog.Show(this, "Подготовка к игре",
                 "Отметь программы, которые можно закрыть на время игры — они освободят память и процессор.\n" +
                 "Они закроются как по крестику, так что несохранённое лучше сохранить заранее.\n" +
                 "Даже если ничего не отмечать, VR-программы получат высокий приоритет.",
@@ -2968,6 +3102,10 @@ namespace VrOptimizer
                     if (sensorsWin != null)
                     {
                         Snap(sensorsWin, Path.Combine(dir, "sensors-window.png"));
+                        // прокрутили вниз, чтобы увидеть строки процессора и ядра
+                        sensorsWin.ScrollSensorsForTest(900);
+                        Application.DoEvents();
+                        Snap(sensorsWin, Path.Combine(dir, "sensors-window-cores.png"));
                         sensorsWin.ShowTabForTest(0);   // «Видеокарта»: данные читаются в фоне — ждём
                         Util.Wait(2.5);
                         Application.DoEvents();

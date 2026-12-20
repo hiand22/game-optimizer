@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
@@ -212,6 +213,345 @@ namespace VrOptimizer
             }
             else Log.Info("В папке игры нет файлов DLSS — значит, DLSS в этой игре нет и драйвер его не добавит. Попробуй FSR или XeSS в настройках графики игры.");
             return found.Dlss.Count > 0;
+        }
+    }
+
+    // Установка мода из папки, которую выбрал человек. Ничего не скачивает и не запускает: только копирует файлы.
+    // Исполняемые файлы и скрипты из папки мода не переносятся; существующие файлы сохраняются рядом как .bak-<время>.
+    static class DlssModInstall
+    {
+        static readonly HashSet<string> Blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".exe", ".bat", ".cmd", ".ps1", ".msi", ".vbs", ".js", ".lnk", ".scr", ".com", ".reg", ".hta" };
+
+        public static bool IsBlocked(string path) { return Blocked.Contains(Path.GetExtension(path)); }
+
+        // Файлы мода (пути относительно папки), без исполняемых и скриптов и без ссылок
+        public static List<string> Plan(string source)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrEmpty(source) || !Directory.Exists(source)) return list;
+            string root = Path.GetFullPath(source).TrimEnd('\\');
+            foreach (var f in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+            {
+                if (Blocked.Contains(Path.GetExtension(f))) continue;
+                try { if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
+                list.Add(Path.GetFullPath(f).Substring(root.Length + 1));
+            }
+            return list;
+        }
+
+        public static bool HasDll(List<string> plan)
+        {
+            return plan.Any(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Папка, где лежит главный exe игры: сначала «…-Win64-Shipping.exe», иначе крупный exe в папке Win64 (без CrashReport)
+        public static string FindGameFolder(string gameDir)
+        {
+            if (string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir)) return null;
+            string byShipping = Search(gameDir, delegate(string dir)
+            {
+                return Directory.EnumerateFiles(dir, "*Win64-Shipping.exe").Any();
+            });
+            if (byShipping != null) return byShipping;
+            return Search(gameDir, delegate(string dir)
+            {
+                if (!string.Equals(Path.GetFileName(dir), "Win64", StringComparison.OrdinalIgnoreCase)) return false;
+                return Directory.EnumerateFiles(dir, "*.exe").Any(f => !Path.GetFileName(f).StartsWith("CrashReport", StringComparison.OrdinalIgnoreCase) && new FileInfo(f).Length > 20L * 1024 * 1024);
+            });
+        }
+
+        // Поиск в ширину, не глубже 4 уровней и не больше 3000 папок
+        static string Search(string root, Func<string, bool> matches)
+        {
+            var queue = new Queue<KeyValuePair<string, int>>();
+            queue.Enqueue(new KeyValuePair<string, int>(root, 0));
+            int visited = 0;
+            while (queue.Count > 0 && visited < 3000)
+            {
+                var cur = queue.Dequeue();
+                visited++;
+                try
+                {
+                    if (matches(cur.Key)) return cur.Key;
+                    if (cur.Value >= 4) continue;
+                    foreach (var sub in Directory.EnumerateDirectories(cur.Key))
+                    {
+                        try { if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
+                        queue.Enqueue(new KeyValuePair<string, int>(sub, cur.Value + 1));
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        // Копирует план в папку игры. Существующий файл сначала переименовывается в .bak-<время>. Возвращает строки для журнала
+        public static List<string> Copy(string source, string target, List<string> plan)
+        {
+            var log = new List<string>();
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            foreach (var rel in plan)
+            {
+                string src = Path.Combine(source, rel), dst = Path.Combine(target, rel);
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                    if (File.Exists(dst))
+                    {
+                        string bak = dst + ".bak-" + stamp;
+                        File.Move(dst, bak);
+                        log.Add("сохранил старый: " + rel + " → " + Path.GetFileName(bak));
+                    }
+                    File.Copy(src, dst, false);
+                    if (new FileInfo(dst).Length != new FileInfo(src).Length) throw new IOException("размер не совпал");
+                    log.Add("скопировал: " + rel);
+                }
+                catch (Exception ex) { log.Add("ошибка: " + rel + " — " + ex.Message); }
+            }
+            return log;
+        }
+    }
+
+    // Наша сборка OptiScaler (NR и перевод) с GitHub. Программа берёт архив из последнего выпуска репозитория Repo,
+    // сверяет SHA256 из описания выпуска (строка «NR-SHA256: …») и потом ставит только файлы мода, без запуска.
+    // Пока Repo пустой, программа ничего не скачивает и говорит, что сборка ещё не опубликована.
+    static class OurDlssBuild
+    {
+        public const string Repo = "hiand22/game-optimizer";     // репозиторий, куда выкладывается сборка (предварительный выпуск, не «последний»)
+        public const string AssetName = "OptiScaler-NR-RU.zip";  // имя архива в выпуске
+        public const long MaxBytes = 300L * 1024 * 1024;
+
+        public static bool Configured { get { return !string.IsNullOrEmpty(Repo); } }
+
+        // Подписывается не сам архив, а строка «GO-DLSS-BUILD-v1» + перевод строки + SHA256 архива (ключ обновлений).
+        // Префикс отделяет эту подпись от подписи обновлений программы: одна подпись не годится для другой.
+        const string SigPrefix = "GO-DLSS-BUILD-v1\n";
+
+        // Подпись ключом обновлений. Без ключа в программе такую сборку не принимаем (в отличие от обновлений).
+        public static bool SignatureOk(string sha256, string signature)
+        {
+            if (!UpdateSignature.Required) return false;
+            if (string.IsNullOrEmpty(sha256) || string.IsNullOrEmpty(signature)) return false;
+            byte[] msg = System.Text.Encoding.UTF8.GetBytes(SigPrefix + sha256.ToLowerInvariant());
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return UpdateSignature.Verify(sha.ComputeHash(msg), signature);
+        }
+
+        public class Release
+        {
+            public string Tag, Url, Sha256, Signature;
+            public long Size;
+        }
+
+        // Последний выпуск с архивом. Если что-то не так, возвращает null и причину в error
+        public static Release Fetch(out string error)
+        {
+            error = null;
+            if (!Configured) { error = "сборка ещё не опубликована"; return null; }
+            try
+            {
+                Updater.EnableTls();
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases?per_page=20&t=" + DateTime.UtcNow.Ticks);
+                req.UserAgent = "GameOptimizer-DlssBuild";
+                req.Accept = "application/vnd.github+json";
+                req.Headers["Cache-Control"] = "no-cache";
+                req.Timeout = 15000;
+                string json;
+                using (var resp = req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), System.Text.Encoding.UTF8))
+                    json = sr.ReadToEnd();
+                // список выпусков: берём первый не черновик, в котором есть наш архив (предварительные выпуски тоже подходят)
+                Dictionary<string, object> d = null;
+                foreach (var o in (new JavaScriptSerializer { MaxJsonLength = 50 * 1024 * 1024 }.DeserializeObject(json) as object[]) ?? new object[0])
+                {
+                    var cand = o as Dictionary<string, object>;
+                    if (cand == null) continue;
+                    object draft;
+                    if (cand.TryGetValue("draft", out draft) && draft is bool && (bool)draft) continue;
+                    if (!HasAsset(cand)) continue;
+                    d = cand;
+                    break;
+                }
+                if (d == null) { error = "на GitHub нет выпуска с файлом " + AssetName; return null; }
+                var rel = new Release();
+                object tag, body, assets;
+                rel.Tag = d.TryGetValue("tag_name", out tag) ? tag as string : null;
+                string notes = d.TryGetValue("body", out body) ? (body as string ?? "") : "";
+                var m = Regex.Match(notes, @"NR-SHA256:\s*([0-9a-fA-F]{64})");
+                if (m.Success) rel.Sha256 = m.Groups[1].Value.ToLowerInvariant();
+                var sm = Regex.Match(notes, @"NR-SIGNATURE:\s*([A-Za-z0-9+/=]{100,})");
+                if (sm.Success) rel.Signature = sm.Groups[1].Value;
+                if (d.TryGetValue("assets", out assets) && assets is System.Collections.IEnumerable)
+                {
+                    foreach (var a in (System.Collections.IEnumerable)assets)
+                    {
+                        var ad = a as IDictionary<string, object>;
+                        if (ad == null) continue;
+                        object name, url, size;
+                        if (!ad.TryGetValue("name", out name) || !string.Equals(name as string, AssetName, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (ad.TryGetValue("browser_download_url", out url)) rel.Url = url as string;
+                        if (ad.TryGetValue("size", out size)) { try { rel.Size = Convert.ToInt64(size); } catch { } }
+                    }
+                }
+                if (rel.Tag == null || rel.Url == null) { error = "в последнем выпуске нет файла " + AssetName; return null; }
+                // качаем только с GitHub этого репозитория и только с контрольной суммой
+                Uri u;
+                if (!Uri.TryCreate(rel.Url, UriKind.Absolute, out u) || u.Scheme != Uri.UriSchemeHttps ||
+                    !u.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                    !u.AbsolutePath.StartsWith("/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
+                { error = "ссылка на архив ведёт не туда"; return null; }
+                if (rel.Sha256 == null) { error = "в описании выпуска нет строки «NR-SHA256»"; return null; }
+                if (!UpdateSignature.Required) { error = "в программе нет ключа проверки подписи — сборка не ставится"; return null; }
+                if (rel.Signature == null) { error = "в описании выпуска нет строки «NR-SIGNATURE» — без подписи сборка не ставится"; return null; }
+                if (rel.Size <= 0 || rel.Size > MaxBytes) { error = "размер архива подозрительный"; return null; }
+                return rel;
+            }
+            catch (System.Net.WebException ex)
+            {
+                var hr = ex.Response as System.Net.HttpWebResponse;
+                error = hr != null && hr.StatusCode == System.Net.HttpStatusCode.NotFound ? "на GitHub пока нет выпусков" : "нет связи с GitHub (" + ex.Message + ")";
+                return null;
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+        }
+
+        static bool HasAsset(Dictionary<string, object> release)
+        {
+            object assets;
+            if (!release.TryGetValue("assets", out assets) || !(assets is System.Collections.IEnumerable)) return false;
+            foreach (var a in (System.Collections.IEnumerable)assets)
+            {
+                var ad = a as IDictionary<string, object>;
+                object name;
+                if (ad != null && ad.TryGetValue("name", out name) && string.Equals(name as string, AssetName, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        // Скачивает архив в файл и сверяет SHA256. Возвращает путь к файлу или null (причина в error)
+        public static string Download(Release rel, string file, out string error)
+        {
+            error = null;
+            try
+            {
+                Updater.EnableTls();
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(rel.Url);
+                req.UserAgent = "GameOptimizer-DlssBuild";
+                req.Timeout = 30000;
+                req.ReadWriteTimeout = 30000;
+                using (var resp = req.GetResponse())
+                using (var input = resp.GetResponseStream())
+                using (var output = File.Create(file))
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    var buf = new byte[65536];
+                    long done = 0;
+                    int n;
+                    while ((n = input.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        done += n;
+                        if (done > MaxBytes) throw new IOException("архив подозрительно большой");
+                        output.Write(buf, 0, n);
+                        sha.TransformBlock(buf, 0, n, null, 0);
+                    }
+                    sha.TransformFinalBlock(new byte[0], 0, 0);
+                    string got = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
+                    if (got != rel.Sha256) throw new IOException("контрольная сумма не совпала");
+                    if (!SignatureOk(got, rel.Signature)) throw new IOException("подпись сборки не совпала — это не наша сборка, ставить нельзя");
+                }
+                return file;
+            }
+            catch (Exception ex)
+            {
+                try { File.Delete(file); } catch { }
+                error = ex.Message;
+                return null;
+            }
+        }
+    }
+
+    // Архивы мода в папке: программа сама выбирает архив под видеокарту (RTX 20, 30, 40 или 50),
+    // человек выбирает только вариант мода (OptiScaler или RenoDx). Архивы узнаём по имени файла.
+    static class DlssArchive
+    {
+        public class Item
+        {
+            public string Path;        // полный путь к zip-архиву
+            public string Variant;     // "OptiScaler" или "RenoDx"
+            public HashSet<int> Gens;  // поколения RTX: 2 — RTX 20, 3 — RTX 30, 4 — RTX 40, 5 — RTX 50
+            public bool PreSR;         // «PreSR Multipass» — отдельная сборка; берём её, только если обычной нет
+            public string Name { get { return System.IO.Path.GetFileName(Path); } }
+        }
+
+        // Разбор имени: вариант и серии RTX. Архив без серии в названии пропускаем (например, v0.1.1: там нет DLSS-NR от NVIDIA)
+        public static Item Parse(string file)
+        {
+            string name = System.IO.Path.GetFileName(file);
+            string variant = Regex.IsMatch(name, "renodx", RegexOptions.IgnoreCase) ? "RenoDx"
+                           : Regex.IsMatch(name, "optiscaler", RegexOptions.IgnoreCase) ? "OptiScaler" : null;
+            if (variant == null) return null;
+            var m = Regex.Match(name, @"RTX\s*((?:[2-5]0)(?:-[2-5]0)*)", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            var gens = new HashSet<int>();
+            foreach (var part in m.Groups[1].Value.Split('-')) gens.Add(part[0] - '0');
+            return new Item { Path = file, Variant = variant, Gens = gens, PreSR = Regex.IsMatch(name, "presr", RegexOptions.IgnoreCase) };
+        }
+
+        // Все архивы мода в папке (только верхний уровень, без вложенных папок)
+        public static List<Item> Scan(string folder)
+        {
+            var list = new List<Item>();
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return list;
+            foreach (var f in Directory.GetFiles(folder, "*.zip"))
+            {
+                var it = Parse(f);
+                if (it != null) list.Add(it);
+            }
+            return list;
+        }
+
+        // Архив нужного варианта для поколения карты: сначала тот, что только для этой серии, потом общий (20-30-40);
+        // обычная сборка важнее PreSR. Возвращает null, если такого архива нет
+        public static Item Pick(IEnumerable<Item> items, string variant, int gen)
+        {
+            return items.Where(i => i.Variant == variant && i.Gens.Contains(gen))
+                        .OrderBy(i => i.Gens.Count).ThenBy(i => i.PreSR ? 1 : 0).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+        }
+
+        // Распаковка zip в папку dir. Пути, которые уходят за её пределы, и исполняемые файлы пропускаются
+        public static void Extract(string zipPath, string dir)
+        {
+            string full = System.IO.Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+            using (var zip = new System.IO.Compression.ZipArchive(File.OpenRead(zipPath), System.IO.Compression.ZipArchiveMode.Read))
+            {
+                foreach (var e in zip.Entries)
+                {
+                    if (e.FullName.EndsWith("/", StringComparison.Ordinal) || e.FullName.EndsWith("\\", StringComparison.Ordinal)) continue;
+                    string dst;
+                    try { dst = System.IO.Path.GetFullPath(System.IO.Path.Combine(full, e.FullName)); }
+                    catch (ArgumentException) { continue; }
+                    if (!dst.StartsWith(full, StringComparison.OrdinalIgnoreCase)) continue;   // «../» или абсолютный путь — пропускаем
+                    if (DlssModInstall.IsBlocked(dst)) continue;
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dst));
+                    using (var src = e.Open())
+                    using (var outFs = File.Create(dst))
+                        src.CopyTo(outFs);
+                }
+            }
+        }
+
+        // Архив мог распаковаться в одну вложенную папку (так устроен RenoDx): берём её, пока в текущей папке нет файлов
+        public static string ModRoot(string dir)
+        {
+            string cur = dir;
+            while (Directory.GetFiles(cur).Length == 0)
+            {
+                var subs = Directory.GetDirectories(cur);
+                if (subs.Length != 1) break;
+                cur = subs[0];
+            }
+            return cur;
         }
     }
 }

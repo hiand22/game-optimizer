@@ -14,6 +14,7 @@ import time
 import shutil
 import threading
 import subprocess
+import signal
 import urllib.request
 from collections import deque
 
@@ -162,6 +163,85 @@ TX = {
     "col_cpu": ("Процессор", "Процесор", "CPU", "CPU"),
     "col_ram": ("Память", "Пам'ять", "Memory", "Speicher"),
     "graph_min": ("за минуту", "за хвилину", "last minute", "letzte Minute"),
+    "cores_title": ("Ядра процессора", "Ядра процесора", "CPU cores", "CPU-Kerne"),
+    "cores_desc": ("Загрузка каждого ядра за последнюю минуту. Красным — выше 80 %.", "Навантаження кожного ядра за останню хвилину. Червоним — вище 80 %.",
+                   "Load of each core over the last minute. Red above 80 %.", "Last jedes Kerns in der letzten Minute. Rot über 80 %."),
+    "core": ("Ядро", "Ядро", "Core", "Kern"),
+    "minmaxavg": ("мин · макс · сред.", "мін · макс · сер.", "min · max · avg", "min · max · Ø"),
+    "p_system": ("Система", "Система", "System", "System"),
+    "cl_t": ("Очистка для работы и игр", "Очищення для роботи і ігор", "Cleanup for work and games", "Aufräumen für Arbeit und Spiele"),
+    "cl_d": ("Освободить место и память: миниатюры можно удалить без риска, программы закрываются только по вашему выбору.",
+             "Звільнити місце й пам'ять: мініатюри можна видалити без ризику, програми закриваються лише за вашим вибором.",
+             "Free space and memory: thumbnails are safe to delete, programs close only when you choose them.",
+             "Speicher und Arbeitsspeicher freigeben: Miniaturansichten lassen sich gefahrlos löschen, Programme werden nur auf Ihre Wahl beendet."),
+    "cl_btn": ("Открыть очистку…", "Відкрити очищення…", "Open cleanup…", "Aufräumen öffnen…"),
+    "cl_title": ("Очистка", "Очищення", "Cleanup", "Aufräumen"),
+    "cl_thumbs": ("Миниатюры картинок: %s файлов, %s. Их можно удалить — система создаст их заново.",
+                  "Мініатюри зображень: %s файлів, %s. Їх можна видалити — система створить їх знову.",
+                  "Image thumbnails: %s files, %s. Safe to delete — the system recreates them.",
+                  "Bildminiaturen: %s Dateien, %s. Lässt sich löschen — das System erstellt sie neu."),
+    "cl_do_thumbs": ("Удалить миниатюры", "Видалити мініатюри", "Delete thumbnails", "Miniaturansichten löschen"),
+    "cl_apps": ("Программы, которые можно закрыть (отметь нужные)", "Програми, які можна закрити (відміть потрібні)",
+                "Programs you can close (tick the ones to close)", "Programme, die du schließen kannst (markiere sie)"),
+    "cl_warn": ("Закроются только отмеченные. Несохранённые данные в них пропадут. Рабочий стол, службы и Steam не предлагаются.",
+                "Закриються лише відмічені. Незбережені дані в них зникнуть. Робочий стіл, служби та Steam не пропонуються.",
+                "Only ticked programs close. Unsaved data in them will be lost. The desktop, services and Steam are not offered.",
+                "Nur die markierten Programme werden beendet. Nicht gespeicherte Daten darin gehen verloren. Desktop, Dienste und Steam werden nicht angeboten."),
+    "cl_none": ("Тяжёлых программ пользователя сейчас не видно.", "Важких програм користувача зараз не видно.",
+                "No heavy user programs are running now.", "Gerade laufen keine großen Benutzerprogramme."),
+    "cl_close_sel": ("Закрыть отмеченные", "Закрити позначені", "Close the ticked ones", "Markierte schließen"),
+    "cl_nothing": ("Ничего не отмечено.", "Нічого не відмічено.", "Nothing is ticked.", "Nichts markiert."),
+    "cl_done_thumbs": ("Удалено миниатюр: %s, освобождено %s.", "Видалено мініатюр: %s, звільнено %s.",
+                       "Thumbnails deleted: %s, freed %s.", "Miniaturansichten gelöscht: %s, %s frei."),
+    "cl_done_close": ("Закрыто: %s. Не удалось закрыть: %s.", "Закрито: %s. Не вдалося закрити: %s.",
+                      "Closed: %s. Could not close: %s.", "Beendet: %s. Nicht beendet: %s."),
+    "sf_t": ("Состояние системы", "Стан системи", "System status", "Systemzustand"),
+    "sf_d": ("Только чтение: программа ничего не меняет. Здесь видно, что стоит проверить.",
+             "Лише читання: програма нічого не змінює. Тут видно, що варто перевірити.",
+             "Read-only: nothing is changed. Shows what is worth checking.",
+             "Nur Lesezugriff: Es wird nichts geändert. Hier sehen Sie, was sich zu prüfen lohnt."),
+    "sf_ram": ("Память: занято %s из %s, свободно %s", "Пам'ять: зайнято %s з %s, вільно %s",
+               "Memory: %s used of %s, %s free", "Speicher: %s belegt von %s, %s frei"),
+    "sf_swap": ("Подкачка: занято %s из %s", "Підкачка: зайнято %s з %s", "Swap: %s used of %s", "Auslagerung: %s belegt von %s"),
+    "sf_swap_none": ("Подкачки нет", "Підкачки немає", "No swap", "Keine Auslagerung"),
+    "sf_disk": ("Диск /: свободно %s из %s", "Диск /: вільно %s з %s", "Disk /: %s free of %s", "Laufwerk /: %s frei von %s"),
+    "sf_journal": ("Журнал системы занимает %s", "Системний журнал займає %s", "System journal takes %s", "Systemprotokoll belegt %s"),
+    "sf_failed_n": ("Упавших служб: %s", "Збійних служб: %s", "Failed services: %s", "Fehlgeschlagene Dienste: %s"),
+    "sf_failed_none": ("Упавших служб нет", "Збійних служб немає", "No failed services", "Keine fehlgeschlagenen Dienste"),
+    "sf_nosystemd": ("Службы systemd недоступны — проверка служб пропущена", "Служби systemd недоступні — перевірку пропущено",
+                     "systemd services unavailable — service check skipped", "systemd-Dienste nicht verfügbar – Dienstprüfung übersprungen"),
+    "sf_trim_on": ("TRIM для SSD включён", "TRIM для SSD увімкнено", "SSD TRIM is on", "SSD-TRIM ist aktiv"),
+    "sf_trim_off": ("TRIM для SSD выключен — диск может со временем работать медленнее",
+                    "TRIM для SSD вимкнено — диск може з часом працювати повільніше",
+                    "SSD TRIM is off — the drive may slow down over time",
+                    "SSD-TRIM ist aus – die Festplatte kann mit der Zeit langsamer werden"),
+    "sf_trim_none": ("TRIM: таймер fstrim не найден", "TRIM: таймер fstrim не знайдено", "TRIM: fstrim timer not found", "TRIM: fstrim-Timer nicht gefunden"),
+    "sf_refresh": ("Обновить", "Оновити", "Refresh", "Aktualisieren"),
+    "sf_trim_btn": ("Уменьшить журнал до 200 МБ…", "Зменшити журнал до 200 МБ…", "Shrink journal to 200 MB…", "Protokoll auf 200 MB verkleinern…"),
+    "sf_trim_q": ("Уменьшить журнал системы?", "Зменшити системний журнал?", "Shrink the system journal?", "Systemprotokoll verkleinern?"),
+    "sf_trim_detail": ("Старые записи журнала будут удалены насовсем, новые останутся. На игры и программы это не влияет.",
+                       "Старі записи журналу буде видалено назавжди, нові залишаться. На ігри й програми це не впливає.",
+                       "Old journal entries will be deleted permanently; new ones stay. This does not affect games or programs.",
+                       "Alte Protokolleinträge werden dauerhaft gelöscht, neue bleiben. Spiele und Programme sind nicht betroffen."),
+    "sf_trim_go": ("Уменьшить", "Зменшити", "Shrink", "Verkleinern"),
+    "sys_t": ("Подкачка и состояние системы", "Підкачка та стан системи", "Swap and system state", "Auslagerung und Systemzustand"),
+    "sys_d": ("Подкачка (swap) — насколько система уходит из памяти в подкачку. Меняется до перезагрузки, откатывается кнопкой «Вернуть как было» на странице «Режимы».",
+              "Підкачка (swap) — наскільки система йде з пам'яті в підкачку. Змінюється до перезавантаження, відкочується кнопкою «Повернути як було» на сторінці «Режими».",
+              "Swap — how eagerly the system moves memory into swap. Changes last until reboot and can be undone with «Restore» on the «Modes» page.",
+              "Auslagerung (Swap) — wie schnell das System in den Auslagerungsspeicher wechselt. Gilt bis zum Neustart und lässt sich auf der Seite „Modi“ mit „Wiederherstellen“ rückgängig machen."),
+    "sys_work": ("Для работы (60)", "Для роботи (60)", "For work (60)", "Für Arbeit (60)"),
+    "sys_games": ("Для игр (10)", "Для ігор (10)", "For games (10)", "Für Spiele (10)"),
+    "sys_state": ("Подкачка сейчас: %s", "Підкачка зараз: %s", "Swap right now: %s", "Auslagerung jetzt: %s"),
+    "sys_deck_t": ("Steam Deck", "Steam Deck", "Steam Deck", "Steam Deck"),
+    "sys_deck_d": ("На Steam Deck доступен только режим «Для игр». На SteamOS системные файлы только для чтения, поэтому программа меняет только то, что действует до перезагрузки. Обновление SteamOS может сбросить такие изменения — тогда их нужно повторить.",
+                   "На Steam Deck доступний лише режим «Для ігор». На SteamOS системні файли лише для читання, тож програма змінює лише те, що діє до перезавантаження. Оновлення SteamOS може скинути такі зміни — тоді їх треба повторити.",
+                   "On Steam Deck only the «For games» mode is offered. On SteamOS system files are read-only, so the app only changes what lasts until reboot. A SteamOS update may reset these changes — then repeat them.",
+                   "Auf dem Steam Deck gibt es nur den Modus „Für Spiele“. Auf SteamOS sind Systemdateien schreibgeschützt, daher ändert das Programm nur, was bis zum Neustart gilt. Ein SteamOS-Update kann das zurücksetzen — dann wiederholen."),
+    "log_start": ("Писать в файл", "Писати у файл", "Write to file", "In Datei schreiben"),
+    "log_stop": ("Остановить запись", "Зупинити запис", "Stop recording", "Aufnahme beenden"),
+    "log_writing": ("Пишу в файл: %s", "Пишу у файл: %s", "Writing to: %s", "Schreibe in: %s"),
+    "log_saved": ("Записано: %s", "Записано: %s", "Saved: %s", "Gespeichert: %s"),
+    "log_error": ("Не получилось записать: %s", "Не вдалося записати: %s", "Couldn't write: %s", "Schreiben fehlgeschlagen: %s"),
     "no_gpu_data": ("нет данных", "немає даних", "no data", "keine Daten"),
     "gpu_sleep": ("спит — бережёт батарею", "спить — береже батарею", "asleep — saving battery", "schläft — spart Akku"),
     # режимы
@@ -712,6 +792,271 @@ def pkg_cmd(pkg):
     return pkg
 
 
+def documents_dir():
+    """Папка «Документы» пользователя (как в системе), иначе ~/Documents"""
+    try:
+        from gi.repository import GLib
+        d = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS)
+        if d:
+            return d
+    except Exception:
+        pass
+    return os.path.join(os.path.expanduser("~"), "Documents")
+
+
+def csv_num(v):
+    """Число для CSV: до трёх знаков, без лишних нулей; нет значения — пусто (как на Windows)"""
+    if v is None or (isinstance(v, float) and v != v):
+        return ""
+    s = "%.3f" % float(v)
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def core_getter(cid):
+    """Загрузка одного ядра по номеру процессора в системе, а не по месту в списке: иначе при выключенных ядрах цифры сдвигаются"""
+    def get(s):
+        cores = s.get("cores") or []
+        ids = s.get("core_ids")
+        if ids is None:                     # нет номеров — берём по порядку
+            ids = list(range(len(cores)))
+        return dict(zip(ids, cores)).get(cid)
+    return get
+
+
+# что пишем в файл (как на Windows): процессор, видеокарта, память, сеть; ядра добавляются по их числу
+LOG_COLS = [
+    ("Процессор, загрузка (%)", lambda s: s.get("cpu")),
+    ("Процессор, частота (ГГц)", lambda s: s.get("freq")),
+    ("Процессор, температура (°C)", lambda s: s.get("ctemp")),
+    ("Видеокарта, загрузка (%)", lambda s: s.get("gpu_util")),
+    ("Видеокарта, температура (°C)", lambda s: s.get("gpu_temp")),
+    ("Видеокарта, мощность (Вт)", lambda s: s.get("gpu_power")),
+    ("Память, занято (%)", lambda s: s.get("ram_pct")),
+    ("Сеть, приём (Б/с)", lambda s: s.get("down")),
+    ("Сеть, отдача (Б/с)", lambda s: s.get("upl")),
+]
+
+
+# ------------------------------------------------------------------ очистка для работы и игр (от имени пользователя, без root)
+CACHE_HOME = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+THUMBS = os.path.join(CACHE_HOME, "thumbnails")
+# рабочий стол, службы, терминалы и Steam — их не предлагаем закрывать
+KEEP_PROCS = {
+    "Xorg", "Xwayland", "gnome-shell", "kwin_x11", "kwin_wayland", "plasmashell", "sway", "Hyprland",
+    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio", "dbus-daemon", "dbus-broker", "systemd",
+    "(sd-pam)", "bash", "sh", "zsh", "fish", "python3", "tmux", "ssh-agent", "ibus-daemon", "gvfsd",
+    "gnome-terminal-", "gnome-terminal-server", "konsole", "xfce4-terminal", "xdg-desktop-portal",
+    "steam", "steamwebhelper",
+}
+
+
+def proc_status(pid):
+    """Имя, владелец и память процесса из /proc/<номер>/status; None — процесса нет или это служебный поток ядра"""
+    st = rd("/proc/%s/status" % pid)
+    if not st:
+        return None
+    name = uid = rss = None
+    for line in st.splitlines():
+        parts = line.split()
+        if line.startswith("Name:"):
+            name = line.split(":", 1)[1].strip()
+        elif line.startswith("Uid:") and len(parts) > 1:
+            uid = int(parts[1]) if parts[1].isdigit() else None
+        elif line.startswith("VmRSS:") and len(parts) > 1:
+            rss = int(parts[1]) * 1024 if parts[1].isdigit() else None
+    if name is None or uid is None or not rss:
+        return None
+    return name, uid, rss
+
+
+def user_procs(limit=15, min_mb=40):
+    """Программы текущего пользователя, которые можно закрыть: без рабочего стола и служб, самые тяжёлые — сверху"""
+    me = os.getuid() if hasattr(os, "getuid") else None
+    own = str(os.getpid())
+    try:
+        pids = [p for p in os.listdir(P("/proc")) if p.isdigit() and p != own]
+    except OSError:
+        return []
+    out = []
+    for pid in pids:
+        info = proc_status(pid)
+        if not info:
+            continue
+        name, uid, rss = info
+        if uid != me or name in KEEP_PROCS or rss < min_mb * 1024 * 1024:
+            continue
+        out.append((pid, name, rss))
+    out.sort(key=lambda x: -x[2])
+    return out[:limit]
+
+
+def thumbs_size():
+    n = total = 0
+    for root, _, files in os.walk(THUMBS):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+                n += 1
+            except OSError:
+                pass
+    return n, total
+
+
+def clean_thumbs():
+    """Удаляет только миниатюры картинок — система создаст их заново. Возвращает (файлов, байт)."""
+    n = total = 0
+    for root, _, files in os.walk(THUMBS):
+        for f in files:
+            p = os.path.join(root, f)
+            try:
+                size = os.path.getsize(p)
+                os.remove(p)
+                n += 1
+                total += size
+            except OSError:
+                pass
+    return n, total
+
+
+def close_procs(items):
+    """Мягко закрывает выбранные программы (SIGTERM). items — [(номер, имя)]. Имя проверяем: номер могли занять другие процессы."""
+    ok = fail = 0
+    for pid, name in items:
+        info = proc_status(pid)
+        if not info or info[0] != name:
+            fail += 1
+            continue
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+            ok += 1
+        except (OSError, ValueError):
+            fail += 1
+    return ok, fail
+
+
+# ------------------------------------------------------------------ состояние системы (только чтение, без root)
+def run_out(args, timeout=5):
+    """Команда от имени пользователя: (код возврата, вывод). Команды нет или она зависла — (None, "")."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+
+
+def journal_size(text):
+    """Размер журнала из вывода `journalctl --disk-usage`, например «1.2G»; если не нашли — пусто."""
+    m = re.search(r"take up\s+([0-9.]+\s*[KMGT])", text or "")
+    return m.group(1).replace(" ", "") if m else ""
+
+
+def journal_level(size):
+    """Журнал больше 200 МБ — предупреждаем: его можно уменьшить кнопкой."""
+    m = re.match(r"([0-9.]+)([KMGT])", size or "")
+    if not m:
+        return "ok"
+    v, u = float(m.group(1)), m.group(2)
+    return "warn" if u in ("G", "T") or (u == "M" and v > 200) else "ok"
+
+
+def system_facts():
+    """Состояние системы: список (текст, уровень). Уровни: ok, warn, bad, dim. Ничего в системе не меняет."""
+    rows = []
+    m = meminfo()
+    total, avail = m.get("MemTotal", 0), m.get("MemAvailable", 0)
+    if total:
+        lvl = "bad" if avail < total * 0.05 else "warn" if avail < total * 0.15 else "ok"
+        rows.append((t("sf_ram", human(total - avail), human(total), human(avail)), lvl))
+    st, sf = m.get("SwapTotal", 0), m.get("SwapFree", 0)
+    if st:
+        rows.append((t("sf_swap", human(st - sf), human(st)), "ok"))
+    else:
+        rows.append((t("sf_swap_none"), "dim"))
+    try:
+        vs = os.statvfs(P("/"))
+        free, size = vs.f_bavail * vs.f_frsize, vs.f_blocks * vs.f_frsize
+        if size:
+            lvl = "bad" if free < size * 0.05 else "warn" if free < size * 0.10 else "ok"
+            rows.append((t("sf_disk", human(free), human(size)), lvl))
+    except OSError:
+        pass
+    code, out = run_out(["journalctl", "--disk-usage"])
+    size = journal_size(out) if code == 0 else ""
+    if size:
+        rows.append((t("sf_journal", size), journal_level(size)))
+    if not shutil.which("systemctl"):
+        rows.append((t("sf_nosystemd"), "dim"))
+        return rows
+    code, out = run_out(["systemctl", "--failed", "--no-legend", "--plain"])
+    if code != 0:
+        rows.append((t("sf_nosystemd"), "dim"))
+    else:
+        failed = [x for x in out.splitlines() if re.search(r"\.(service|socket|mount|timer|path|swap|target)\b", x)]
+        if failed:
+            rows.append((t("sf_failed_n", len(failed)), "bad"))
+        else:
+            rows.append((t("sf_failed_none"), "ok"))
+    code, out = run_out(["systemctl", "is-enabled", "fstrim.timer"])
+    state = out.strip()
+    if state == "enabled":
+        rows.append((t("sf_trim_on"), "ok"))
+    elif state in ("", "not-found"):
+        rows.append((t("sf_trim_none"), "dim"))
+    else:
+        rows.append((t("sf_trim_off"), "warn"))
+    return rows
+
+
+class SensorLog:
+    """Запись датчиков в CSV раз в секунду: папка «Документы/GameOptimizer», UTF-8 с подписью, разделитель «;»."""
+
+    def __init__(self):
+        self.f = None
+        self.path = None
+        self.error = None
+        self.cols = []
+
+    @property
+    def active(self):
+        return self.f is not None
+
+    def start(self, s):
+        self.error = None
+        try:
+            folder = os.environ.get("GO_LOG_DIR") or os.path.join(documents_dir(), "GameOptimizer")
+            os.makedirs(folder, exist_ok=True)
+            self.path = os.path.join(folder, "sensors-%s.csv" % time.strftime("%Y-%m-%d-%H%M%S"))
+            ids = s.get("core_ids") or list(range(len(s.get("cores") or [])))
+            self.cols = list(LOG_COLS) + [("Ядро %d, загрузка (%%)" % (pos + 1), core_getter(cid)) for pos, cid in enumerate(ids)]
+            self.f = open(self.path, "w", encoding="utf-8-sig", newline="")
+            self.f.write(";".join(["time"] + [name for name, _ in self.cols]) + "\r\n")
+            self.f.flush()
+        except OSError as e:
+            self.error = str(e)
+            self.stop()
+
+    def write(self, s):
+        if not self.active:
+            return
+        row = [time.strftime("%H:%M:%S")] + [csv_num(get(s)) for _, get in self.cols]
+        try:
+            self.f.write(";".join(row) + "\r\n")
+            self.f.flush()
+        except OSError as e:
+            self.error = str(e)
+            self.stop()
+
+    def stop(self):
+        if self.f is not None:
+            try:
+                self.f.close()
+            except OSError:
+                pass
+        self.f = None
+
+
 class Sampler:
     """Живые цифры раз в секунду; NVIDIA — через nvidia-smi раз в 2 секунды (если не спит)."""
 
@@ -729,6 +1074,45 @@ class Sampler:
         self.svcs = None
         self.svcs_at = 0
         self.snap = {}
+        self.prev_cores = {}
+        self.core_hist = {}     # график за минуту — отдельно для каждого ядра
+        self.stat = {}          # минимум, максимум и сумма за всё время работы программы
+        self.nv_busy = False    # идёт ли сейчас запрос к nvidia-smi в фоне
+        self.nv_done = False    # был ли первый замер видеокарты
+
+    def _nv_fetch(self):
+        try:
+            self.nv = self.nvidia()
+        finally:
+            self.nv_busy = False
+
+    def track(self, key, v):
+        st = self.stat.setdefault(key, [v, v, 0.0, 0])
+        st[0] = min(st[0], v)
+        st[1] = max(st[1], v)
+        st[2] += v
+        st[3] += 1
+
+    def cores_pct(self):
+        """Загрузка каждого ядра в процентах (строки cpu0, cpu1… в /proc/stat). Первый замер — None, нужно два."""
+        cur = {}
+        for line in rd("/proc/stat").splitlines():
+            m = re.match(r"^cpu(\d+) (.*)$", line)
+            if not m:
+                continue
+            v = [int(x) for x in m.group(2).split()[:8] if x.isdigit()]
+            if len(v) < 8:
+                continue
+            cur[int(m.group(1))] = (v[0] + v[1] + v[2] + v[5] + v[6] + v[7], v[3] + v[4])
+        prev, self.prev_cores = self.prev_cores, cur
+        out = []
+        for i in sorted(cur):     # пары (номер процессора в системе, загрузка)
+            if i not in prev:
+                out.append((i, None))
+                continue
+            db, di = cur[i][0] - prev[i][0], cur[i][1] - prev[i][1]
+            out.append((i, max(0.0, min(100.0, db * 100.0 / (db + di))) if db + di > 0 else 0.0))
+        return out
 
     def cpu_pct(self):
         line = rd("/proc/stat").splitlines()[0] if rd("/proc/stat") else ""
@@ -851,9 +1235,14 @@ class Sampler:
             u, tt = num(rd(card + "/mem_info_vram_used"), 0), num(rd(card + "/mem_info_vram_total"), 0)
             s["gpu_vram"], s["gpu_vram_total"] = (u, tt) if tt else (None, None)
         elif shutil.which("nvidia-smi"):
-            if now - self.nv_at >= 2:
+            if now - self.nv_at >= 2 and not self.nv_busy:
                 self.nv_at = now
-                self.nv = self.nvidia()
+                if not self.nv_done:          # первый замер — сразу, чтобы окно сразу знало видеокарту
+                    self.nv = self.nvidia()
+                    self.nv_done = True
+                else:                          # дальше — в фоне: медленный или зависший драйвер не тормозит окно
+                    self.nv_busy = True
+                    threading.Thread(target=self._nv_fetch, daemon=True).start()
             nv = self.nv
             s["gpu_kind"] = "nvidia" if nv.get("name") else ("sleep" if nv.get("sleep") else "none")
             s["gpu_name"] = nv.get("name")
@@ -877,6 +1266,13 @@ class Sampler:
         self.hist["cpu"].append(s["cpu"] or 0)
         self.hist["gpu"].append(s.get("gpu_util") or 0)
         self.hist["ram"].append(s["ram_pct"] or 0)
+        pairs = self.cores_pct()
+        s["core_ids"] = [c for c, _ in pairs]
+        s["cores"] = [v for _, v in pairs]
+        for c, v in pairs:
+            self.core_hist.setdefault(c, deque([0.0] * 60, maxlen=60)).append(v or 0)
+        if s["cpu"] is not None:
+            self.track("cpu", s["cpu"])
         self.snap = s
         return s
 
@@ -1015,6 +1411,7 @@ def run_gui(shots_dir=None):
     .go-tile { background: alpha(currentColor, 0.06); border-radius: 12px; padding: 12px 14px; }
     .go-big { font-size: 20pt; font-weight: 700; }
     .go-mid { font-size: 14pt; font-weight: 700; }
+    .go-core-val { font-size: 15pt; font-weight: 700; }
     .go-head { font-weight: 700; font-size: 11.5pt; }
     .go-dim { opacity: 0.62; }
     .go-small { font-size: 9pt; }
@@ -1222,6 +1619,7 @@ def run_gui(shots_dir=None):
             self.add_page("mon", t("p_mon"), ("utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-grid-symbolic"), self.page_mon())
             self.add_page("modes", t("p_modes"), ("power-profile-performance-symbolic", "speedometer-symbolic", "system-run-symbolic"), self.page_modes())
             self.add_page("gpu", t("p_gpu"), ("video-display-symbolic", "computer-symbolic"), self.page_gpu())
+            self.add_page("system", t("p_system"), ("preferences-system-symbolic", "emblem-system-symbolic"), self.page_system())
             self.deck = deck_model()
             if self.deck:
                 self.add_page("deck", t("p_deck"), ("input-gaming-symbolic", "applications-games-symbolic"), self.page_deck())
@@ -1261,6 +1659,8 @@ def run_gui(shots_dir=None):
                 return
             self.stack.set_visible_child_name(row.get_name())
             self.page_title.set_label(self.titles.get(row.get_name(), ""))
+            if row.get_name() == "system" and hasattr(self, "sf_box"):
+                self.refresh_sysfacts()     # состояние системы — свежее каждый раз, когда открываем раздел
 
         def show_page(self, name):
             for i in range(len(self.pages)):
@@ -1324,6 +1724,14 @@ def run_gui(shots_dir=None):
         def page_mon(self):
             pg = box(Gtk.Orientation.VERTICAL, 10)
             self.mon = {}
+            # запись датчиков в файл — кнопка и путь к файлу (как на Windows)
+            self.slog = SensorLog()          # не self.log: так зовётся текстовое поле журнала действий
+            row = box(Gtk.Orientation.HORIZONTAL, 12)
+            self.log_btn = button(t("log_start"), self.toggle_log, "go-log-btn")
+            self.log_info = label("", "go-dim", "go-small", wrap=False)
+            row.append(self.log_btn)
+            row.append(self.log_info)
+            pg.append(row)
 
             def metric_card(key, title, hist):
                 c = card()
@@ -1349,6 +1757,18 @@ def run_gui(shots_dir=None):
                 pg.append(c)
 
             metric_card("cpu", t("i_cpu"), "cpu")
+            # ядра процессора: плитка на каждое ядро с графиком за минуту (как в Windows)
+            cc = card(t("cores_title"), t("cores_desc"))
+            self.core_flow = Gtk.FlowBox()
+            self.core_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            self.core_flow.set_homogeneous(True)
+            self.core_flow.set_min_children_per_line(2)
+            self.core_flow.set_max_children_per_line(8)
+            self.core_flow.set_column_spacing(8)
+            self.core_flow.set_row_spacing(8)
+            cc.append(self.core_flow)
+            self.core_tiles = {}
+            pg.append(cc)
             metric_card("gpu", t("i_gpu"), "gpu")
             metric_card("mem", t("mem_disk_net"), "ram")
             c = card(t("top"), t("top_d"))
@@ -1390,6 +1810,136 @@ def run_gui(shots_dir=None):
             return pg
 
         # ---------- «Видеокарта»
+        # ---------- «Система»: подкачка для работы и для игр, с откатом; на Steam Deck — с оговоркой про SteamOS
+        def page_system(self):
+            pg = box(Gtk.Orientation.VERTICAL, 10)
+            hc = card(t("sf_t"), t("sf_d"))
+            self.sf_box = box(Gtk.Orientation.VERTICAL, 4)
+            hc.append(self.sf_box)
+            hr = box(Gtk.Orientation.HORIZONTAL, 8)
+            hr.append(button(t("sf_refresh"), self.refresh_sysfacts))
+            self.jb = button(t("sf_trim_btn"), self.ask_journal_trim, "destructive-action")
+            self.action_buttons.append(self.jb)
+            hr.append(self.jb)
+            hc.append(hr)
+            pg.append(hc)
+            self.refresh_sysfacts()
+            c = card(t("sys_t"), t("sys_d"))
+            self.sys_state = label("", "go-dim", wrap=False)
+            c.append(self.sys_state)
+            dm = deck_model()    # страница создаётся раньше self.deck — проверяем здесь
+            row = box(Gtk.Orientation.HORIZONTAL, 8)
+            if not dm:           # на обычном ПК — и для работы, и для игр; на Steam Deck — только для игр
+                row.append(self.act_button(t("sys_work"), ["--swappiness", "60"], None, halign=True))
+            row.append(self.act_button(t("sys_games"), ["--swappiness", "10"], "suggested-action", halign=True))
+            c.append(row)
+            pg.append(c)
+            cl = card(t("cl_t"), t("cl_d"))
+            cl.append(button(t("cl_btn"), self.open_cleanup, "suggested-action"))
+            pg.append(cl)
+            if dm:
+                pg.append(card(t("sys_deck_t"), t("sys_deck_d")))
+            return pg
+
+        # ---------- состояние системы: читаем в фоне, ничего не меняем
+        def refresh_sysfacts(self):
+            def work():
+                rows = system_facts()
+                GLib.idle_add(lambda: self.show_sysfacts(rows) or False)
+            threading.Thread(target=work, daemon=True).start()
+
+        def show_sysfacts(self, rows):
+            if not hasattr(self, "sf_box"):
+                return
+            child = self.sf_box.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                self.sf_box.remove(child)
+                child = nxt
+            for text, lvl in rows:
+                mark = "✔ " if lvl == "ok" else "⚠ " if lvl in ("warn", "bad") else ""
+                cls = ("go-bad",) if lvl == "bad" else ("go-dim",) if lvl == "dim" else ()
+                self.sf_box.append(label(mark + text, *cls, wrap=True))
+
+        def ask_journal_trim(self):
+            # старые записи журнала удаляются насовсем — только после подтверждения
+            if hasattr(Gtk, "AlertDialog"):
+                dlg = Gtk.AlertDialog(message=t("sf_trim_q"), detail=t("sf_trim_detail"))
+                dlg.set_buttons(["✕", t("sf_trim_go")])
+                dlg.set_cancel_button(0)
+                dlg.set_default_button(0)
+
+                def done(d, res):
+                    try:
+                        if d.choose_finish(res) == 1:
+                            self.run_action(["--journal-trim"], root=True)
+                    except GLib.Error:
+                        pass
+                dlg.choose(self.win, None, done)
+            else:
+                dlg = Gtk.MessageDialog(transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                        buttons=Gtk.ButtonsType.YES_NO, text=t("sf_trim_q"))
+                dlg.connect("response", lambda d, r: (d.destroy(), r == Gtk.ResponseType.YES and self.run_action(["--journal-trim"], root=True)))
+                dlg.present()
+
+        # ---------- окно очистки: миниатюры и программы, которые закрыть — только по галочке
+        def open_cleanup(self):
+            win = Gtk.Window(title=t("cl_title"))
+            win.set_transient_for(self.win)
+            win.set_modal(True)
+            win.set_default_size(480, 480)
+            v = box(Gtk.Orientation.VERTICAL, 10)
+            v.set_margin_top(16)
+            v.set_margin_bottom(16)
+            v.set_margin_start(16)
+            v.set_margin_end(16)
+            n, size = thumbs_size()
+            th_text = label(t("cl_thumbs", n, human(size)), wrap=True)
+            v.append(th_text)
+            v.append(button(t("cl_do_thumbs"), lambda: self.do_thumbs(th_text)))
+            v.append(label(t("cl_apps"), "go-head", wrap=False))
+            v.append(label(t("cl_warn"), "go-dim", wrap=True))
+            rows = user_procs()
+            checks = []
+            if not rows:
+                v.append(label(t("cl_none"), "go-dim", wrap=True))
+            for pid, name, rss in rows:
+                cb = Gtk.CheckButton(label="%s — %s" % (name, human(rss)))
+                cb.pid = pid
+                cb.pname = name
+                checks.append(cb)
+                v.append(cb)
+            res = label("", "go-dim", wrap=True)
+            v.append(button(t("cl_close_sel"), lambda: self.do_close(checks, res), "destructive-action"))
+            v.append(res)
+            sc = Gtk.ScrolledWindow()
+            sc.set_child(v)
+            sc.set_vexpand(True)
+            win.set_child(sc)
+            win.present()
+
+        def do_thumbs(self, text):
+            n, size = clean_thumbs()
+            text.set_label(t("cl_done_thumbs", n, human(size)))
+
+        def do_close(self, checks, res):
+            chosen = [(c.pid, c.pname) for c in checks if c.get_active()]
+            if not chosen:
+                res.set_label(t("cl_nothing"))
+                return
+            ok, fail = close_procs(chosen)
+            for c in checks:
+                if c.get_active():
+                    c.set_sensitive(False)
+            res.set_label(t("cl_done_close", ok, fail))
+
+        def gpu_default(self):
+            d = self.kv.get("gpu_def", "")
+            if not d:                      # движок не сообщил заводское значение — говорим, а не молчим
+                self.log_text("⚠ " + t("unknown"))
+                return
+            self.run_action(["--gpu-power", d])
+
         def page_gpu(self):
             pg = box(Gtk.Orientation.VERTICAL, 10)
             c = card(t("gpu_t"), t("gpu_d"))
@@ -1401,7 +1951,7 @@ def run_gui(shots_dir=None):
             self.gpu_scale.set_hexpand(True)
             row = box(Gtk.Orientation.HORIZONTAL, 8)
             self.gpu_apply = button(t("apply"), lambda: self.run_action(["--gpu-power", str(int(self.gpu_scale.get_value()))]), "suggested-action")
-            self.gpu_def = button(t("default"), lambda: self.run_action(["--gpu-power", self.kv.get("gpu_def", "")]))
+            self.gpu_def = button(t("default"), self.gpu_default)
             self.action_buttons += [self.gpu_apply, self.gpu_def]
             row.append(self.gpu_apply)
             row.append(self.gpu_def)
@@ -1629,6 +2179,8 @@ def run_gui(shots_dir=None):
                         b.set_sensitive(True)
                     self.log_text(out or ("✔ OK" if code == 0 else t("failed", code)))
                     self.refresh_kv()
+                    if hasattr(self, "sf_box"):
+                        self.refresh_sysfacts()
                     return False
                 GLib.idle_add(ui)
             threading.Thread(target=work, daemon=True).start()
@@ -1643,6 +2195,9 @@ def run_gui(shots_dir=None):
 
         def apply_kv(self, kv):
             self.kv = kv
+            if hasattr(self, "sys_state"):
+                sw = kv.get("swappiness")
+                self.sys_state.set_label(t("sys_state", sw) if sw else t("unknown"))
             onoff = lambda v: t("on") if v == "1" else t("off") if v == "0" else t("none")
             prof = kv.get("ppd") or kv.get("profile") or t("none")
             parts = [prof]
@@ -1720,12 +2275,68 @@ def run_gui(shots_dir=None):
             self.uninst_btn.set_visible(inst)
             return False
 
+        def toggle_log(self):
+            if self.slog.active:
+                path = self.slog.path
+                self.slog.stop()
+                self.log_btn.set_label(t("log_start"))
+                self.log_info.set_label(t("log_saved", path) if path else "")
+                return
+            s = self.sm.snap or self.sm.sample()
+            self.slog.start(s)
+            if self.slog.error:
+                self.log_info.set_label(t("log_error", self.slog.error))
+                return
+            self.log_btn.set_label(t("log_stop"))
+            self.log_info.set_label(t("log_writing", self.slog.path))
+
+        def build_core_tiles(self, ids):
+            child = self.core_flow.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                self.core_flow.remove(child)
+                child = nxt
+            self.core_tiles = {}
+            for cid in ids:
+                w = box(Gtk.Orientation.VERTICAL, 4, "go-tile")
+                w.set_size_request(150, -1)
+                name = label("", "go-dim", "go-small", wrap=False)
+                val = label("—", "go-core-val", wrap=False)
+                g = Graph(self.sm.core_hist.setdefault(cid, deque([0.0] * 60, maxlen=60)))
+                g.set_size_request(-1, 40)
+                w.append(name)
+                w.append(val)
+                w.append(g)
+                self.core_flow.append(w)
+                self.core_tiles[cid] = (name, val, g)
+
+        def update_cores(self, s):
+            ids = s.get("core_ids") or []
+            if set(ids) != set(self.core_tiles):      # появились или пропали ядра — плитки строим заново
+                self.build_core_tiles(ids)
+            vals = dict(zip(ids, s.get("cores") or []))
+            for pos, cid in enumerate(ids):
+                name, val, g = self.core_tiles[cid]
+                name.set_label("%s %d" % (t("core"), pos + 1))
+                v = vals.get(cid)
+                val.set_label("—" if v is None else fmt(v, 0) + "%")
+                if v is not None and v >= 80:
+                    val.add_css_class("go-bad")
+                else:
+                    val.remove_css_class("go-bad")
+                g.queue_draw()
+
         def tick(self):
             try:
                 s = self.sm.sample()
             except Exception as e:      # не роняем окно из-за одного датчика
                 print("sample:", e, file=sys.stderr)
                 return True
+            if self.slog.active:
+                self.slog.write(s)
+                if self.slog.error:     # не получилось записать — останавливаем и говорим почему
+                    self.log_btn.set_label(t("log_start"))
+                    self.log_info.set_label(t("log_error", self.slog.error))
             W = " W" if LANG in ("en", "de") else " Вт"
             pct = lambda v: "—" if v is None else fmt(v, 0) + "%"
             # плитки «Главного»
@@ -1750,9 +2361,12 @@ def run_gui(shots_dir=None):
             head.set_label(cpu_name_short())
             big.set_label(pct(s["cpu"]) + ("   ·   " + fmt(s["freq"], 2) + (" GHz" if LANG in ("en", "de") else " ГГц") if s["freq"] else "") +
                           ("   ·   " + fmt(s["ctemp"], 0) + " °C" if s["ctemp"] else ""))
+            st = self.sm.stat.get("cpu")
+            mm = ("%s · %s · %s" % (fmt(st[0], 0) + "%", fmt(st[1], 0) + "%", fmt(st[2] / st[3], 0) + "%")) if st else "—"
             self.set_details(det, [(t("threads"), str(os.cpu_count() or "?")), (t("freq_top"), (fmt(s["freq"], 2) + (" GHz" if LANG in ("en", "de") else " ГГц")) if s["freq"] else "—"),
-                                   (t("temp"), fmt(s["ctemp"], 0) + " °C" if s["ctemp"] else "—")])
+                                   (t("temp"), fmt(s["ctemp"], 0) + " °C" if s["ctemp"] else "—"), (t("minmaxavg"), mm)])
             g.w.queue_draw()
+            self.update_cores(s)
             head, big, det, g = self.mon["gpu"]
             if gk in ("nvidia", "amd"):
                 head.set_label(s.get("gpu_name") or t("i_gpu"))

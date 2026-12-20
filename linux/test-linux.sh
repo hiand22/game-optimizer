@@ -283,6 +283,40 @@ check "Q dell info: model shows Dell G15" "echo \"\$out\" | grep -q 'Компь�
 check "Q dell info: no raw 'Dell Inc.' left in the model" "! echo \"\$out\" | grep -q 'Dell Inc'"
 check "Q dell: nothing changed" "[ ! -f $R/var/lib/game-optimizer/backup.conf ]"
 
+# ---- S: подкачка (vm.swappiness) — для работы и для игр, с возвратом «как было»
+R="$TMP/s"; make_root "$R" intel noppd; echo 60 > "$R/proc/sys/vm/swappiness"
+out="$(run --swappiness 10)"; rc=$?
+check "S swap: set to 10" "[ $rc -eq 0 ] && [ \"\$(cat $R/proc/sys/vm/swappiness)\" = 10 ] && echo \"\$out\" | grep -q 'vm.swappiness = 10'"
+check "S swap: the old value 60 is remembered" "grep -qx 'swappiness=60' $R/var/lib/game-optimizer/backup.conf"
+run --swappiness 10 >/dev/null
+check "S swap: same value again keeps the first backup" "grep -qx 'swappiness=60' $R/var/lib/game-optimizer/backup.conf"
+out="$(run --swappiness 150)"; rc=$?
+check "S swap: out of range is refused" "[ $rc -ne 0 ] && [ \"\$(cat $R/proc/sys/vm/swappiness)\" = 10 ] && echo \"\$out\" | grep -q 'от 0 до 100'"
+kv="$(run --status-kv)"
+check "S swap: status-kv shows the value" "echo \"\$kv\" | grep -qx 'swappiness=10'"
+run --restore >/dev/null; rc=$?
+check "S swap: restore brings back 60" "[ $rc -eq 0 ] && [ \"\$(cat $R/proc/sys/vm/swappiness)\" = 60 ] && [ ! -f $R/var/lib/game-optimizer/backup.conf ]"
+
+# ---- T: журнал системы — не больше 200 МБ (права root; старые записи удаляются необратимо)
+R="$TMP/t"; make_root "$R" intel noppd
+printf '#!/usr/bin/env bash\n[ "$1" = --disk-usage ] && echo "Archived and active journals take up 1.2G in the file system."\necho "$@" >> "%s/journal_args"\nexit 0\n' "$R" > "$R/bin/journalctl"; chmod +x "$R/bin/journalctl"
+out="$(run --journal-trim)"; rc=$?
+check "T journal: trimmed to 200 MB and says so" "[ $rc -eq 0 ] && echo \"\$out\" | grep -q 'не больше 200 МБ' && grep -qx -- '--vacuum-size=200M' $R/journal_args"
+# T: карточка «Состояние системы» собирает память и размер журнала (только чтение)
+printf 'MemTotal:       16000000 kB\nMemAvailable:    8000000 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n' > "$R/proc/meminfo"
+cat > "$TMP/facts.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gui", sys.argv[1])
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+rows = g.system_facts()
+texts = [r[0] for r in rows]
+print("\n".join(texts))
+ok = any("1.2G" in x for x in texts) and any("Память" in x for x in texts) and all(r[1] in ("ok", "warn", "bad", "dim") for r in rows)
+sys.exit(0 if ok else 1)
+PY
+check "T state: system status shows memory and journal size" "GO_ROOT=$R PATH=$R/bin:/usr/bin:/bin GO_FORCE_LANG=ru python3 \"$TMP/facts.py\" \"$HERE/game-optimizer-gui.py\" >/dev/null"
+
 # ---- N: Steam Deck OLED на SteamOS — модель, лимит заряда Deck, советы, установка в домашнюю папку
 make_deck() {   # make_deck DIR
   make_root "$1" amd noppd
@@ -371,8 +405,9 @@ if command -v xvfb-run >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && 
    python3 -c 'import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' >/dev/null 2>&1; then
   R="$TMP/g"
   GO_ROOT="$R" GO_SHOTS="$TMP/shots" GO_PKEXEC= GO_FORCE_LANG=ru GO_CONFIG_DIR="$TMP/conf" XDG_CACHE_HOME="$TMP/cache2" GSK_RENDERER=cairo GDK_BACKEND=x11 \
-    WAYLAND_DISPLAY= PATH="$R/bin:/usr/bin:/bin" timeout 120 xvfb-run -a bash "$TMP/pack/game-optimizer-linux.sh" --gui >/dev/null 2>&1
+    WAYLAND_DISPLAY= PATH="$R/bin:/usr/bin:/bin" timeout 120 xvfb-run -a bash "$TMP/pack/game-optimizer-linux.sh" --gui >/dev/null 2>"$TMP/m-err.txt"
   check "M window opened from the downloaded file (all sections shown)" "[ \$(ls $TMP/shots/linux-*.png 2>/dev/null | wc -l) -ge 7 ]"
+  check "M window: no Python errors while showing sections (log view intact)" "! grep -q Traceback \"$TMP/m-err.txt\""
   # GO_SHOTS_OUT=папка — снимки окна на подменённом компьютере для README (en, ru, uk, de); на проверку не влияет
   if [ -n "${GO_SHOTS_OUT:-}" ]; then
     for l in en ru uk de; do

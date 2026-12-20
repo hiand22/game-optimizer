@@ -1,5 +1,5 @@
-Der Programmordner in Program Files heißt jetzt GameOptimizer. Beim Update zieht der alte Ordner selbstständig um; Verknüpfungen und Einstellungen bleiben erhalten.
-Intel-Prozessortemperatur: Der Installer kann den Treiber PawnIO installieren. Das Häkchen ist standardmäßig aus, die Dateien werden per Prüfsumme geprüft.
-Das Deinstallationsfenster zeigt, was entfernt wird, und lässt Spielverlauf, Berichte und Spielprofile behalten.
-Die Hardware-Prüfung vergleicht den Prozessor mit dem Mindestwert: Intel Core i5 3. Generation, 4 Kerne. Der Mindestwert steht in der README.
-Sanfte Übergänge zwischen den Bereichen, dunkle Bildlaufleiste im Sensorenfenster, Tabs öffnen oben; Sensoraufnahmen landen in Dokumente\GameOptimizer.
+In den Sensoren werden Prozessorkerne als Kacheln mit einem Lastdiagramm der letzten Minute angezeigt: fünf pro Reihe, im schmalen Fenster zwei.
+Dieselben Kacheln gibt es auch auf der Seite „Sensoren“ im Hauptfenster.
+Das PawnIO-Modul für die Intel-Prozessortemperatur ist jetzt im Programm enthalten und ersetzt die alte Datei selbstständig.
+Die Kernbezeichnungen sind in vier Sprachen übersetzt.
+Die Kernliste braucht weniger Platz als Zeilen untereinander.

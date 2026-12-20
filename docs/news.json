@@ -1,6 +1,21 @@
 {
   "news": [
     {
+      "date": "2026-12-20",
+      "title": {
+        "ru": "Версия 1.8.39: установка DLSS-модов и авторы",
+        "uk": "Версія 1.8.39: установка DLSS-модів і автори",
+        "en": "Version 1.8.39: DLSS mod installation and authors",
+        "de": "Version 1.8.39: DLSS-Mod-Installation und Autoren"
+      },
+      "text": {
+        "ru": "Бета: «Проверка DLSS-модов в игре» — проверяет, есть ли в игре DLSS 5 официально или фанатский мод. Установка мода из папки с архивами и кнопка «Где скачать RenoDx…».\nАвторы: RenoDx — clshortfuse (Carlos Lopez Jr.), github.com/clshortfuse/renodx. Основа OptiScaler-мода — OptiScaler (github.com/optiscaler/OptiScaler) и Dagherbou/OptiScaler_DLSSNR.\nКроме списка игр с официальным DLSS 5 с GitHub, программа ничего не скачивает: архивы берёт из папки, которую вы выбираете.",
+        "uk": "Бета: «Перевірка DLSS-модів у грі» — перевіряє, чи є в грі DLSS 5 офіційно або фанатський мод. Встановлення мода з папки з архівами і кнопка «Де завантажити RenoDx…».\nАвтори: RenoDx — clshortfuse (Carlos Lopez Jr.), github.com/clshortfuse/renodx. Основа OptiScaler-мода — OptiScaler (github.com/optiscaler/OptiScaler) та Dagherbou/OptiScaler_DLSSNR.\nКрім списку ігор з офіційним DLSS 5 з GitHub, програма нічого не завантажує: архіви бере з папки, яку ви обираєте.",
+        "en": "Beta: «DLSS mod check for a game» — checks whether the game has DLSS 5 officially or a fan mod. Installing a mod from a folder with archives, and a «Where to get RenoDx…» button.\nAuthors: RenoDx — clshortfuse (Carlos Lopez Jr.), github.com/clshortfuse/renodx. The OptiScaler mod is based on OptiScaler (github.com/optiscaler/OptiScaler) and Dagherbou/OptiScaler_DLSSNR.\nApart from the list of games with official DLSS 5 from GitHub, the app downloads nothing: it takes archives from the folder you choose.",
+        "de": "Beta: „DLSS-Mod-Check für ein Spiel“ — prüft, ob das Spiel DLSS 5 offiziell oder einen Fan-Mod hat. Mod-Installation aus einem Ordner mit Archiven und die Schaltfläche „RenoDx herunterladen…“.\nAutoren: RenoDx — clshortfuse (Carlos Lopez Jr.), github.com/clshortfuse/renodx. Die OptiScaler-Mod basiert auf OptiScaler (github.com/optiscaler/OptiScaler) und Dagherbou/OptiScaler_DLSSNR.\nAußer der Liste der Spiele mit offiziellem DLSS 5 von GitHub lädt das Programm nichts herunter: Es nimmt die Archive aus dem Ordner, den du wählst."
+      }
+    },
+    {
       "date": "2026-12-11",
       "title": {
         "ru": "Версия 1.8.15: значки игр, «Играть» и бета-функции VR",

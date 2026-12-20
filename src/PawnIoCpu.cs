@@ -70,6 +70,36 @@ namespace VrOptimizer
         // Известный модуль IntelMSR.bin (SHA-256). Чужой файл с таким именем драйверу не отдаём.
         public const string ModuleSha256 = "30A5A302283DE1E080DFEE99E686ECA91D7E53E911095CB91A320FB961F1CE12";   // IntelMSR.bin из PawnIO.Modules 0.2.12
 
+        // Модуль, вшитый в программу (src\pawnio\IntelMSR.bin): ровно тот файл, чей SHA-256 закреплён выше
+        public static byte[] EmbeddedModule()
+        {
+            using (var s = typeof(PawnIoCpu).Assembly.GetManifestResourceStream("IntelMSR.bin"))
+            {
+                if (s == null) return null;
+                using (var ms = new MemoryStream()) { s.CopyTo(ms); return ms.ToArray(); }
+            }
+        }
+
+        static string Sha256Hex(byte[] data)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
+        }
+
+        // Кладёт вшитый модуль в папку pawnio, если там нет нужного файла (программа в это время работает с правами администратора)
+        static void EnsureModule()
+        {
+            try
+            {
+                byte[] own = EmbeddedModule();
+                if (own == null || !string.Equals(Sha256Hex(own), ModuleSha256, StringComparison.OrdinalIgnoreCase)) return;
+                if (File.Exists(ModulePath) && string.Equals(Sha256Hex(File.ReadAllBytes(ModulePath)), ModuleSha256, StringComparison.OrdinalIgnoreCase)) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(ModulePath));
+                File.WriteAllBytes(ModulePath, own);
+            }
+            catch { }
+        }
+
         // Открыть драйвер и загрузить модуль. Не чаще раза в 30 секунд, чтобы не дёргать систему на каждом замере.
         static bool Open()
         {
@@ -80,6 +110,7 @@ namespace VrOptimizer
             if (!Util.IsAdmin()) { Reason = "нужны права администратора"; return false; }
             // Программа с правами администратора не берёт модуль из папки, куда может писать любая программа
             if (Install.UsersCanWrite(Updater.Dir)) { Reason = "программа в папке, куда пишут все"; return false; }
+            EnsureModule();   // старый или отсутствующий модуль заменяем своим, проверенным
             if (!File.Exists(ModulePath)) { Reason = "нет модуля IntelMSR.bin в папке pawnio"; return false; }
             try
             {
