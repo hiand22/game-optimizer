@@ -20,6 +20,7 @@ namespace VrOptimizer
         public static void Optimize(bool power, bool gameMode, bool dvr, bool gpu, bool hags = false)
         {
             var b = Backup.Load();
+            b.WarnDamaged(Log.Warn);
             Log.Head("Ускорение ПК");
 
             if (power)
@@ -123,6 +124,7 @@ namespace VrOptimizer
         {
             Log.Head("Возврат настроек");
             var b = Backup.Load();
+            b.WarnDamaged(Log.Warn);
             if (groups == null || groups.Count == 0)
             {
                 groups = b.Groups();
@@ -509,20 +511,20 @@ namespace VrOptimizer
             Log.Ok("Copilot выключен и запрещён.");
         }
 
-        static void StopService(string name)
+        // true — служба остановлена (сейчас или уже была остановлена). Раньше ошибка глоталась, и программа писала «остановлена»
+        static bool StopService(string name)
         {
             try
             {
                 using (var sc = new ServiceController(name))
                 {
-                    if (sc.Status != ServiceControllerStatus.Stopped)
-                    {
-                        sc.Stop();
-                        sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
-                    }
+                    if (sc.Status == ServiceControllerStatus.Stopped) return true;
+                    sc.Stop();
+                    sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
+                    return true;
                 }
             }
-            catch { }
+            catch { return false; }
         }
 
         // После возврата значения Start в реестре сообщаем об этом и самой Windows
@@ -549,6 +551,7 @@ namespace VrOptimizer
         public static void Free(List<MemItem> items)
         {
             var b = Backup.Load();
+            b.WarnDamaged(Log.Warn);
             Log.Head("Освобождение памяти");
             bool admin = Util.IsAdmin();
             double total = 0;
@@ -581,14 +584,18 @@ namespace VrOptimizer
                             Log.Ok(it.Title + " — выключен");
                             break;
                         case "svc":
-                            foreach (var s in it.Services)
                             {
-                                b.SetReg(@"HKLM:\SYSTEM\CurrentControlSet\Services\" + s, "Start", 3, RegistryValueKind.DWord, it.Group, it.Title);
-                                Util.Run("sc.exe", "config \"" + s + "\" start= demand");
-                                StopService(s);
+                                bool allStopped = true;
+                                foreach (var s in it.Services)
+                                {
+                                    b.SetReg(@"HKLM:\SYSTEM\CurrentControlSet\Services\" + s, "Start", 3, RegistryValueKind.DWord, it.Group, it.Title);
+                                    Util.Run("sc.exe", "config \"" + s + "\" start= demand");
+                                    if (!StopService(s)) allStopped = false;
+                                }
+                                if (allStopped) Log.Ok(it.Title + " — остановлена, больше не запускается сама");
+                                else Log.Warn(Lang.F("{0}: остановить сейчас не получилось. Перезагрузи компьютер — служба не запустится сама, если настройка запуска сохранилась.", it.Title));
+                                break;
                             }
-                            Log.Ok(it.Title + " — остановлена, больше не запускается сама");
-                            break;
                     }
                     total += it.MB;
                 }

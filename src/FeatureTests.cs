@@ -204,6 +204,115 @@ namespace VrOptimizer
                     check(itStart == "0" && itAfter == "0,1", "item cards: a pre-checked item stays ticked, space ticks the focused card (" + itStart + " then " + itAfter + ")");
                 }
 
+                // --- откат: только свои значения по именам; подложенная запись (автозапуск, чужой параметр) не проходит
+                check(Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\GameBar", Name = "AutoGameModeEnabled", Kind = "DWord", Existed = true, Value = 0 }) &&
+                      Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", Name = "ShowCopilotButton", Kind = "DWord", Existed = false }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", Name = "Hidden", Kind = "DWord", Existed = true, Value = 1 }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Run", Name = "Evil", Kind = "String", Existed = false }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot", Name = "Other", Kind = "DWord", Existed = false }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", Name = "App", Kind = "String", Existed = true, Value = "x" }),
+                      "restore: only the values the program changes, by name; an injected autostart entry is refused");
+
+                // --- повреждённая копия: не затирается, рядом остаётся .broken, программа об этом предупреждает
+                string brDir = Path.Combine(Path.GetTempPath(), "go-brokenbk-" + Guid.NewGuid().ToString("N"));
+                string brOld = Backup.OverrideDir;
+                try
+                {
+                    Directory.CreateDirectory(brDir);
+                    Backup.OverrideDir = brDir;
+                    File.WriteAllText(Backup.FilePath, "{ это не json");
+                    var brB = Backup.Load();
+                    check(brB.Damaged && brB.Registry.Count == 0 && File.Exists(Backup.FilePath + ".broken") && Backup.DamagedCopy != null,
+                          "damaged backup: kept aside as .broken and flagged");
+                }
+                finally { Backup.OverrideDir = brOld; Backup.DamagedCopy = null; try { Directory.Delete(brDir, true); } catch { } }
+
+                // --- настройки вентиляторов: если файл не записался, это не проходит молча
+                string svFile = Path.Combine(Path.GetTempPath(), "go-savefail-" + Guid.NewGuid().ToString("N") + ".txt");
+                string svOld = Backup.OverrideDir;
+                bool svTaken = Tuning.FanTaken;
+                try
+                {
+                    File.WriteAllText(svFile, "x");          // «папка» — это файл: туда ничего не записать
+                    Backup.OverrideDir = svFile;
+                    Tuning.FanTaken = true;
+                    Tuning.Save();
+                    check(Tuning.SaveError != null, "tuning save: a failed write is reported (" + (Tuning.SaveError ?? "none") + ")");
+                }
+                finally { Backup.OverrideDir = svOld; Tuning.FanTaken = svTaken; Tuning.SaveError = null; try { File.Delete(svFile); } catch { } }
+
+                // --- вентиляторы без температуры: выбранные обороты держим (не меньше минимума), кривые — 70 %
+                check(FanController.Target("fixed", 45, 30, double.NaN) == 45 && FanController.Target("fixed", 20, 30, double.NaN) == 30 &&
+                      FanController.Target("quiet", 0, 30, double.NaN) == 70, "fan without temperature: fixed value kept, clamped to the minimum; curves use 70%");
+
+                // --- nvidia-smi: не чаще раза в интервал (каждый запуск — новый процесс)
+                if (NvSmi.Available)
+                {
+                    var nvA = NvSmi.QueryCached(5000);
+                    var nvB = NvSmi.QueryCached(5000);
+                    check(ReferenceEquals(nvA, nvB), "nvidia-smi is asked at most once per interval");
+                }
+
+                // --- журнал изменений: «было» из копии; значения, которых не было, показываются как «нет»; ничего не меняет
+                var jb = new Backup();
+                jb.Registry.Add(new RegEntry { Path = @"HKCU:\Software\VR-Optimizer-SelfTest", Name = "JournalTest", Existed = false, Kind = "DWord", Group = "gamemode", Title = "Тест журнала" });
+                var jgroups = ChangeJournal.Build(jb);
+                check(jgroups.Any(g => g.Key == "gamemode" && g.Lines.Any(l => l.Was.StartsWith("нет"))), "change journal: a value that did not exist is shown as none");
+
+                // --- почему упала частота: под нагрузкой карта была ниже пика, и причина — лимит мощности
+                var clk = new SessionStats();
+                for (int i = 0; i < 40; i++)
+                {
+                    var clkSnap = new MonSnapshot { Gpu = new GpuSample { Ok = true, Util = 96, CoreMHz = i < 20 ? 2700 : 2100, Temp = 70 } };
+                    if (i >= 20) clkSnap.Gpu.Throttle.Add("лимит мощности");
+                    clk.Add(clkSnap, false, false);
+                }
+                var clkRep = GameReport.Build("Тест", "fps", DateTime.Now.AddMinutes(-40), DateTime.Now, clk, null);
+                check(clkRep.Notes.Any(n => n[0] == "tip" && n[1].Contains("лимита мощности")), "fps drop: the power limit is named as the reason, with its share of the time");
+
+                // --- проверка VR: правила на выдуманных состояниях (сбор с компьютера здесь не нужен)
+                var vrNone = VrHealth.Evaluate(new VrState());
+                check(vrNone.Any(x => x.Level == "nodata" && x.Title == "Шлем не найден"), "vr health: no headset is reported as no data, not as an error");
+                var vrWifi = new VrState { HeadsetFound = true, WirelessHeadset = true, WifiBand = "2,4 ГГц", OpenXrKnown = true, PowerHigh = true, GpuLoad = 50, FreeRamGB = 10 };
+                check(VrHealth.Evaluate(vrWifi).Any(x => x.Level == "bad" && x.Title.Contains("2,4")), "vr health: Wi-Fi 2.4 GHz with a wireless headset is a problem");
+                var vrHot = new VrState { HeadsetFound = true, OpenXrKnown = true, PowerHigh = true, GpuLoad = 80, GpuThrottle = new List<string> { "перегрев (драйвер)" }, FreeRamGB = 10 };
+                check(VrHealth.Evaluate(vrHot).Any(x => x.Level == "bad" && x.Title.Contains("перегревается")), "vr health: thermal throttling is a problem");
+                var vrLimit = new VrState { HeadsetFound = true, OpenXrKnown = true, PowerHigh = true, GpuLoad = 95, GpuPowerW = 245, GpuLimitW = 250, GpuMaxLimitW = 300, FreeRamGB = 10 };
+                check(VrHealth.Evaluate(vrLimit).Any(x => x.Level == "warn" && x.Title.Contains("лимит мощности")), "vr health: a power limit below the card maximum is named");
+                var vrGood = new VrState { HeadsetFound = true, OpenXrKnown = true, PowerHigh = true, GpuLoad = 40, GpuPowerW = 100, GpuLimitW = 250, GpuMaxLimitW = 300, FreeRamGB = 10 };
+                check(!VrHealth.Evaluate(vrGood).Any(x => x.Level == "bad" || x.Level == "warn"), "vr health: a healthy state has no problems or warnings");
+
+                // --- Wi-Fi: разбор списка сетей и подключения (байты по описанию wlanapi.h, настоящий Wi-Fi не нужен)
+                byte[] wfList = new byte[8 + 2 * 360];
+                BitConverter.GetBytes(2).CopyTo(wfList, 4);                        // dwNumberOfItems
+                byte[] wfBssidA = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 }, wfBssidB = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF };
+                byte[] wfBssidNone = { 1, 2, 3, 4, 5, 6 };
+                Array.Copy(wfBssidA, 0, wfList, 8 + 40, 6);                        // запись 0: BSSID
+                BitConverter.GetBytes(2447000).CopyTo(wfList, 8 + 92);             // запись 0: частота центра, кГц
+                Array.Copy(wfBssidB, 0, wfList, 8 + 360 + 40, 6);                  // запись 1: BSSID
+                BitConverter.GetBytes(5500000).CopyTo(wfList, 8 + 360 + 92);       // запись 1: частота центра, кГц
+                byte[] wfConn = new byte[600];
+                BitConverter.GetBytes(1).CopyTo(wfConn, 0);                        // isState: подключено
+                Array.Copy(wfBssidB, 0, wfConn, 560, 6);                           // BSSID подключения
+                byte[] wfConnOff = (byte[])wfConn.Clone();
+                BitConverter.GetBytes(4).CopyTo(wfConnOff, 0);                     // isState: отключено
+                check(WlanBand.CenterFreqKhz(wfList, wfBssidB) == 5500000 && WlanBand.CenterFreqKhz(wfList, wfBssidA) == 2447000 && WlanBand.CenterFreqKhz(wfList, wfBssidNone) == 0,
+                      "wifi: the frequency is taken only from the entry with the same BSSID");
+                byte[] wfGot = WlanBand.ConnectedBssid(wfConn);
+                check(wfGot != null && wfGot.Length == 6 && wfGot[0] == 0xAA && wfGot[5] == 0xFF && WlanBand.ConnectedBssid(wfConnOff) == null && WlanBand.ConnectedBssid(new byte[10]) == null,
+                      "wifi: the connected BSSID is read only when the interface is connected");
+                check(WlanBand.BandFromKhz(2447000) == "2,4 ГГц" && WlanBand.BandFromKhz(5500000) == "5 ГГц" && WlanBand.BandFromKhz(5975000) == "6 ГГц" && WlanBand.BandFromKhz(3000000) == null && WlanBand.BandFromKhz(0) == null,
+                      "wifi: frequency to band (2,4 / 5 / 6 GHz; anything else is unknown)");
+                string wfNow = null, wfErr = null;
+                try { wfNow = Info.WifiBand(); } catch (Exception wfEx) { wfErr = wfEx.Message; }
+                check(wfErr == null, "wifi: Info.WifiBand does not throw on this PC (now: " + (wfNow ?? "none") + ")");
+
+                // --- сбор данных VR только читает систему и не должен падать
+                VrState vhNow = null;
+                string vhErr = null;
+                try { vhNow = VrHealth.Collect(); } catch (Exception vhEx) { vhErr = vhEx.Message; }
+                check(vhErr == null && vhNow != null, "vr health: collecting the system state does not throw" + (vhErr != null ? " (" + vhErr + ")" : ""));
+
                 // --- автозапуск: описание задачи (без регистрации) и текущее состояние
                 var xml = new XmlDocument();
                 xml.LoadXml(Autostart.BuildXml(@"C:\Program Files\Игровой оптимизатор\GameOptimizer.exe", "S-1-5-21-1-2-3-1001"));

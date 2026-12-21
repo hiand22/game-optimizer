@@ -329,8 +329,12 @@ namespace VrOptimizer
             return string.Format("{0:0} Мбит/с", bps / 1e6);
         }
 
+        // Диапазон Wi-Fi: сначала Native Wi-Fi API (числа, язык Windows не важен), если не вышло — разбор текста netsh
         public static string WifiBand()
         {
+            string band = null;
+            try { band = WlanBand.Connected(); } catch { band = null; }
+            if (band != null) return band;
             string t = Util.Run("netsh.exe", "wlan show interfaces");
             var m = Regex.Match(t, @"(2[.,]4|5|6)\s*(GHz|ГГц)", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups[1].Value.Replace('.', ',') + " ГГц";

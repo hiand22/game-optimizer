@@ -93,6 +93,7 @@ namespace VrOptimizer
         Control[] BuildVrRows()
         {
             hsCard = new HeadsetCard(Pair(Btn("Подобрать настройки", true, OnVrRecommend),
+                                          Btn("Проверить VR", false, OnVrHealth),
                                           Btn("Подробнее", false, delegate { Busy(delegate { ClearOut(); VrInfo.Show(vrHs); }); }),
                                           Btn("Найти заново", false, RefreshVrPage)));
             svrSeg = new Segmented(SteamVrSettings.PresetNames);
@@ -191,6 +192,15 @@ namespace VrOptimizer
             foreach (var l in lines) Log.Dim(l);
             svrSeg.Selected = Array.IndexOf(SteamVrSettings.Presets, preset);
             RefreshVrPage();
+        }
+
+        // Проверка VR: читает состояние (ничего не меняет) и показывает вердикты с причинами и советами
+        void OnVrHealth()
+        {
+            VrState st = null;
+            Busy(delegate { st = VrHealth.Collect(); });
+            if (st == null) return;
+            using (var w = new VrHealthWindow(VrHealth.Evaluate(st))) w.ShowDialog(this);
         }
 
         void OnVrRecommend()

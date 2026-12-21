@@ -1563,7 +1563,7 @@ namespace VrOptimizer
                 new SectionLabel("Возврат"),
                 new SettingRow(Glyph.History, "Вернуть как было",
                     "Всё, что меняла программа, можно вернуть целиком или по отдельным пунктам.",
-                    Btn("Выбрать, что вернуть…", true, StartRestore)),
+                    Pair(Btn("Журнал изменений", false, ShowChangeJournal), Btn("Выбрать, что вернуть…", true, StartRestore))),
                 new SectionLabel("Оформление")
             }).Concat(BuildStyleRows()).Concat(new Control[] {
                 Model3DRow()
@@ -2258,7 +2258,9 @@ namespace VrOptimizer
             if (tuneCpuBoost >= 0) live.Add("CPU Boost " + CpuBoost.Name(tuneCpuBoost));
             modeRow.Description = Tuning.Describe(Tuning.Mode) +
                 (live.Count > 0 ? "\nСейчас: " + string.Join(", ", live) + "." : "") +
-                (Tuning.AfterburnerRunning ? "\n⚠ Работает MSI Afterburner — он перебивает разгон и вентиляторы. Закрой его." : "");
+                (Tuning.AfterburnerRunning && tuneOc != null && tuneOc.Ok && (Tuning.OcCore != 0 || Tuning.OcMem != 0) &&
+                 (Math.Abs(tuneOc.CoreMHz - Tuning.OcCore) > 1 || Math.Abs(tuneOc.MemMHz - Tuning.OcMem) > 1)
+                    ? "\n⚠ Похоже, MSI Afterburner перебивает разгон: сохранённые частоты не совпадают с текущими. Закрой его." : "");
             modeRow.Invalidate();
 
             var p = OcPresets.For(Nvml.Name);
@@ -2348,7 +2350,7 @@ namespace VrOptimizer
             bool prev = (Tuning.OcCore != 0 || Tuning.OcMem != 0) && (Tuning.OcCore != p.AboveCore || Tuning.OcMem != p.AboveMem) && (Tuning.OcCore != p.SafeCore || Tuning.OcMem != p.SafeMem);
             if (prev) { options.Add(new[] { Tuning.OcCore, Tuning.OcMem }); labels.Add(string.Format("Как было ({0:+0;-0;0} / {1:+0;-0;0})", Tuning.OcCore, Tuning.OcMem)); }
             string text = (Nvml.Name ?? "Видеокарта") + " — по отзывам владельцев (обзоры, Reddit, форумы) обычно держат " + p.Typical + ".\n\n" +
-                string.Format("•  «Выше среднего» — ядро +{0}, память +{1} МГц. Держит большинство карт, прирост обычно 4–8% FPS.\n", p.AboveCore, p.AboveMem) +
+                string.Format("•  «Выше среднего» — ядро +{0}, память +{1} МГц. Так держат многие карты; прирост зависит от игры.\n", p.AboveCore, p.AboveMem) +
                 string.Format("•  «Осторожно» — ядро +{0}, память +{1} МГц. Почти наверняка стабильно.\n\n", p.SafeCore, p.SafeMem) +
                 "Напряжение не меняется, мощность — не выше заводской. Худшее, что бывает, — вылет игры или мерцание.\n" +
                 "Разгон действует до перезагрузки. После включения поиграй 10–15 минут в тяжёлую игру. Вылетело или появились полосы — нажми «Сбросить к заводским» (или просто перезагрузи ПК).";
@@ -2806,7 +2808,13 @@ namespace VrOptimizer
             if (sel == null) return;
             if (sel.Count == 0) { ShowMsg("Ничего не отмечено — ничего не меняю."); return; }
             var chosen = sel.Select(i => groups[i]).ToList();
-            if (admin) { Busy(delegate { ClearOut(); Actions.Restore(chosen); }); return; }
+            RestoreChosen(b, chosen);
+        }
+
+        // Выбранные пункты: с правами администратора — сразу; без них — что можно сейчас, остальное — через перезапуск
+        void RestoreChosen(Backup b, List<string> chosen)
+        {
+            if (Util.IsAdmin()) { Busy(delegate { ClearOut(); Actions.Restore(chosen); }); return; }
 
             // Без прав администратора: сразу возвращаем то, что Windows отдаёт обычной программе
             var now = chosen.Where(g => !b.GroupNeedsAdmin(g)).ToList();
@@ -2819,6 +2827,18 @@ namespace VrOptimizer
         }
 
         // Пункты, которым нужны права администратора: открывается копия программы с ними — только ради этих пунктов
+        // Журнал изменений: что программа поменяла и какими было. «Вернуть этот пункт» — тот же возврат, что и в «Вернуть как было»
+        void ShowChangeJournal()
+        {
+            var b = Backup.Load();
+            var groups = ChangeJournal.Build(b);   // только чтение: значения из Windows и из копии
+            using (var w = new ChangeJournalWindow(groups))
+            {
+                if (w.ShowDialog(this) == DialogResult.OK && w.RestoreKey != null)
+                    RestoreChosen(b, new List<string> { w.RestoreKey });
+            }
+        }
+
         // Подсказка для тех, у кого не показывается температура процессора: что сделать и где скачать драйвер
         void ShowCpuTempHelp()
         {
@@ -3264,6 +3284,37 @@ namespace VrOptimizer
                 Application.DoEvents();
                 Snap(cp, Path.Combine(dir, "game-picker-check.png"));
                 cp.Close();
+            }
+            // проверка VR: вердикты на выдуманных значениях (для снимка)
+            var vrShot = VrHealth.Evaluate(new VrState { HeadsetFound = true, HeadsetName = "Meta Quest 3", WirelessHeadset = true, WifiBand = "2,4 ГГц", OpenXrKnown = false,
+                OpenXrPath = "x", PowerHigh = false, GpuLoad = 95, GpuPowerW = 245, GpuLimitW = 250, GpuMaxLimitW = 300, GpuTemp = 70, FreeRamGB = 12 });
+            using (var vw = new VrHealthWindow(vrShot))
+            {
+                vw.StartPosition = FormStartPosition.Manual;
+                vw.Location = new Point(-30000, -30000);
+                vw.Show();
+                Application.DoEvents();
+                Snap(vw, Path.Combine(dir, "vr-health.png"));
+                vw.Close();
+            }
+            // журнал изменений: пример с двумя группами (значения для снимка выдуманы)
+            var jShot = new List<ChangeJournal.Group>
+            {
+                new ChangeJournal.Group { Key = "gamemode", Title = "Игровой режим Windows", Lines = new List<ChangeJournal.Line> {
+                    new ChangeJournal.Line { Name = "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", Was = "нет (значения не было)", Now = "1" },
+                    new ChangeJournal.Line { Name = "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", Was = "0", Now = "1" } } },
+                new ChangeJournal.Group { Key = "tune", Title = "Разгон и охлаждение", NeedsAdmin = true, Lines = new List<ChangeJournal.Line> {
+                    new ChangeJournal.Line { Name = "Разгон видеокарты", Was = "заводские", Now = "ядро +150 МГц, память +800 МГц" },
+                    new ChangeJournal.Line { Name = "Режим разгона и охлаждения", Was = "как было до программы", Now = "Турбо" } } }
+            };
+            using (var jw = new ChangeJournalWindow(jShot))
+            {
+                jw.StartPosition = FormStartPosition.Manual;
+                jw.Location = new Point(-30000, -30000);
+                jw.Show();
+                Application.DoEvents();
+                Snap(jw, Path.Combine(dir, "change-journal.png"));
+                jw.Close();
             }
             // окно с карточками для любых пунктов (как «Вернуть как было»): у одного пункта есть пояснение
             var shotItems = new List<PickItem>

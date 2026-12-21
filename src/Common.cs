@@ -335,6 +335,8 @@ namespace VrOptimizer
     {
         public string PowerPlanOld, PowerPlanNew;
         public bool CopilotRemoved;
+        public bool Damaged;                  // файл был повреждён: старая копия сохранена рядом (см. DamagedCopy)
+        public static string DamagedCopy;     // где лежит повреждённая копия
         public List<RegEntry> Registry = new List<RegEntry>();
         public List<NvEntry> Nvidia = new List<NvEntry>();
 
@@ -432,8 +434,32 @@ namespace VrOptimizer
                     });
                 }
             }
-            catch { }
+            catch { b.Damaged = true; KeepDamaged(); }
             return b;
+        }
+
+        // Повреждённую копию не затираем: переносим рядом (backup.json.broken), иначе следующее сохранение
+        // запишет поверх неё новые значения, и прежние значения из реестра уже не вернуть
+        static void KeepDamaged()
+        {
+            try
+            {
+                byte[] cur = File.ReadAllBytes(FilePath);
+                string copy = FilePath + ".broken";
+                if (File.Exists(copy) && File.ReadAllBytes(copy).SequenceEqual(cur)) { DamagedCopy = copy; return; }
+                if (File.Exists(copy)) copy += "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                File.WriteAllBytes(copy, cur);
+                DamagedCopy = copy;
+            }
+            catch { }
+        }
+
+        // Что сказать человеку, если копия была повреждена (вызывается в начале «Ускорение», «Вернуть», «Освободить»)
+        public void WarnDamaged(Action<string> warn)
+        {
+            if (!Damaged || warn == null) return;
+            warn(Lang.T("Файл с копией прежних настроек (backup.json) повреждён — «Вернуть как было» может вернуть не всё.") +
+                 (DamagedCopy != null ? " " + Lang.F("Старая копия сохранена рядом: {0}.", DamagedCopy) : ""));
         }
 
         static object JsonValue(object v)
@@ -576,14 +602,6 @@ namespace VrOptimizer
             Reg.Set(path, name, value, kind);
         }
 
-        // Возвращать можно только то, что программа сама меняет. Файл с копией лежит в папке, доступной обычным
-        // программам, — подложенные в него «чужие» разделы реестра программа с правами администратора писать не будет.
-        static readonly string[] AllowedKeys = {
-            @"HKCU:\Software\Microsoft\GameBar", @"HKCU:\System\GameConfigStore", @"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR",
-            @"HKCU:\Software\Microsoft\DirectX\UserGpuPreferences", @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
-            @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-            @"HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot", @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot"
-        };
         const string StorePrefix = @"HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\";
         const string SvcPrefix = @"HKLM:\SYSTEM\CurrentControlSet\Services\";
 
@@ -592,7 +610,6 @@ namespace VrOptimizer
             string p = (e.Path ?? "").TrimEnd('\\');
             if (p.Contains("..")) return false;
             if (OverrideDir != null && p.Equals(@"HKCU:\Software\VR-Optimizer-SelfTest", StringComparison.OrdinalIgnoreCase)) return true;   // самопроверка
-            if (AllowedKeys.Any(a => a.Equals(p, StringComparison.OrdinalIgnoreCase))) return true;
             if (InputTweaks.IsOwnValue(p, e.Name)) return true;   // «Клавиатура и мышь для игр»: только свои значения
             if (p.Equals(Info.GpuSchedKey, StringComparison.OrdinalIgnoreCase)) return e.Name == "HwSchMode";   // аппаратное планирование: одно значение
             if (p.Equals(OpenXr.KeyPath, StringComparison.OrdinalIgnoreCase))   // только на настоящий файл OpenXR из известных мест
@@ -605,6 +622,25 @@ namespace VrOptimizer
                 try { v = Convert.ToInt64(e.Value); } catch { }
                 return e.Name == "Start" && svc.IndexOf('\\') < 0 && Memory.IsKnownService(svc) && v >= 2 && v <= 4;
             }
+            return AllowedValue(p, e.Name ?? "", e);
+        }
+
+        // Возвращать можно только то, что программа сама меняет, и только по именам значений. Файл с копией лежит
+        // в папке, доступной обычным программам: подложенная запись (например, автозапуск в HKCU\...\Run) не пройдёт.
+        static bool AllowedValue(string p, string name, RegEntry e)
+        {
+            if (p.Equals(@"HKCU:\Software\Microsoft\GameBar", StringComparison.OrdinalIgnoreCase))
+                return name == "AutoGameModeEnabled" || name == "AllowAutoGameMode";
+            if (p.Equals(@"HKCU:\System\GameConfigStore", StringComparison.OrdinalIgnoreCase)) return name == "GameDVR_Enabled";
+            if (p.Equals(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", StringComparison.OrdinalIgnoreCase)) return name == "AppCaptureEnabled";
+            if (p.Equals(@"HKCU:\Software\Microsoft\DirectX\UserGpuPreferences", StringComparison.OrdinalIgnoreCase))
+                return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && (e.Value == null || Convert.ToString(e.Value).StartsWith("GpuPreference=", StringComparison.Ordinal));
+            if (p.Equals(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", StringComparison.OrdinalIgnoreCase))
+                return string.Equals(e.Kind, "Binary", StringComparison.OrdinalIgnoreCase) && name.Length > 0;   // отметка «выключено» — двоичное значение
+            if (p.Equals(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", StringComparison.OrdinalIgnoreCase)) return name == "ShowCopilotButton";
+            if (p.Equals(@"HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot", StringComparison.OrdinalIgnoreCase) ||
+                p.Equals(@"HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot", StringComparison.OrdinalIgnoreCase))
+                return name == "TurnOffWindowsCopilot";
             return false;
         }
 
