@@ -978,7 +978,13 @@ namespace VrOptimizer
             if (!noSideEffects && !inTray && Util.IsAdmin() && Install.NeedsFolderMove()) BeginInvoke(new Action(MoveFolder));
             // своя схема питания: одна и с названием на языке программы (старые версии называли её «VR Optimizer» и оставляли копии)
             if (!noSideEffects && Util.IsAdmin())
-                try { string note = Power.Tidy(Backup.Load()); if (note != null) WriteLine(note, "dim"); }
+                try
+                {
+                    string note = Power.Tidy(Backup.Load());
+                    if (note != null) WriteLine(note, "dim");
+                    // лишние копии удаляем только с согласия: спросим, когда окно уже на экране
+                    if (Power.ExtraPlans(Backup.Load()).Count > 0) BeginInvoke(new Action(OfferPowerCleanup));
+                }
                 catch (Exception ex) { ErrorLog.Write("схема питания", ex); }
             // режим работы (Тихий/Турбо/…) — как в прошлый раз; если программа закрылась аварийно — вентиляторы снова в авто
             if (!noSideEffects)
@@ -2133,6 +2139,24 @@ namespace VrOptimizer
                 ErrorLog.Write("переезд в Program Files", ex);
                 ShowMsg("Не получилось перенести: " + ex.Message + "\n\nПрограмма продолжит работать на старом месте.");
             }
+        }
+
+        // Лишние копии своей схемы питания (их оставляли старые версии): удаляем только с согласия пользователя
+        void OfferPowerCleanup()
+        {
+            var b = Backup.Load();
+            var extra = Power.ExtraPlans(b);
+            if (extra.Count == 0) return;
+            string names = string.Join("\n", extra.Select(p => "•  " + p.Value));
+            string text = Lang.T("Найдены лишние копии схемы питания программы (остались от старых версий):") + "\n\n" + names + "\n\n" +
+                          Lang.F("Оставим одну: «{0}». Удалить лишние копии?", Power.PlanName);
+            if (MessageBox.Show(this, text, Lang.T("Игровой оптимизатор"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try
+            {
+                int n = Power.DeletePlans(b);
+                WriteLine(n > 0 ? "Лишние копии схемы питания удалены." : "Не удалось удалить лишние копии схемы питания.", n > 0 ? "ok" : "warn");
+            }
+            catch (Exception ex) { ErrorLog.Write("удаление схем питания", ex); }
         }
 
         // Программа из папки с русским названием в Program Files (после обновления) — переезжаем в GameOptimizer

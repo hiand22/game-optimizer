@@ -339,6 +339,7 @@ namespace VrOptimizer
         public static string DamagedCopy;     // где лежит повреждённая копия
         public List<RegEntry> Registry = new List<RegEntry>();
         public List<NvEntry> Nvidia = new List<NvEntry>();
+        public List<string> PowerPlansRemoved = new List<string>();   // лишние копии схемы питания, которые удалили (для журнала)
 
         public static string OverrideDir;   // для самопроверки
 
@@ -418,6 +419,9 @@ namespace VrOptimizer
                 b.PowerPlanOld = Util.Guid(Str(d, "PowerPlanOld"));   // только настоящий GUID схемы питания
                 b.PowerPlanNew = Util.Guid(Str(d, "PowerPlanNew"));
                 b.CopilotRemoved = Bool(d, "CopilotRemoved");
+                object removedPlans;
+                if (d.TryGetValue("PowerPlansRemoved", out removedPlans) && removedPlans is System.Collections.IEnumerable && !(removedPlans is string))
+                    foreach (var x in (System.Collections.IEnumerable)removedPlans) { var s = x as string; if (!string.IsNullOrEmpty(s)) b.PowerPlansRemoved.Add(s); }
                 foreach (var r in Items(d, "Registry"))
                 {
                     object val;
@@ -489,7 +493,7 @@ namespace VrOptimizer
             }
             var root = new Dictionary<string, object> {
                 { "PowerPlanOld", PowerPlanOld }, { "PowerPlanNew", PowerPlanNew }, { "CopilotRemoved", CopilotRemoved },
-                { "Registry", regs }, { "Nvidia", nvs }
+                { "Registry", regs }, { "Nvidia", nvs }, { "PowerPlansRemoved", PowerPlansRemoved }
             };
             Util.WriteAllTextSafe(FilePath, new JavaScriptSerializer().Serialize(root));
         }

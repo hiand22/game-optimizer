@@ -143,6 +143,13 @@ namespace VrOptimizer
 
         // ---------- словарь: русский → украинский → английский → немецкий
         static readonly string[][] Data = {
+            // схемы питания: лишние копии удаляем только с согласия
+            new[] { "Найдены лишние копии схемы питания программы (остались от старых версий):", "Знайдено зайві копії схеми живлення програми (залишилися від старих версій):", "Extra copies of the program's power plan were found (left over from older versions):", "Es wurden überflüssige Kopien des Energieschemas des Programms gefunden (von älteren Versionen übrig geblieben):" },
+            new[] { "Оставим одну: «{0}». Удалить лишние копии?", "Залишимо одну: «{0}». Видалити зайві копії?", "Keeping one: “{0}”. Delete the extra copies?", "Behalten wird: „{0}“. Die überflüssigen Kopien löschen?" },
+            new[] { "Лишние копии схемы питания удалены.", "Зайві копії схеми живлення видалено.", "Extra power plan copies deleted.", "Überflüssige Kopien des Energieschemas gelöscht." },
+            new[] { "Не удалось удалить лишние копии схемы питания.", "Не вдалося видалити зайві копії схеми живлення.", "Could not delete the extra power plan copies.", "Die überflüssigen Kopien des Energieschemas konnten nicht gelöscht werden." },
+            new[] { "Лишние копии схемы питания", "Зайві копії схеми живлення", "Extra power plan copies", "Überflüssige Kopien des Energieschemas" },
+            new[] { "удалены", "видалено", "deleted", "gelöscht" },
             // единицы и короткие шаблоны
             new[] { "{0} Вт", "{0} Вт", "{0} W", "{0} W" },
             new[] { "{0} МГц", "{0} МГц", "{0} MHz", "{0} MHz" },

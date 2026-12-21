@@ -19,6 +19,7 @@ namespace VrOptimizer
             var keys = b.Groups();
             if (Tuning.FileHasChanges() && !keys.Contains("tune")) keys.Add("tune");
             if (SteamVrSettings.HasBackup && !keys.Contains("steamvr")) keys.Add("steamvr");
+            if (b.PowerPlansRemoved.Count > 0 && !keys.Contains("power")) keys.Add("power");
             var res = new List<Group>();
             foreach (var key in keys)
             {
@@ -50,6 +51,8 @@ namespace VrOptimizer
             Power.GetActive(out guid, out name);
             string was = string.IsNullOrEmpty(b.PowerPlanOld) ? "—" : PlanName(b.PowerPlanOld);
             g.Lines.Add(new Line { Name = Lang.T("Схема питания"), Was = was, Now = name ?? "—" });
+            if (b.PowerPlansRemoved.Count > 0)
+                g.Lines.Add(new Line { Name = Lang.T("Лишние копии схемы питания"), Was = string.Join(", ", b.PowerPlansRemoved), Now = Lang.T("удалены") });
         }
 
         static string PlanName(string guid)

@@ -313,6 +313,19 @@ namespace VrOptimizer
                 try { vhNow = VrHealth.Collect(); } catch (Exception vhEx) { vhErr = vhEx.Message; }
                 check(vhErr == null && vhNow != null, "vr health: collecting the system state does not throw" + (vhErr != null ? " (" + vhErr + ")" : ""));
 
+                // --- схемы питания: какую оставить и какие копии лишние (чистая логика, без powercfg)
+                var pwPlans = new List<KeyValuePair<string, string>> {
+                    new KeyValuePair<string, string>("aaaaaaaa-0000-0000-0000-000000000001", "Игровой оптимизатор"),
+                    new KeyValuePair<string, string>("aaaaaaaa-0000-0000-0000-000000000002", "VR Optimizer"),
+                    new KeyValuePair<string, string>("aaaaaaaa-0000-0000-0000-000000000003", "Game Optimizer") };
+                const string pwA = "aaaaaaaa-0000-0000-0000-000000000001", pwB = "aaaaaaaa-0000-0000-0000-000000000002", pwC = "aaaaaaaa-0000-0000-0000-000000000003";
+                check(Power.PickKeep(pwPlans, pwB.ToUpperInvariant(), pwA) == pwB && Power.PickKeep(pwPlans, "bbbbbbbb-0000-0000-0000-000000000009", pwC) == pwC && Power.PickKeep(pwPlans, null, "cccccccc-0000-0000-0000-000000000000") == pwA,
+                      "power: the kept plan is the active own one, else the saved one, else the first");
+                var pwExtra1 = Power.ExtraOf(pwPlans, pwB, pwA);
+                var pwExtra2 = Power.ExtraOf(pwPlans, pwA, pwA);
+                check(pwExtra1.Count == 1 && pwExtra1[0].Key == pwC && pwExtra2.Count == 2,
+                      "power: extra copies are neither the kept nor the active one; the active one is never extra");
+
                 // --- автозапуск: описание задачи (без регистрации) и текущее состояние
                 var xml = new XmlDocument();
                 xml.LoadXml(Autostart.BuildXml(@"C:\Program Files\Игровой оптимизатор\GameOptimizer.exe", "S-1-5-21-1-2-3-1001"));
