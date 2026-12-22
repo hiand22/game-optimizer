@@ -203,6 +203,14 @@ namespace VrOptimizer
             using (var w = new VrHealthWindow(VrHealth.Evaluate(st))) w.ShowDialog(this);
         }
 
+        // Проверка VR из «Запуск VR»: результат — в отдельном окне (его можно сфотографировать или скопировать)
+        void OnVrCheckReport()
+        {
+            List<CheckSection> found = null;
+            Busy(delegate { ClearOut(); found = CheckReport.Capture(Checks.RunVr); });
+            if (found != null) using (var w = new CheckReportWindow(found, Lang.T("Проверка VR"))) w.ShowDialog(this);
+        }
+
         void OnVrRecommend()
         {
             Busy(delegate

@@ -30,6 +30,13 @@ declare -A RU UK EN DE
 RU=(
  [title]="Игровой оптимизатор для Linux %s"
  [need_root]="Нужны права root. Запусти так: sudo bash %s"
+ [h_smart]="Здоровье дисков (SMART)"
+ [smart_have]="smartmontools уже установлен"
+ [smart_installing]="Ставлю smartmontools…"
+ [smart_installed]="smartmontools установлен: теперь можно прочитать SMART"
+ [smart_fail]="Не получилось поставить smartmontools"
+ [smart_none]="Нечем поставить smartmontools и нет smartctl: нужен apt, dnf, pacman или zypper"
+ [smart_nodisk]="Накопители не найдены"
  [rerun]="Перезапустить с sudo? [Д/н] "
  [cpu]="Процессор:  %s"
  [gov]="режим частоты %s"
@@ -160,6 +167,8 @@ RU=(
   --restore          вернуть как было
   --swappiness N     подкачка: 10 — меньше, 60 — по умолчанию (до перезагрузки)
   --journal-trim     журнал системы не больше 200 МБ (старые записи удаляются)
+  --smart-install    поставить smartmontools, чтобы читать SMART (нужны права root)
+  --smart-read       SMART всех дисков в JSON, только чтение (нужны права root)
   --info             сведения о компьютере
   --gui              окно программы
   --menu             меню в терминале
@@ -171,6 +180,13 @@ RU=(
 UK=(
  [title]="Ігровий оптимізатор для Linux %s"
  [need_root]="Потрібні права root. Запусти так: sudo bash %s"
+ [h_smart]="Здоров'я дисків (SMART)"
+ [smart_have]="smartmontools вже встановлено"
+ [smart_installing]="Встановлюю smartmontools…"
+ [smart_installed]="smartmontools встановлено: тепер можна прочитати SMART"
+ [smart_fail]="Не вдалося встановити smartmontools"
+ [smart_none]="Нічим встановити smartmontools і немає smartctl: потрібен apt, dnf, pacman або zypper"
+ [smart_nodisk]="Накопичувачі не знайдено"
  [rerun]="Перезапустити з sudo? [Т/н] "
  [cpu]="Процесор:   %s"
  [gov]="режим частоти %s"
@@ -301,6 +317,8 @@ UK=(
   --restore          повернути як було
   --swappiness N     підкачка: 10 — менше, 60 — за замовчуванням (до перезавантаження)
   --journal-trim     системний журнал не більший за 200 МБ (старі записи видаляються)
+  --smart-install    встановити smartmontools, щоб читати SMART (потрібні права root)
+  --smart-read       SMART усіх дисків у JSON, лише читання (потрібні права root)
   --info             відомості про комп'ютер
   --gui              вікно програми
   --menu             меню в терміналі
@@ -312,6 +330,13 @@ UK=(
 EN=(
  [title]="Game Optimizer for Linux %s"
  [need_root]="Root rights are needed. Run: sudo bash %s"
+ [h_smart]="Disk health (SMART)"
+ [smart_have]="smartmontools is already installed"
+ [smart_installing]="Installing smartmontools…"
+ [smart_installed]="smartmontools installed: SMART can be read now"
+ [smart_fail]="Could not install smartmontools"
+ [smart_none]="No smartctl and no package manager to install it: needs apt, dnf, pacman or zypper"
+ [smart_nodisk]="No disks found"
  [rerun]="Restart with sudo? [Y/n] "
  [cpu]="CPU:      %s"
  [gov]="governor %s"
@@ -442,6 +467,8 @@ EN=(
   --restore          restore
   --swappiness N     swap: 10 — less, 60 — default (until reboot)
   --journal-trim     system journal at most 200 MB (old entries are deleted)
+  --smart-install    install smartmontools to read SMART (needs root)
+  --smart-read       SMART of all disks as JSON, read-only (needs root)
   --info             PC information
   --gui              app window
   --menu             terminal menu
@@ -453,6 +480,13 @@ EN=(
 DE=(
  [title]="Game Optimizer für Linux %s"
  [need_root]="Root-Rechte nötig. Ausführen: sudo bash %s"
+ [h_smart]="Festplattenzustand (SMART)"
+ [smart_have]="smartmontools ist bereits installiert"
+ [smart_installing]="smartmontools wird installiert…"
+ [smart_installed]="smartmontools installiert: SMART kann jetzt gelesen werden"
+ [smart_fail]="smartmontools konnte nicht installiert werden"
+ [smart_none]="Kein smartctl und kein Paketmanager zum Installieren: apt, dnf, pacman oder zypper nötig"
+ [smart_nodisk]="Keine Datenträger gefunden"
  [rerun]="Mit sudo neu starten? [J/n] "
  [cpu]="CPU:      %s"
  [gov]="Governor %s"
@@ -583,6 +617,8 @@ DE=(
   --restore          wiederherstellen
   --swappiness N     Auslagerung: 10 — weniger, 60 — Standard (bis zum Neustart)
   --journal-trim     Systemprotokoll höchstens 200 MB (alte Einträge werden gelöscht)
+  --smart-install    smartmontools installieren, um SMART zu lesen (Root nötig)
+  --smart-read       SMART aller Datenträger als JSON, nur lesen (Root nötig)
   --info             PC-Informationen
   --gui              App-Fenster
   --menu             Terminal-Menü
@@ -891,6 +927,55 @@ journal_trim() {   # --journal-trim: журнал не больше 200 МБ; с
   else warn journal_fail; return 1; fi
 }
 
+smart_pkg_install() {   # ставит smartmontools тем менеджером пакетов, который есть в системе
+  if has apt-get; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y smartmontools >/dev/null 2>&1 && return 0
+    # списки пакетов могли устареть или быть пустыми (свежая система): обновляем их и ставим ещё раз
+    DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || return 1
+    DEBIAN_FRONTEND=noninteractive apt-get install -y smartmontools >/dev/null 2>&1
+  elif has dnf; then dnf install -y smartmontools >/dev/null 2>&1
+  elif has pacman; then pacman -S --noconfirm smartmontools >/dev/null 2>&1
+  elif has zypper; then zypper --non-interactive install smartmontools >/dev/null 2>&1
+  else return 2
+  fi
+}
+
+smart_install() {   # --smart-install: ставит smartmontools, чтобы читать SMART; нужны права root
+  need_root || return 1
+  local sc="${GO_SMARTCTL:-smartctl}"
+  if has "$sc"; then ok smart_have; return 0; fi
+  head_ h_smart
+  ok smart_installing
+  if smart_pkg_install && has "$sc"; then ok smart_installed; return 0; fi
+  if ! has apt-get && ! has dnf && ! has pacman && ! has zypper; then warn smart_none; return 1; fi
+  warn smart_fail; return 1
+}
+
+smart_disks() {   # накопители для проверки: не съёмные и не виртуальные (как в окне программы)
+  local d n
+  for d in "$R/sys/block"/*; do
+    [ -e "$d" ] || continue
+    n="$(basename "$d")"
+    [[ "$n" =~ ^(loop|ram|zram|sr|dm-|md|fd) ]] && continue
+    [ "$(rd "$d/removable")" = "1" ] && continue
+    [ "$(int "$(rd "$d/size")")" -gt 0 ] && printf '%s\n' "$n"
+  done
+  return 0
+}
+
+smart_read_all() {   # --smart-read: SMART всех дисков, по одному JSON на диск; только чтение, нужны права root
+  need_root || return 1
+  local sc="${GO_SMARTCTL:-smartctl}" n any=0
+  if ! has "$sc"; then warn smart_none; return 1; fi
+  while read -r n; do
+    [ -n "$n" ] || continue
+    any=1
+    printf '=== DISK %s ===\n' "$n"
+    "$sc" -a -j "/dev/$n" 2>/dev/null
+    echo
+  done < <(smart_disks)
+  [ "$any" -eq 1 ] || { warn smart_nodisk; return 1; }
+}
 set_swappiness() {   # --swappiness N: подкачка до перезагрузки; старое значение запоминаем для «Вернуть как было»
   need_root || return 1
   local n="$1" raw cur
@@ -1344,6 +1429,8 @@ main() {
       --quiet) apply_mode quiet || rc=1 ;;
       --swappiness) set_swappiness "${2:-}" || rc=1; shift ;;
       --journal-trim) journal_trim || rc=1 ;;
+      --smart-install) smart_install || rc=1 ;;
+      --smart-read) smart_read_all || rc=1 ;;
       --gpu-power) set_gpu_power "${2:-}" || rc=1; shift ;;
       --charge-limit) set_charge "${2:-}" || rc=1; shift ;;
       --restore) restore_all || rc=1 ;;

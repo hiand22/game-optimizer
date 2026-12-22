@@ -78,8 +78,10 @@ namespace VrOptimizer
             return File.Exists(p) ? p : exe;
         }
 
-        // Запуск консольной программы без окна, с чтением вывода
-        public static int Run(string exe, string args, out string output)
+        // Запуск консольной программы без окна, с чтением вывода. Зависшую программу останавливаем через timeoutMs
+        public static int Run(string exe, string args, out string output) { return Run(exe, args, out output, 120000); }
+
+        public static int Run(string exe, string args, out string output, int timeoutMs)
         {
             output = "";
             try
@@ -95,10 +97,15 @@ namespace VrOptimizer
                     p.ErrorDataReceived += delegate { };
                     p.BeginErrorReadLine();
                     var ms = new MemoryStream();
-                    p.StandardOutput.BaseStream.CopyTo(ms);
-                    p.WaitForExit(120000);
+                    // Вывод читаем в отдельном потоке: чтение само ждёт конца вывода, и таймаут без потока не сработал бы
+                    var reader = new System.Threading.Thread(() => { try { p.StandardOutput.BaseStream.CopyTo(ms); } catch { } });
+                    reader.IsBackground = true;
+                    reader.Start();
+                    bool done = p.WaitForExit(timeoutMs);
+                    if (!done) { try { p.Kill(); } catch { } p.WaitForExit(5000); }   // зависшую программу, которую запустили сами, останавливаем
+                    reader.Join(5000);
                     output = Decode(ms.ToArray());
-                    return p.HasExited ? p.ExitCode : -1;
+                    return done ? p.ExitCode : -1;
                 }
             }
             catch { return -1; }

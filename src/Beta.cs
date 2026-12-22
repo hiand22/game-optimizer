@@ -40,9 +40,12 @@ namespace VrOptimizer
             if (gw == null) { Log.Bad("Не нашёл роутер. Проверь, что ПК подключён к сети, и повтори."); return; }
             string band = Info.WifiBand();
             Log.Dim(Lang.F("Измеряю связь ПК с роутером ({0}). Шлем — отдельная связь, её этим тестом не измерить.", gw));
+            Log.Dim("Как проверяю: шлю роутеру короткий пакет (ping) каждую секунду, 30 раз, и жду ответ до 1 секунды.");
+            Log.Dim("Задержка — время, за которое пакет доходит до роутера и возвращается. Скачки — насколько задержка меняется от пакета к пакету. Потеря — пакет, на который роутер не ответил за секунду.");
 
             int sent = 0, lost = 0;
             var times = new List<double>();
+            var seq = new List<string>();   // время ответа по порядку; «—», если ответа не было
             var ip = System.Net.IPAddress.Parse(gw);
             using (var ping = new System.Net.NetworkInformation.Ping())
             {
@@ -53,10 +56,10 @@ namespace VrOptimizer
                     {
                         var r = ping.Send(ip, 1000);
                         sent++;
-                        if (r.Status == System.Net.NetworkInformation.IPStatus.Success) times.Add(r.RoundtripTime);
-                        else lost++;
+                        if (r.Status == System.Net.NetworkInformation.IPStatus.Success) { times.Add(r.RoundtripTime); seq.Add(r.RoundtripTime.ToString()); }
+                        else { lost++; seq.Add("—"); }
                     }
-                    catch { sent++; lost++; }
+                    catch { sent++; lost++; seq.Add("—"); }
                     // ждать до конца секунды, но не замирать: окно программы продолжает отвечать
                     while (sw.ElapsedMilliseconds < (i + 1) * 1000L)
                     {
@@ -66,6 +69,9 @@ namespace VrOptimizer
                 }
             }
 
+            Log.Info(Lang.F("Отправлено: {0}, ответов: {1}, потеряно: {2}.", sent, sent - lost, lost));
+            Log.Dim(Lang.F("Время ответа по пакетам, мс (— = нет ответа): {0}", string.Join(", ", seq)));
+
             if (times.Count > 0)
             {
                 double avg = times.Average(), max = times.Max(), jump = 0;
@@ -73,6 +79,7 @@ namespace VrOptimizer
                 jump = times.Count > 1 ? jump / (times.Count - 1) : 0;
                 Log.Info(Lang.F("Задержка до роутера: в среднем {0} мс, максимум {1} мс, скачки около {2} мс.",
                     avg.ToString("0"), max.ToString("0"), jump.ToString("0")));
+                Log.Dim("Правила: есть потерянные пакеты — плохо. Без потерь, средняя задержка до 5 мс и скачки до 3 мс — стабильно. Средняя задержка и скачки до 10 мс — терпимо. Иначе — нестабильно.");
                 if (lost > 0) Log.Bad(Lang.F("Потеряно пакетов: {0} из {1}. В VR это даёт подёргивания и рывки картинки.", lost, sent));
                 else if (jump <= 3 && avg <= 5) Log.Ok("Связь стабильная — для беспроводного VR хорошо.");
                 else if (jump <= 10 && avg <= 10) Log.Warn("Связь терпимая: мелкие скачки задержки могут давать подёргивания в VR.");
@@ -83,6 +90,7 @@ namespace VrOptimizer
             if (band != null && band.StartsWith("2")) Log.Bad("ПК на Wi-Fi 2,4 ГГц — для VR это слишком медленно. Переключи на 5 или 6 ГГц.");
             else if (band == null) Log.Dim("ПК подключён кабелем — это лучший вариант для Air Link и Virtual Desktop.");
             Log.Tip("Шлем по Wi-Fi: держи роутер в одной комнате с местом игры, без стен между ними, и используй 5 или 6 ГГц.");
+            Log.Dim("Не проверяется: связь шлема с роутером по Wi-Fi, скорость передачи, интернет и серверы игр.");
         }
     }
 

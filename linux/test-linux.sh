@@ -41,6 +41,7 @@ case " \$* " in
              echo "\$w" > "\$st"; echo "Power limit for GPU 00000000:01:00.0 was set to \$w.00 W from x W."; exit 0 ;;
   *"--query-gpu=name,temperature.gpu,utilization.gpu"*)   # живые цифры для окна
              echo "NVIDIA GeForce RTX 5070, 52, 37, 61.20, \$(cat "\$st").00, 3120, 12227, 1950, 38"; exit 0 ;;
+  *"vbios_version"*) echo "96.07.00.00.00, 125.00, 250.00, 250.00, 3090, 14001"; exit 0 ;;
   *"--query-gpu"*) echo "NVIDIA GeForce RTX 5070, \$(cat "\$st").00, 250.00, 125.00, 250.00, 45"; exit 0 ;;
 esac
 exit 1
@@ -420,6 +421,69 @@ else
   echo "SKIP  M window start: no xvfb-run or GTK 4"
 fi
 
+# ---- U: датчики на подменённой системе из G — температуры, вентилятор, напряжение, частоты, RAPL, Wi-Fi, виртуальный адаптер, песочница
+if [ -d "$TMP/g/sys/class/power_supply/BAT0" ]; then
+  G="$TMP/g"
+  mkdir -p "$G/sys/class/hwmon/hwmon0" "$G/sys/class/hwmon/hwmon1" "$G/sys/class/hwmon/hwmon2" "$G/sys/class/hwmon/hwmon3" "$G/sys/class/thermal/thermal_zone0" "$G/sys/class/powercap/intel-rapl:0" "$G/sys/class/net/wlan0/device" "$G/sys/class/net/docker0"
+  echo coretemp > "$G/sys/class/hwmon/hwmon0/name"; echo 52000 > "$G/sys/class/hwmon/hwmon0/temp1_input"; echo "Package id 0" > "$G/sys/class/hwmon/hwmon0/temp1_label"
+  echo 50000 > "$G/sys/class/hwmon/hwmon0/temp2_input"; echo "Core 0" > "$G/sys/class/hwmon/hwmon0/temp2_label"
+  echo nvme > "$G/sys/class/hwmon/hwmon1/name"; echo 41850 > "$G/sys/class/hwmon/hwmon1/temp1_input"; echo Composite > "$G/sys/class/hwmon/hwmon1/temp1_label"
+  echo nct6798 > "$G/sys/class/hwmon/hwmon2/name"; echo 1180 > "$G/sys/class/hwmon/hwmon2/fan1_input"; echo "CPU Fan" > "$G/sys/class/hwmon/hwmon2/fan1_label"
+  echo 1040 > "$G/sys/class/hwmon/hwmon2/in0_input"; echo Vcore > "$G/sys/class/hwmon/hwmon2/in0_label"
+  echo iwlwifi_1 > "$G/sys/class/hwmon/hwmon3/name"; echo 45000 > "$G/sys/class/hwmon/hwmon3/temp1_input"
+  echo acpitz > "$G/sys/class/thermal/thermal_zone0/type"; echo 27800 > "$G/sys/class/thermal/thermal_zone0/temp"
+  echo 3000000 > "$G/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"; echo 2100000 > "$G/sys/devices/system/cpu/cpu1/cpufreq/scaling_cur_freq"
+  echo package-0 > "$G/sys/class/powercap/intel-rapl:0/name"; echo 1000000000 > "$G/sys/class/powercap/intel-rapl:0/energy_uj"
+  printf 'Inter-|   Receive\n face |bytes\n  wlan0: 1000 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0\ndocker0: 500 0 0 0 0 0 0 0 700 0 0 0 0 0 0 0\n' > "$G/proc/net/dev"
+  touch "$G/.flatpak-info"
+  mkdir -p "$G/sys/devices/system/cpu/cpu0/cpufreq" "$G/sys/class/net/wlan0" "$G/sys/block/nvme0n1/queue" "$G/sys/block/nvme0n1/nvme0n1p1" "$G/sys/block/nvme0n1/nvme0n1p2" "$G/sys/class/drm/card0/device" "$G/sys/class/drm/card1-DP-1"
+  echo 0.52 0.48 0.40 1/234 5678 > "$G/proc/loadavg"
+  printf "/dev/nvme0n1p2 / ext4 rw,relatime 0 0\n" > "$G/proc/mounts"
+  printf "Inter-| sta-|   Quality        |\n face | tus | link level noise |\n  wlan0: 0000   49.  -52.  -256        0      0      0      0      0        0\n" > "$G/proc/net/wireless"
+  echo 1500 > "$G/sys/class/net/wlan0/mtu"; echo up > "$G/sys/class/net/wlan0/operstate"
+  echo "[none] mq-deadline kyber" > "$G/sys/block/nvme0n1/queue/scheduler"; echo 512 > "$G/sys/block/nvme0n1/queue/logical_block_size"
+  echo 1 > "$G/sys/block/nvme0n1/nvme0n1p1/partition"; echo 2 > "$G/sys/block/nvme0n1/nvme0n1p2/partition"
+  echo 0x10de > "$G/sys/class/drm/card0/device/vendor"; echo "NVIDIA GeForce RTX 5070" > "$G/sys/class/drm/card0/device/product_name"
+  echo connected > "$G/sys/class/drm/card1-DP-1/status"; echo 2560x1440 > "$G/sys/class/drm/card1-DP-1/modes"
+  echo balance_performance > "$G/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"
+  mkdir -p "$G/sys/class/nvme/nvme0"
+  echo live > "$G/sys/class/nvme/nvme0/state"
+  echo 2147450880 > "$G/sys/block/nvme0n1/queue/discard_max_bytes"; echo "write back" > "$G/sys/block/nvme0n1/queue/write_cache"
+  echo 44000000 > "$G/sys/class/power_supply/BAT0/energy_full"; echo 50000000 > "$G/sys/class/power_supply/BAT0/energy_full_design"
+  cat > "$G/bin/smartctl" <<'SMARTEOF'
+#!/usr/bin/env bash
+case " $* " in
+  *" /dev/nvme0n1 "*) echo '{"smartctl":{"exit_status":0},"smart_status":{"passed":true},"temperature":{"current":41},"nvme_smart_health_information_log":{"percentage_used":3,"power_on_hours":2345,"data_units_written":9765625,"media_errors":0}}'; exit 0 ;;
+esac
+echo "smartctl: Permission denied" >&2; exit 2
+SMARTEOF
+  chmod +x "$G/bin/smartctl"
+  printf "processor\t: 0\nmodel name\t: Intel(R) Core(TM) Ultra 7 265F\nmicrocode\t: 0x114\ncpu family\t: 6\nmodel\t\t: 197\nstepping\t: 2\nflags\t\t: vmx sse sse2\n\n" > "$G/proc/cpuinfo"
+  check "U sensor files: coretemp, fan, RAPL, Wi-Fi, virtual adapter and sandbox marker in place" "[ -f \"$G/sys/class/hwmon/hwmon0/temp1_input\" ] && [ -f \"$G/proc/net/dev\" ] && [ -f \"$G/.flatpak-info\" ]"
+fi
+
+# ---- V: SMART — движок читает SMART через smartctl (фальшивый из U) и ставит smartmontools только через менеджер пакетов (apt-get подменён)
+if [ -x "$TMP/g/bin/smartctl" ]; then
+  R="$TMP/g"
+  out="$(GO_ROOT="$R" PATH="$R/bin:/usr/bin:/bin" LANG=ru_RU.UTF-8 bash "$S" --smart-read 2>&1)"; rc=$?
+  check "V smart read: JSON per disk from smartctl (nvme0n1)" "[ $rc -eq 0 ] && echo \"\$out\" | grep -q '=== DISK nvme0n1 ===' && echo \"\$out\" | grep -q 'percentage_used'"
+  out="$(GO_ROOT="$R" PATH="$R/bin:/usr/bin:/bin" LANG=ru_RU.UTF-8 bash "$S" --smart-install 2>&1)"; rc=$?
+  check "V smart install: smartctl is already there, nothing installed" "[ $rc -eq 0 ] && echo \"\$out\" | grep -q 'smartmontools'"
+  # заглушка: первая установка не проходит, пока не сделано update (как на свежей системе)
+  cat > "$R/bin/apt-get" <<EOF
+#!/usr/bin/env bash
+echo "APT \$*" >> "$TMP/apt.log"
+if [ "\$1" = update ]; then : > "$TMP/apt-updated"; exit 0; fi
+if [ "\$1" = install ] && [ ! -f "$TMP/apt-updated" ]; then exit 100; fi
+exit 0
+EOF
+  chmod +x "$R/bin/apt-get"
+  out="$(GO_ROOT="$R" GO_SMARTCTL=/nonexistent-smartctl PATH="$R/bin:/usr/bin:/bin" LANG=ru_RU.UTF-8 bash "$S" --smart-install 2>&1)"; rc=$?
+  check "V smart install: asks the package manager for smartmontools (apt-get stubbed)" "grep -q 'install -y smartmontools' \"$TMP/apt.log\""
+  check "V smart install: after a failed install the lists are refreshed and it is retried" "grep -q 'APT update' \"$TMP/apt.log\" && [ \"\$(grep -c 'install -y smartmontools' \"$TMP/apt.log\")\" -eq 2 ]"
+  rm -f "$R/bin/apt-get" "$TMP/apt.log" "$TMP/apt-updated"
+  R=""
+fi
 # ---- K: окно программы (Python): логика без окна — на подменённой системе с компьютером из G
 if command -v python3 >/dev/null 2>&1; then
   R="$TMP/g"

@@ -151,6 +151,128 @@ namespace VrOptimizer
                 return 0;
             }
 
+            // для проверки: снимок окна «Проверка VR» с живыми данными (ничего не меняет, другие копии не мешают)
+            int cvs = Array.IndexOf(args, "--checkvr-shot");
+            if (cvs >= 0 && cvs + 1 < args.Length)
+            {
+                Application.EnableVisualStyles();
+                Ui.InitScale();
+                Theme.Init();
+                var found = CheckReport.Capture(Checks.RunVr);
+                using (var f = new CheckReportWindow(found, Lang.T("Проверка VR")))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new Point(0, 0);
+                    f.Show();
+                    Application.DoEvents();
+                    Util.Wait(0.5);
+                    Application.DoEvents();
+                    using (var bmp = new Bitmap(f.Width, f.Height))
+                    {
+                        f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                        bmp.Save(args[cvs + 1], ImageFormat.Png);
+                    }
+                    f.Close();
+                }
+                return 0;
+            }
+
+            // для проверки: снимок окна результата с разными строками (ошибка, внимание, в порядке, совет)
+            int rsi = Array.IndexOf(args, "--result-shot");
+            if (rsi >= 0 && rsi + 1 < args.Length)
+            {
+                Application.EnableVisualStyles();
+                Ui.InitScale();
+                Theme.Init();
+                var demo = new ResultCollector();
+                demo.Add("Проверка ПК", "head");
+                demo.Add("Видеокарта: драйвер свежий", "ok");
+                demo.Add("Температура памяти высокая", "warn");
+                demo.Add("Не удалось прочитать журнал", "bad");
+                demo.Add("Совет: закрой лишние программы", "tip");
+                demo.Add("Нет данных о блоке питания", "dim");
+                string demoTitle = CheckReport.TakeTitle(demo.Sections, "Результат");
+                using (var f = new CheckReportWindow(demo.Sections, demoTitle))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new Point(0, 0);
+                    f.Show();
+                    Application.DoEvents();
+                    Util.Wait(0.5);
+                    Application.DoEvents();
+                    using (var bmp = new Bitmap(f.Width, f.Height))
+                    {
+                        f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                        bmp.Save(args[rsi + 1], ImageFormat.Png);
+                    }
+                    f.Close();
+                }
+                return 0;
+            }
+
+            // для проверки: снимок окна журнала изменений с живыми данными (ничего не меняет)
+            int jsi = Array.IndexOf(args, "--journal-shot");
+            if (jsi >= 0 && jsi + 1 < args.Length)
+            {
+                Application.EnableVisualStyles();
+                Ui.InitScale();
+                Theme.Init();
+                Tuning.Load();
+                var groups = ChangeJournal.Build(Backup.Load());
+                var jdump = new StringBuilder();
+                foreach (var jg in groups)
+                {
+                    jdump.AppendLine("[" + jg.Key + "] " + Lang.T(jg.Title) + (jg.NeedsAdmin ? " (нужны права)" : ""));
+                    foreach (var jl in jg.Lines) jdump.AppendLine("   " + jl.Name + " | было: " + jl.Was + " | сейчас: " + jl.Now);
+                }
+                File.WriteAllText(args[jsi + 1] + ".txt", jdump.ToString(), new UTF8Encoding(true));
+                using (var f = new ChangeJournalWindow(groups))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new Point(0, 0);
+                    f.Show();
+                    Application.DoEvents();
+                    Util.Wait(0.5);
+                    Application.DoEvents();
+                    using (var bmp = new Bitmap(f.Width, f.Height))
+                    {
+                        f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                        bmp.Save(args[jsi + 1], ImageFormat.Png);
+                    }
+                    f.Close();
+                }
+                return 0;
+            }
+
+            // для проверки: значения датчиков, как в окне «Датчики», в текстовый файл (ничего не меняет)
+            int sdi = Array.IndexOf(args, "--sensors-dump");
+            if (sdi >= 0 && sdi + 1 < args.Length)
+            {
+                SysMonitor.Acquire();
+                for (int wi = 0; wi < 80 && SysMonitor.Latest.RamTotalGB <= 0; wi++) System.Threading.Thread.Sleep(500);
+                System.Threading.Thread.Sleep(4000);
+                var sdLines = new StringBuilder();
+                foreach (var sg in Sensors.Build(SysMonitor.Latest, Environment.ProcessorCount))
+                    foreach (var si in sg.Items)
+                        sdLines.AppendLine(sg.Title + " | " + (si.Name ?? "") + " | " + (si.Text ?? SensorFmt.Num(si.Value, si.Decimals, si.Unit)) + " | raw=" + (si.Text == null ? si.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : "-"));
+                sdLines.AppendLine("cpuTempNote=" + (SysMonitor.CpuTempNote ?? "-"));
+                SysMonitor.Release();
+                File.WriteAllText(args[sdi + 1], sdLines.ToString(), new UTF8Encoding(true));
+                return 0;
+            }
+// для проверки: вывод живой проверки Wi-Fi в файл (30 секунд, ничего не меняет, окно не открывается)
+            int wlg = Array.IndexOf(args, "--wifilive-log");
+            if (wlg >= 0 && wlg + 1 < args.Length)
+            {
+                var wlText = new StringBuilder();
+                var wlOld = Log.Sink;
+                Log.Sink = delegate(string t, string k) { wlText.AppendLine("[" + k + "] " + Lang.T(t)); };
+                try { WifiLive.Run(); }
+                finally { Log.Sink = wlOld; }
+                File.WriteAllText(args[wlg + 1], wlText.ToString(), new UTF8Encoding(true));
+                return 0;
+            }
+
             // Удаление программы (из «Параметры → Приложения → Установленные приложения»)
             if (args.Contains("--uninstall"))
             {
@@ -1319,6 +1441,33 @@ namespace VrOptimizer
             parent.Controls.Add(n);
         }
 
+        // Результаты действий — в отдельном окне: всё, что действие пишет в вывод, показываем после него
+        ResultCollector activeResults;   // сюда попадает вывод текущего действия
+        int resultDepth;                 // вложенные действия пишут в тот же результат
+
+        void RunWithResults(Action action)
+        {
+            if (resultDepth > 0) { action(); return; }
+            var collector = new ResultCollector();
+            var old = Log.Sink;
+            Log.Sink = collector.Add;
+            activeResults = collector;
+            resultDepth++;
+            try { action(); }
+            finally
+            {
+                resultDepth--;
+                activeResults = null;
+                Log.Sink = old;
+                if (collector.HasLines) ShowResultWindow(collector.Sections);
+            }
+        }
+
+        void ShowResultWindow(List<CheckSection> sections)
+        {
+            string title = CheckReport.TakeTitle(sections, Lang.T("Результат"));
+            using (var w = new CheckReportWindow(sections, title)) w.ShowDialog(this);
+        }
         RoundButton Btn(string text, bool accent, Action onClick)
         {
             var b = new RoundButton();
@@ -1326,7 +1475,7 @@ namespace VrOptimizer
             b.Text = text;
             b.Height = Ui.Px(34);
             b.FitWidth(130);
-            b.Click += delegate { onClick(); };
+            b.Click += delegate { RunWithResults(onClick); };
             buttons.Add(b);
             return b;
         }
@@ -1444,7 +1593,7 @@ namespace VrOptimizer
                 new SectionLabel("Запуск VR"),
                 new SettingRow(Glyph.View, "Проверка VR",
                     "VR-программы, сеть для беспроводного VR и советы для Quest Link, Virtual Desktop и SteamVR. Ничего не меняет.",
-                    Btn("Проверить", true, delegate { Busy(delegate { ClearOut(); Checks.RunVr(); }); })),
+                    Btn("Проверить", true, delegate { OnVrCheckReport(); })),
                 new SettingRow(Glyph.Display, "VR-программы на мощную видеокарту",
                     "Важно для ноутбуков с двумя видеокартами: SteamVR, Quest Link и Virtual Desktop будут работать на дискретной.",
                     Btn("Включить", true, StartVrGpu)),
@@ -2444,7 +2593,7 @@ namespace VrOptimizer
 
         // ---------- «Ноутбук»
         Timer lapTimer;
-        SettingRow lapInfoRow, lapModeRow, lapChargeRow, lapHzRow, lapCoolRow;
+        SettingRow lapInfoRow, lapModeRow, lapChargeRow, lapHealthRow, lapHzRow, lapCoolRow;
         Segmented lapModeSeg, lapChargeSeg, lapHzSeg;
         int lapLowHz, lapMaxHz;
 
@@ -2470,6 +2619,8 @@ namespace VrOptimizer
             else lapChargeRow = new SettingRow(Glyph.Battery, "Лимит заряда батареи",
                 "У " + Laptop.VendorName + " он включается в " + Laptop.VendorApp + ". Если ноутбук почти всегда в розетке — ставь 80 % (или 60 %): батарея прослужит дольше.", null);
             rows.Add(lapChargeRow);
+            lapHealthRow = new SettingRow(Glyph.Battery, "Справность аккумулятора", "…", null);
+            rows.Add(lapHealthRow);
 
             var rates = ScreenHz.Rates();
             lapLowHz = ScreenHz.Pick60(rates);
@@ -2535,11 +2686,15 @@ namespace VrOptimizer
                 lapChargeRow.Description = "Сейчас: до " + lim + " %. Ноутбук почти всегда в розетке — ставь 80 % (или 60 %): батарея прослужит дольше. " +
                                            "Программа ставит лимит заново при каждом запуске.";
             }
+            var batInfo = BatteryHealth.Get();   // чтение в фоне: интерфейс не ждёт WMI
+            lapHealthRow.Description = !Laptop.HasBattery ? Lang.T("Батарея не найдена")
+                : (batInfo == null && BatteryHealth.Pending()) ? Lang.T("Читаю данные батареи…")
+                : BatteryHealth.Describe(batInfo);
             int hz = ScreenHz.Current();
             if (lapHzSeg != null) lapHzSeg.Selected = hz == lapLowHz ? 0 : hz == lapMaxHz ? 1 : -1;
             lapHzRow.Description = (hz > 0 ? "Сейчас " + hz + " Гц. " : "") +
                 (lapHzSeg != null ? "Меньше — дольше работает батарея, больше — плавнее в играх." : "У этого экрана одна частота — менять нечего.");
-            foreach (var r in new Control[] { lapInfoRow, lapChargeRow, lapHzRow }) r.Invalidate();
+            foreach (var r in new Control[] { lapInfoRow, lapChargeRow, lapHealthRow, lapHzRow }) r.Invalidate();
             if (currentPage == "laptop") content.PerformLayout();
         }
 
@@ -2648,6 +2803,7 @@ namespace VrOptimizer
         // ---------- вывод в «Результат»
         void WriteLine(string text, string kind)
         {
+            if (activeResults != null) { activeResults.Add(text, kind); Application.DoEvents(); return; }   // внутри действия вывод идёт в окно результата
             text = Lang.T(text);
             bool wasShown = ResultShown && !resultCollapsed;
             if (rtb.TextLength > 0 && resultPage != currentPage) { rtb.Clear(); resultHasErrors = false; }   // старый текст — с другой страницы
@@ -2684,13 +2840,18 @@ namespace VrOptimizer
 
         void Busy(Action action)
         {
+            RunWithResults(delegate { BusyRun(action); });
+        }
+
+        void BusyRun(Action action)
+        {
             foreach (var b in buttons) b.Enabled = false;
             Cursor = Cursors.WaitCursor;
             try { action(); }
             catch (Exception ex)
             {
                 ErrorLog.Write("действие", ex);
-                Log.Bad("Ошибка: " + ex.Message + " Нажми «Сообщить о проблеме» справа над этим блоком — отчёт уйдёт разработчику.");
+                Log.Bad("Ошибка: " + ex.Message + " Нажми «Сообщить о проблеме» в окне результата — отчёт уйдёт разработчику.");
             }
             finally
             {

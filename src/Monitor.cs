@@ -398,7 +398,7 @@ namespace VrOptimizer
                 try { pf = PerfCounters.Sample(); } catch { }
 
                 // Частота и загрузка ядер
-                if (pf != null) { s.CpuBaseMHz = pf.BaseMHz; s.CpuMHz = pf.BaseMHz * pf.PerfPct / 100.0; s.Cores = pf.Cores; }
+                if (pf != null) s.Cores = pf.Cores;
                 else try
                 {
                     var cores = new List<KeyValuePair<string, double>>();
@@ -415,6 +415,10 @@ namespace VrOptimizer
                     s.Cores = cores.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => c.Value).ToArray();
                 }
                 catch { }
+
+                // частота: текущая и номинальная — прямо от Windows, не расчётом по счётчику «% Processor Performance»
+                double pAvg, pMax, pNom;
+                if (PowerFreq.TryRead(out pAvg, out pMax, out pNom)) { s.CpuMHz = pAvg; s.CpuBaseMHz = pNom; }
 
                 try { s.CpuWatts = CpuPower.Watts(); } catch { }
 
@@ -457,7 +461,7 @@ namespace VrOptimizer
                     long rx = 0, tx = 0;
                     foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
                     {
-                        if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                        if (ni.OperationalStatus != OperationalStatus.Up || !IsPhysical(ni)) continue;   // виртуальные адаптеры (WSL, Hyper-V) повторяют трафик физического
                         var st = ni.GetIPv4Statistics();
                         rx += st.BytesReceived; tx += st.BytesSent;
                     }
@@ -503,6 +507,14 @@ namespace VrOptimizer
                 int wait = EffectiveInterval - (int)((sw.Elapsed.TotalSeconds - now) * 1000);
                 if (wait > 50) Thread.Sleep(wait);
             }
+        }
+
+        // Физические адаптеры: проводной и Wi-Fi. Виртуальные (Hyper-V, WSL) повторяют трафик физического — их не считаем
+        static bool IsPhysical(NetworkInterface ni)
+        {
+            if (ni.NetworkInterfaceType != NetworkInterfaceType.Ethernet && ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211) return false;
+            string d = (ni.Description ?? "") + " " + (ni.Name ?? "");
+            return d.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) < 0 && d.IndexOf("Hyper-V", StringComparison.OrdinalIgnoreCase) < 0 && d.IndexOf("vEthernet", StringComparison.OrdinalIgnoreCase) < 0 && d.IndexOf("Bluetooth", StringComparison.OrdinalIgnoreCase) < 0;
         }
 
         public static double[] Hist(Queue<double> q) { lock (sync) return q.ToArray(); }
