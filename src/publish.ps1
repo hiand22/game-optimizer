@@ -76,7 +76,8 @@ if ($sh -notmatch "(?m)^exit \`$\?$") { throw 'В Linux-скрипте нет с
 $gui = [IO.File]::ReadAllText((Join-Path $root 'linux\game-optimizer-gui.py'), [Text.Encoding]::UTF8).Replace("`r`n", "`n").TrimEnd("`n")
 if ($gui -match '(?m)^__GO_') { throw 'В окне программы встречается служебная строка __GO_ — упаковка сломается.' }
 $png = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'linux\game-optimizer.png')), 'InsertLineBreaks').Replace("`r`n", "`n")
-$sh = $sh.TrimEnd("`n") + "`n__GO_GUI_BEGIN__`n" + $gui + "`n__GO_GUI_END__`n__GO_ICON_BEGIN__`n" + $png + "`n__GO_ICON_END__`n"
+# Окно и значок — внутри heredoc после «exit $?»: движок до exit их не доходит, а bash -n видит корректный файл
+$sh = $sh.TrimEnd("`n") + "`n: <<'__GO_PAYLOAD__'`n__GO_GUI_BEGIN__`n" + $gui + "`n__GO_GUI_END__`n__GO_ICON_BEGIN__`n" + $png + "`n__GO_ICON_END__`n__GO_PAYLOAD__`n"
 [IO.File]::WriteAllText($linux, $sh, (New-Object Text.UTF8Encoding $false))
 $lhash = (Get-FileHash -LiteralPath $linux -Algorithm SHA256).Hash.ToLowerInvariant()
 
