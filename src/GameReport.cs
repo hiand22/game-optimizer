@@ -20,6 +20,8 @@ namespace VrOptimizer
         public int ThermalSamples, CpuBoundSamples, GpuBoundSamples, BatterySamples;
         public bool VrSeen;
         public readonly HashSet<string> ThrottleReasons = new HashSet<string>();
+        public int LoadSamples, ClockDropSamples, PowerCapSamples;   // под нагрузкой; ниже пика частоты; упирается в лимит мощности
+        public double PeakCoreMHz = double.NaN;
 
         static double Max(double a, double b) { return double.IsNaN(b) ? a : double.IsNaN(a) ? b : Math.Max(a, b); }
 
@@ -39,6 +41,14 @@ namespace VrOptimizer
             // «лимит мощности» под нагрузкой — норма; плохо — перегрев и аппаратное снижение частот
             var bad = g.Throttle.Where(t => t != "лимит мощности").ToList();
             if (bad.Count > 0) { ThermalSamples++; foreach (var t in bad) ThrottleReasons.Add(t); }
+            // Просадка частоты: под нагрузкой карта заметно ниже своего пика за игру — это и есть падение FPS
+            if (!double.IsNaN(g.CoreMHz) && g.CoreMHz > 0) PeakCoreMHz = Max(PeakCoreMHz, g.CoreMHz);
+            if (!double.IsNaN(g.Util) && g.Util >= 80)
+            {
+                LoadSamples++;
+                if (!double.IsNaN(g.CoreMHz) && g.CoreMHz > 0 && !double.IsNaN(PeakCoreMHz) && g.CoreMHz < PeakCoreMHz * 0.85) ClockDropSamples++;
+                if (g.Throttle.Contains("лимит мощности")) PowerCapSamples++;
+            }
             // Во что упирается игра: видеокарта не загружена, а одно из ядер процессора — на пределе
             double topCore = s.Cores.Length > 0 ? s.Cores.Max() : double.NaN;
             if (!double.IsNaN(g.Util) && g.Util >= 95) GpuBoundSamples++;
@@ -86,6 +96,15 @@ namespace VrOptimizer
             }
             if (st.ThermalSamples >= 5)
                 r.Add("warn", "Видеокарта сбрасывала частоты от перегрева (" + string.Join(", ", st.ThrottleReasons) + ") — из-за этого FPS проседал.");
+            // Просадка частоты под нагрузкой: сколько времени и почему (лимит мощности или причина не видна)
+            if (st.LoadSamples >= 30 && st.ClockDropSamples >= 10)
+            {
+                int pct = (int)Math.Round(100.0 * st.ClockDropSamples / st.LoadSamples);
+                if (st.PowerCapSamples >= st.ClockDropSamples / 2)
+                    r.Add("tip", Lang.F("Под нагрузкой видеокарта была ниже пика частоты {0}% времени, чаще всего из-за лимита мощности. Если лимит ниже максимума, его можно поднять в «Разгоне и охлаждении».", pct));
+                else
+                    r.Add("info", Lang.F("Под нагрузкой видеокарта была ниже пика частоты {0}% времени. Явной причины программа не увидела: обычно это смена сцены или нагрев без предупреждения драйвера.", pct));
+            }
             if (!double.IsNaN(st.MaxCpuTemp) && st.MaxCpuTemp >= 95)
                 r.Add("warn", string.Format("Процессор нагревался до {0:0} °C — проверь его кулер и термопасту.", st.MaxCpuTemp));
 

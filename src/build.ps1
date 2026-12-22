@@ -38,6 +38,7 @@ $numeric  = ($parts[0..3]) -join '.'
 $info = @"
 [assembly: System.Reflection.AssemblyTitle("Игровой оптимизатор")]
 [assembly: System.Reflection.AssemblyProduct("Игровой оптимизатор")]
+[assembly: System.Reflection.AssemblyCompany("hiand22")]
 [assembly: System.Reflection.AssemblyVersion("$numeric")]
 [assembly: System.Reflection.AssemblyFileVersion("$numeric")]
 [assembly: System.Reflection.AssemblyInformationalVersion("$version+$stamp")]

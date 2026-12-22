@@ -76,7 +76,8 @@ if ($sh -notmatch "(?m)^exit \`$\?$") { throw 'В Linux-скрипте нет с
 $gui = [IO.File]::ReadAllText((Join-Path $root 'linux\game-optimizer-gui.py'), [Text.Encoding]::UTF8).Replace("`r`n", "`n").TrimEnd("`n")
 if ($gui -match '(?m)^__GO_') { throw 'В окне программы встречается служебная строка __GO_ — упаковка сломается.' }
 $png = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'linux\game-optimizer.png')), 'InsertLineBreaks').Replace("`r`n", "`n")
-$sh = $sh.TrimEnd("`n") + "`n__GO_GUI_BEGIN__`n" + $gui + "`n__GO_GUI_END__`n__GO_ICON_BEGIN__`n" + $png + "`n__GO_ICON_END__`n"
+# Окно и значок — внутри heredoc после «exit $?»: движок до exit их не доходит, а bash -n видит корректный файл
+$sh = $sh.TrimEnd("`n") + "`n: <<'__GO_PAYLOAD__'`n__GO_GUI_BEGIN__`n" + $gui + "`n__GO_GUI_END__`n__GO_ICON_BEGIN__`n" + $png + "`n__GO_ICON_END__`n__GO_PAYLOAD__`n"
 [IO.File]::WriteAllText($linux, $sh, (New-Object Text.UTF8Encoding $false))
 $lhash = (Get-FileHash -LiteralPath $linux -Algorithm SHA256).Hash.ToLowerInvariant()
 
@@ -108,11 +109,14 @@ try {
 finally { Pop-Location }
 
 # Выпуск: установщик (для людей) + сама программа (для автообновления) + Linux-скрипт, контрольные суммы и подпись.
+# Коммит, из которого собран выпуск: тег ставим на него, а не на главную ветку (gh без --target берёт main)
+$targetSha = (& git -C $root rev-parse HEAD 2>$null | Out-String).Trim()
+if ($targetSha -notmatch '^[0-9a-f]{40}$') { throw 'Не удалось узнать номер коммита для выпуска.' }
 . (Join-Path $src 'release-notes.ps1')
 $notes = New-ReleaseNotes $version $whatsNew $repo $hash $shash $lhash $sig $whatsNewUk $whatsNewEn $whatsNewDe
 $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
-& $gh release create $tag $setup $exe $linux --repo $repo --title "Game Optimizer $version" --notes-file $notesFile 2>&1 | Out-String
+& $gh release create $tag $setup $exe $linux --repo $repo --target $targetSha --title "Game Optimizer $version" --notes-file $notesFile 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { throw 'Не получилось создать выпуск на GitHub.' }
 
 # После выпуска: скачать файлы так, как их скачают люди, и проверить Defender ещё раз — ложные срабатывания

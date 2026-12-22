@@ -44,7 +44,7 @@ Run it without `sudo` — Linux asks for your password when a change needs it. I
 
 To check the file is genuine: `sha256sum game-optimizer-linux.sh` must match the «SHA256 Linux-скрипта» line in the [release notes](https://github.com/hiand22/game-optimizer/releases/latest).
 
-What it does: gaming and quiet modes (power profile or laptop mode, CPU governor, CPU Boost, NVIDIA or AMD GPU power limit, `vm.max_map_count` like SteamOS, split lock mitigation), battery charge limit, PC information (--info), gaming tips (Proton, GameMode, MangoHud) and «Restore». Almost everything lasts until reboot.
+What it does: gaming and quiet modes (power profile or laptop mode, CPU governor, CPU Boost, NVIDIA or AMD GPU power limit, `vm.max_map_count` like SteamOS, split lock mitigation), battery charge limit, PC information (--info), a sensors window like HWiNFO («All sensors»: temperatures, fans, clocks, load, disks with SMART health, network and Wi-Fi, battery health, and the hardware: board, CPU, GPU, memory, disks, displays, audio; SMART needs smartmontools, which the app offers to install with your administrator password), gaming tips (Proton, GameMode, MangoHud) and «Restore». Almost everything lasts until reboot.
 
 ## What the Windows app does
 
@@ -58,7 +58,7 @@ What it does: gaming and quiet modes (power profile or laptop mode, CPU governor
 | **NVIDIA** | Only with an NVIDIA card: driver settings one by one (power, latency, textures, V-Sync, DLSS 4.5, DLAA) with hints and ready-made profiles, plus your card's technologies (DLSS 4.5, DLSS 5 on RTX 50, frame generation, Smooth Motion, Reflex, RTX HDR). |
 | **AMD** | Only with an AMD Radeon card: what to turn on in AMD Software for games and VR, and your card's technologies (FSR 4.1, Fluid Motion Frames 2, HYPR-RX, Anti-Lag 2, Smart Access Memory). |
 | **Overclock and cooling** | «Silent», «Balanced», «Turbo» and «Manual» modes: GPU power and fan curve, auto or slider overclocking, CPU boost and frequency cap. Voltage is never touched; a reboot resets the overclock. |
-| **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
+| **Laptop** | Only on laptops: «Silent / Balanced / Turbo» mode (ASUS via firmware, like G-Helper; Lenovo Legion like Fn+Q; others via the Windows power mode), battery charge limit (ASUS), battery health (design and current capacity, wear and charge cycles where the battery reports them), screen refresh rate, «Auto» on AC and battery, games on the powerful GPU. |
 | **VR** | Your headset (Quest, Index, Vive, Pico and more): picture, specs, connection, what SteamVR and Meta Horizon Link know. Ready-made SteamVR presets for your headset and GPU, an OpenXR switch, VR app and network checks. |
 | **Settings** | Updates, appearance («Windows 11» or «Linux» style, window transparency, any button color), icon near the clock and start with Windows, after-game report, «App check», «Restore» (everything or item by item), language, «What's new» (news and every update), «Report a problem» (opens a GitHub form with the version and hardware filled in), «About» (license and privacy). |
 

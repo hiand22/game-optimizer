@@ -329,8 +329,12 @@ namespace VrOptimizer
             return string.Format("{0:0} Мбит/с", bps / 1e6);
         }
 
+        // Диапазон Wi-Fi: сначала Native Wi-Fi API (числа, язык Windows не важен), если не вышло — разбор текста netsh
         public static string WifiBand()
         {
+            string band = null;
+            try { band = WlanBand.Connected(); } catch { band = null; }
+            if (band != null) return band;
             string t = Util.Run("netsh.exe", "wlan show interfaces");
             var m = Regex.Match(t, @"(2[.,]4|5|6)\s*(GHz|ГГц)", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups[1].Value.Replace('.', ',') + " ГГц";
@@ -436,22 +440,16 @@ namespace VrOptimizer
             return r;
         }
 
-        // При запуске: своя схема — одна и с понятным названием на языке программы. Лишние копии (их оставляли
-        // старые версии) удаляются; включённую схему не трогаем. Возвращает, что сделано, или null.
+        // При запуске: своя схема — одна и с понятным названием на языке программы. Ничего не удаляет: лишние копии
+        // (их оставляли старые версии) показывает ExtraPlans, а удаляет DeletePlans — только с согласия пользователя.
+        // Возвращает, что сделано (переименование), или null.
         public static string Tidy(Backup b)
         {
             var plans = AllPlans().Where(p => IsOwnName(p.Value)).ToList();
             if (plans.Count == 0) return null;
-            string active = (ActiveGuid() ?? "").ToLowerInvariant();
-            string saved = (b.PowerPlanNew ?? "").ToLowerInvariant();
-            string keep = plans.Any(p => p.Key == active) ? active : plans.Any(p => p.Key == saved) ? saved : plans[0].Key;
-            int removed = 0;
-            foreach (var p in plans)
-            {
-                if (p.Key == keep || p.Key == active) continue;
-                Util.Run("powercfg.exe", "/delete " + p.Key);
-                if (!Exists(p.Key)) removed++;
-            }
+            string keep = PickKeep(plans, ActiveGuid(), b.PowerPlanNew);
+            // копия для «Вернуть как было» должна указывать на оставшуюся схему
+            if (!string.Equals(b.PowerPlanNew, keep, StringComparison.OrdinalIgnoreCase)) { b.PowerPlanNew = keep; b.Save(); }
             bool renamed = false;
             var kp = plans.First(p => p.Key == keep);
             if (kp.Value != PlanName)
@@ -459,12 +457,45 @@ namespace VrOptimizer
                 Util.Run("powercfg.exe", "/changename " + keep + " \"" + PlanName + "\" \"" + PlanDescription + "\"");
                 renamed = AllPlans().Any(p => p.Key == keep && p.Value == PlanName);
             }
-            // копия для «Вернуть как было» должна указывать на оставшуюся схему
-            if (saved != keep && (saved.Length == 0 || !Exists(saved))) { b.PowerPlanNew = keep; b.Save(); }
-            var notes = new List<string>();
-            if (renamed) notes.Add(string.Format("Схема питания теперь называется «{0}».", PlanName));
-            if (removed > 0) notes.Add(string.Format("Удалены лишние копии схемы питания: {0}.", removed));
-            return notes.Count > 0 ? string.Join(" ", notes) : null;
+            return renamed ? string.Format("Схема питания теперь называется «{0}».", PlanName) : null;
+        }
+
+        // Какую свою схему оставить: включённую, если она своя; иначе сохранённую; иначе первую
+        public static string PickKeep(List<KeyValuePair<string, string>> plans, string activeGuid, string savedGuid)
+        {
+            string active = (activeGuid ?? "").ToLowerInvariant(), saved = (savedGuid ?? "").ToLowerInvariant();
+            if (plans.Any(p => p.Key == active)) return active;
+            if (plans.Any(p => p.Key == saved)) return saved;
+            return plans[0].Key;
+        }
+
+        // Лишние свои схемы: не оставленная и не включённая (включённую не трогаем никогда)
+        public static List<KeyValuePair<string, string>> ExtraOf(List<KeyValuePair<string, string>> plans, string keep, string activeGuid)
+        {
+            string active = (activeGuid ?? "").ToLowerInvariant();
+            return plans.Where(p => p.Key != keep && p.Key != active).ToList();
+        }
+
+        // Лишние копии, которые можно удалить с согласия пользователя
+        public static List<KeyValuePair<string, string>> ExtraPlans(Backup b)
+        {
+            var plans = AllPlans().Where(p => IsOwnName(p.Value)).ToList();
+            if (plans.Count < 2) return new List<KeyValuePair<string, string>>();
+            string active = ActiveGuid();
+            return ExtraOf(plans, PickKeep(plans, active, b.PowerPlanNew), active);
+        }
+
+        // Удаляет лишние копии (список пересчитывается заново). Что удалено, пишет в копию: оттуда это попадает в журнал изменений.
+        public static int DeletePlans(Backup b)
+        {
+            int removed = 0;
+            foreach (var p in ExtraPlans(b))
+            {
+                Util.Run("powercfg.exe", "/delete " + p.Key);
+                if (!Exists(p.Key)) { removed++; b.PowerPlansRemoved.Add(p.Value); }
+            }
+            if (removed > 0) b.Save();
+            return removed;
         }
 
         // Схема «на максимум»: своя, «Максимальная» или «Высокая производительность» (по GUID или по названию)

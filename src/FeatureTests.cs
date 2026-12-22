@@ -23,6 +23,8 @@ namespace VrOptimizer
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
             Directory.CreateDirectory(tmp);
             string oldBackupDir = Backup.OverrideDir;
+            string oldCode = Lang.Code;
+            Lang.UseForTest("ru");   // русские строки проверяются по-русски, каким бы ни был выбран язык программы
             try
             {
                 // --- немецкий язык: весь словарь переведён, шаблоны и «из» работают
@@ -203,6 +205,144 @@ namespace VrOptimizer
                     string itAfter = string.Join(",", itChosen().Select(iv => iv.ToString()).ToArray());
                     check(itStart == "0" && itAfter == "0,1", "item cards: a pre-checked item stays ticked, space ticks the focused card (" + itStart + " then " + itAfter + ")");
                 }
+
+                // --- откат: только свои значения по именам; подложенная запись (автозапуск, чужой параметр) не проходит
+                check(Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\GameBar", Name = "AutoGameModeEnabled", Kind = "DWord", Existed = true, Value = 0 }) &&
+                      Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", Name = "ShowCopilotButton", Kind = "DWord", Existed = false }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", Name = "Hidden", Kind = "DWord", Existed = true, Value = 1 }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Run", Name = "Evil", Kind = "String", Existed = false }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot", Name = "Other", Kind = "DWord", Existed = false }) &&
+                      !Backup.IsAllowed(new RegEntry { Path = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", Name = "App", Kind = "String", Existed = true, Value = "x" }),
+                      "restore: only the values the program changes, by name; an injected autostart entry is refused");
+
+                // --- повреждённая копия: не затирается, рядом остаётся .broken, программа об этом предупреждает
+                string brDir = Path.Combine(Path.GetTempPath(), "go-brokenbk-" + Guid.NewGuid().ToString("N"));
+                string brOld = Backup.OverrideDir;
+                try
+                {
+                    Directory.CreateDirectory(brDir);
+                    Backup.OverrideDir = brDir;
+                    File.WriteAllText(Backup.FilePath, "{ это не json");
+                    var brB = Backup.Load();
+                    check(brB.Damaged && brB.Registry.Count == 0 && File.Exists(Backup.FilePath + ".broken") && Backup.DamagedCopy != null,
+                          "damaged backup: kept aside as .broken and flagged");
+                }
+                finally { Backup.OverrideDir = brOld; Backup.DamagedCopy = null; try { Directory.Delete(brDir, true); } catch { } }
+
+                // --- настройки вентиляторов: если файл не записался, это не проходит молча
+                string svFile = Path.Combine(Path.GetTempPath(), "go-savefail-" + Guid.NewGuid().ToString("N") + ".txt");
+                string svOld = Backup.OverrideDir;
+                bool svTaken = Tuning.FanTaken;
+                try
+                {
+                    File.WriteAllText(svFile, "x");          // «папка» — это файл: туда ничего не записать
+                    Backup.OverrideDir = svFile;
+                    Tuning.FanTaken = true;
+                    Tuning.Save();
+                    check(Tuning.SaveError != null, "tuning save: a failed write is reported (" + (Tuning.SaveError ?? "none") + ")");
+                }
+                finally { Backup.OverrideDir = svOld; Tuning.FanTaken = svTaken; Tuning.SaveError = null; try { File.Delete(svFile); } catch { } }
+
+                // --- вентиляторы без температуры: выбранные обороты держим (не меньше минимума), кривые — 70 %
+                check(FanController.Target("fixed", 45, 30, double.NaN) == 45 && FanController.Target("fixed", 20, 30, double.NaN) == 30 &&
+                      FanController.Target("quiet", 0, 30, double.NaN) == 70, "fan without temperature: fixed value kept, clamped to the minimum; curves use 70%");
+
+                // --- nvidia-smi: не чаще раза в интервал (каждый запуск — новый процесс)
+                if (NvSmi.Available)
+                {
+                    var nvA = NvSmi.QueryCached(5000);
+                    var nvB = NvSmi.QueryCached(5000);
+                    check(ReferenceEquals(nvA, nvB), "nvidia-smi is asked at most once per interval");
+                }
+
+                // --- журнал изменений: «было» из копии; значения, которых не было, показываются как «нет»; ничего не меняет
+                var jb = new Backup();
+                jb.Registry.Add(new RegEntry { Path = @"HKCU:\Software\VR-Optimizer-SelfTest", Name = "JournalTest", Existed = false, Kind = "DWord", Group = "gamemode", Title = "Тест журнала" });
+                var jgroups = ChangeJournal.Build(jb);
+                check(jgroups.Any(g => g.Key == "gamemode" && g.Lines.Any(l => l.Was.StartsWith("нет"))), "change journal: a value that did not exist is shown as none");
+
+                // --- почему упала частота: под нагрузкой карта была ниже пика, и причина — лимит мощности
+                var clk = new SessionStats();
+                for (int i = 0; i < 40; i++)
+                {
+                    var clkSnap = new MonSnapshot { Gpu = new GpuSample { Ok = true, Util = 96, CoreMHz = i < 20 ? 2700 : 2100, Temp = 70 } };
+                    if (i >= 20) clkSnap.Gpu.Throttle.Add("лимит мощности");
+                    clk.Add(clkSnap, false, false);
+                }
+                var clkRep = GameReport.Build("Тест", "fps", DateTime.Now.AddMinutes(-40), DateTime.Now, clk, null);
+                check(clkRep.Notes.Any(n => n[0] == "tip" && n[1].Contains("лимита мощности")), "fps drop: the power limit is named as the reason, with its share of the time");
+
+                // --- проверка VR: правила на выдуманных состояниях (сбор с компьютера здесь не нужен)
+                var vrNone = VrHealth.Evaluate(new VrState());
+                check(vrNone.Any(x => x.Level == "nodata" && x.Title == "Шлем не найден"), "vr health: no headset is reported as no data, not as an error");
+                var vrWifi = new VrState { HeadsetFound = true, WirelessHeadset = true, WifiBand = "2,4 ГГц", OpenXrKnown = true, PowerHigh = true, GpuLoad = 50, FreeRamGB = 10 };
+                check(VrHealth.Evaluate(vrWifi).Any(x => x.Level == "bad" && x.Title.Contains("2,4")), "vr health: Wi-Fi 2.4 GHz with a wireless headset is a problem");
+                var vrHot = new VrState { HeadsetFound = true, OpenXrKnown = true, PowerHigh = true, GpuLoad = 80, GpuThrottle = new List<string> { "перегрев (драйвер)" }, FreeRamGB = 10 };
+                check(VrHealth.Evaluate(vrHot).Any(x => x.Level == "bad" && x.Title.Contains("перегревается")), "vr health: thermal throttling is a problem");
+                var vrLimit = new VrState { HeadsetFound = true, OpenXrKnown = true, PowerHigh = true, GpuLoad = 95, GpuPowerW = 245, GpuLimitW = 250, GpuMaxLimitW = 300, FreeRamGB = 10 };
+                check(VrHealth.Evaluate(vrLimit).Any(x => x.Level == "warn" && x.Title.Contains("лимит мощности")), "vr health: a power limit below the card maximum is named");
+                var vrGood = new VrState { HeadsetFound = true, OpenXrKnown = true, PowerHigh = true, GpuLoad = 40, GpuPowerW = 100, GpuLimitW = 250, GpuMaxLimitW = 300, FreeRamGB = 10 };
+                check(!VrHealth.Evaluate(vrGood).Any(x => x.Level == "bad" || x.Level == "warn"), "vr health: a healthy state has no problems or warnings");
+
+                // --- Wi-Fi: разбор списка сетей и подключения (байты по описанию wlanapi.h, настоящий Wi-Fi не нужен)
+                byte[] wfList = new byte[8 + 2 * 360];
+                BitConverter.GetBytes(2).CopyTo(wfList, 4);                        // dwNumberOfItems
+                byte[] wfBssidA = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 }, wfBssidB = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF };
+                byte[] wfBssidNone = { 1, 2, 3, 4, 5, 6 };
+                Array.Copy(wfBssidA, 0, wfList, 8 + 40, 6);                        // запись 0: BSSID
+                BitConverter.GetBytes(2447000).CopyTo(wfList, 8 + 92);             // запись 0: частота центра, кГц
+                Array.Copy(wfBssidB, 0, wfList, 8 + 360 + 40, 6);                  // запись 1: BSSID
+                BitConverter.GetBytes(5500000).CopyTo(wfList, 8 + 360 + 92);       // запись 1: частота центра, кГц
+                byte[] wfConn = new byte[600];
+                BitConverter.GetBytes(1).CopyTo(wfConn, 0);                        // isState: подключено
+                Array.Copy(wfBssidB, 0, wfConn, 560, 6);                           // BSSID подключения
+                byte[] wfConnOff = (byte[])wfConn.Clone();
+                BitConverter.GetBytes(4).CopyTo(wfConnOff, 0);                     // isState: отключено
+                check(WlanBand.CenterFreqKhz(wfList, wfBssidB) == 5500000 && WlanBand.CenterFreqKhz(wfList, wfBssidA) == 2447000 && WlanBand.CenterFreqKhz(wfList, wfBssidNone) == 0,
+                      "wifi: the frequency is taken only from the entry with the same BSSID");
+                byte[] wfGot = WlanBand.ConnectedBssid(wfConn);
+                check(wfGot != null && wfGot.Length == 6 && wfGot[0] == 0xAA && wfGot[5] == 0xFF && WlanBand.ConnectedBssid(wfConnOff) == null && WlanBand.ConnectedBssid(new byte[10]) == null,
+                      "wifi: the connected BSSID is read only when the interface is connected");
+                check(WlanBand.BandFromKhz(2447000) == "2,4 ГГц" && WlanBand.BandFromKhz(5500000) == "5 ГГц" && WlanBand.BandFromKhz(5975000) == "6 ГГц" && WlanBand.BandFromKhz(3000000) == null && WlanBand.BandFromKhz(0) == null,
+                      "wifi: frequency to band (2,4 / 5 / 6 GHz; anything else is unknown)");
+                string wfNow = null, wfErr = null;
+                try { wfNow = Info.WifiBand(); } catch (Exception wfEx) { wfErr = wfEx.Message; }
+                check(wfErr == null, "wifi: Info.WifiBand does not throw on this PC (now: " + (wfNow ?? "none") + ")");
+
+                // --- результат «Проверка VR»: строки делятся на разделы по заголовкам; карточка раздела строится
+                var crBefore = Log.Sink;
+                var crRep = CheckReport.Capture(delegate { Log.Head("A"); Log.Ok("x"); Log.Warn("y"); Log.Head("B"); Log.Tip("z"); });
+                check(crRep.Count == 2 && crRep[0].Title == "A" && crRep[0].Lines.Count == 2 && crRep[0].Lines[1].Kind == "warn" && crRep[1].Title == "B" && crRep[1].Lines[0].Kind == "tip" && Log.Sink == crBefore,
+                      "vr report: lines are grouped under their heading and the log sink is restored");
+                check(new CheckSectionCard(crRep[0], Ui.Px(700)).CardHeight > 0, "vr report: a section card is built and has a height");
+
+                // --- сбор результата действия: заголовок начинает раздел; заголовок окна не повторяется в карточке
+                var rcCol = new ResultCollector();
+                rcCol.Add("Заголовок", "head");
+                rcCol.Add("строка", "ok");
+                check(rcCol.Sections.Count == 1 && rcCol.HasLines && rcCol.Sections[0].Title == "Заголовок" && rcCol.Sections[0].Lines[0].Kind == "ok",
+                      "result collector: a heading starts a section and its lines are kept");
+                check(CheckReport.TakeTitle(rcCol.Sections, "запасной") == "Заголовок" && rcCol.Sections[0].Title == "" && CheckReport.TakeTitle(new List<CheckSection>(), "запасной") == "запасной",
+                      "result window: the first heading becomes the title and is not repeated in the card");
+
+                // --- сбор данных VR только читает систему и не должен падать
+                VrState vhNow = null;
+                string vhErr = null;
+                try { vhNow = VrHealth.Collect(); } catch (Exception vhEx) { vhErr = vhEx.Message; }
+                check(vhErr == null && vhNow != null, "vr health: collecting the system state does not throw" + (vhErr != null ? " (" + vhErr + ")" : ""));
+
+                // --- схемы питания: какую оставить и какие копии лишние (чистая логика, без powercfg)
+                var pwPlans = new List<KeyValuePair<string, string>> {
+                    new KeyValuePair<string, string>("aaaaaaaa-0000-0000-0000-000000000001", "Игровой оптимизатор"),
+                    new KeyValuePair<string, string>("aaaaaaaa-0000-0000-0000-000000000002", "VR Optimizer"),
+                    new KeyValuePair<string, string>("aaaaaaaa-0000-0000-0000-000000000003", "Game Optimizer") };
+                const string pwA = "aaaaaaaa-0000-0000-0000-000000000001", pwB = "aaaaaaaa-0000-0000-0000-000000000002", pwC = "aaaaaaaa-0000-0000-0000-000000000003";
+                check(Power.PickKeep(pwPlans, pwB.ToUpperInvariant(), pwA) == pwB && Power.PickKeep(pwPlans, "bbbbbbbb-0000-0000-0000-000000000009", pwC) == pwC && Power.PickKeep(pwPlans, null, "cccccccc-0000-0000-0000-000000000000") == pwA,
+                      "power: the kept plan is the active own one, else the saved one, else the first");
+                var pwExtra1 = Power.ExtraOf(pwPlans, pwB, pwA);
+                var pwExtra2 = Power.ExtraOf(pwPlans, pwA, pwA);
+                check(pwExtra1.Count == 1 && pwExtra1[0].Key == pwC && pwExtra2.Count == 2,
+                      "power: extra copies are neither the kept nor the active one; the active one is never extra");
 
                 // --- автозапуск: описание задачи (без регистрации) и текущее состояние
                 var xml = new XmlDocument();
@@ -679,9 +819,9 @@ namespace VrOptimizer
                 var pfTimer = System.Diagnostics.Stopwatch.StartNew();
                 var pf1 = PerfCounters.Sample();
                 long pfMs = pfTimer.ElapsedMilliseconds;
-                double wmiBase = Util.L(Util.P(Util.Wmi("SELECT ProcessorFrequency FROM Win32_PerfFormattedData_Counters_ProcessorInformation WHERE Name='_Total'").FirstOrDefault(), "ProcessorFrequency"));
-                check(pf1 != null && pf1.Cores.Length > 0 && pf1.DiskPct >= 0 && pf1.DiskPct <= 100 && pf1.ReadMBs >= 0 && Math.Abs(pf1.BaseMHz - wmiBase) < 1 && pfMs < 100,
-                    "perf counters: same base clock as WMI, one read in " + pfMs + " ms");
+                double pfAvg, pfMax, pfNom; bool pfOk = PowerFreq.TryRead(out pfAvg, out pfMax, out pfNom); double wmiMaxClock = Util.L(Util.P(Util.Wmi("SELECT MaxClockSpeed FROM Win32_Processor").FirstOrDefault(), "MaxClockSpeed"));
+                check(pf1 != null && pf1.Cores.Length > 0 && pf1.DiskPct >= 0 && pf1.DiskPct <= 100 && pf1.ReadMBs >= 0 && pfOk && Math.Abs(pfNom - wmiMaxClock) < 1 && pfAvg > 100 && pfAvg <= pfMax + 1 && pfMs < 100,
+                    "perf counters: nominal clock = WMI MaxClockSpeed, current clock in range, one read in " + pfMs + " ms");
                 check(pf1 != null && pf1.Cores.All(tC => tC >= 0 && tC <= 100), "perf counters: core loads are within 0-100 %");
 
                 // --- во время игры: датчики реже (не чаще раза в 3 с), программа уступает процессор и потом возвращает приоритет
@@ -855,6 +995,41 @@ namespace VrOptimizer
                 check(Ram.XmpLooksOff(4800, 6000, false, false) && !Ram.XmpLooksOff(4800, 6000, true, false) && !Ram.XmpLooksOff(6400, 7500, false, true) &&
                       !Ram.XmpLooksOff(0, 6000, false, false) && !Ram.XmpLooksOff(5600, 5600, false, false), "XMP advice only for desktops with known, lower speed");
 
+                // --- справность аккумулятора (ноутбук): расчёт, советы и текст; на ПК без батареи чтение даёт «нет данных»
+                check(BatteryHealth.Compute(50000, 40000) == 80 && BatteryHealth.Compute(50000, 60000) == 100 &&
+                      BatteryHealth.Compute(0, 40000) == -1 && BatteryHealth.Compute(50000, 0) == -1,
+                      "battery health: 80 % for 40 000 of 50 000, above 100 is capped, missing data is -1");
+                check(BatteryHealth.Advice(95) == "Батарея в отличном состоянии." && BatteryHealth.Advice(85) == "Батарея в хорошем состоянии." &&
+                      BatteryHealth.Advice(70).StartsWith("Заметный износ") && BatteryHealth.Advice(40).StartsWith("Сильный износ"),
+                      "battery health: advice by level");
+                string bhText = BatteryHealth.Describe(BatteryHealth.Make(50000, 40000, 312, "Samsung AA-PBXN4AR"));
+                check(bhText.StartsWith("80 % от заводской ёмкости: сейчас полная ёмкость 40 000 из 50 000 мВт·ч.") &&
+                      bhText.Contains(" Циклов заряда: 312. ") && bhText.EndsWith("Батарея: Samsung AA-PBXN4AR."),
+                      "battery health text, with cycles and model: " + bhText);
+                string bhWorn = BatteryHealth.Describe(BatteryHealth.Make(50000, 25000, -1, ""));
+                check(bhWorn.StartsWith("50 % от заводской ёмкости") && bhWorn.Contains("Циклов заряда драйвер не сообщает.") &&
+                      bhWorn.Contains("Сильный износ") && !bhWorn.Contains("Батарея: "),
+                      "battery health text: cycles not reported, no model, heavy wear: " + bhWorn);
+                check(BatteryHealth.Describe(null).StartsWith("Данных о ёмкости нет"), "battery health: no data text");
+                var bhLive = BatteryHealth.Read();   // синхронно: на ноутбуке тест проверяет настоящие данные, на ПК без батареи — null
+                check(bhLive == null || (bhLive.Pct >= 0 && bhLive.Pct <= 100 && bhLive.Design > 0 && bhLive.Full > 0),
+                      "battery health: live read is empty or sane (" + (bhLive == null ? "no battery data" : bhLive.Pct + " %") + ")");
+                // фоновое чтение, им пользуется строка в разделе «Ноутбук»: оно завершается и не зависает
+                var bhWatch = Stopwatch.StartNew();
+                BatteryHealth.Get();
+                while (BatteryHealth.Pending() && bhWatch.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(20);
+                check(!BatteryHealth.Pending(), "battery health: background read finishes (" + bhWatch.ElapsedMilliseconds + " ms)");
+                // запуск программы: вывод и код; зависшая программа останавливается по таймауту и не держит приложение
+                string runOut;
+                int runCode = Util.Run("cmd.exe", "/c echo battery-test", out runOut);
+                check(runCode == 0 && runOut.Contains("battery-test"), "run: output and exit code of a console program");
+                string hangOut;
+                var hangWatch = Stopwatch.StartNew();
+                int hangCode = Util.Run("ping.exe", "-n 8 127.0.0.1", out hangOut, 1000);
+                hangWatch.Stop();
+                check(hangCode == -1 && hangWatch.ElapsedMilliseconds < 5000,
+                      "run: a hung program is stopped after the timeout (" + hangWatch.ElapsedMilliseconds + " ms)");
+
                 // --- проверка файлов программы (только чтение)
                 foreach (var l in SelfCheck.Run(false)) sb.AppendLine("  selfcheck [" + l.Kind + "] " + l.Text);
             }
@@ -863,6 +1038,7 @@ namespace VrOptimizer
             {
                 Vr.SettingsOverride = null;
                 Backup.OverrideDir = oldBackupDir;
+                Lang.UseForTest(oldCode);
                 try { Directory.Delete(tmp, true); } catch { }
             }
             sb.AppendLine(fail == 0 ? "FEATURES: PASS" : "FEATURES: FAIL (" + fail + ")");

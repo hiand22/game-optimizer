@@ -1,7 +1,9 @@
-Spiele, die nicht in Steam oder Epic sind (zum Beispiel von GOG, Ubisoft oder Rockstar), findet das Programm anhand ihrer Verknüpfungen auf dem Desktop und im Startmenü. Solche Spiele bekommen eine Schaltfläche „Spielen“.
-Das Fenster „Sensoren“ ist im Stil von Windows 11 neu gestaltet: Gruppen werden als Karten angezeigt. Es gibt zwei Reiter, „Sensoren“ und „GPU“; das Leistungslimit steht jetzt auf dem Reiter „GPU“.
-Die Auswahl des Spiels für die Installation eines DLSS-Mods und die DLSS-Mod-Prüfung nutzen Karten statt Kontrollkästchen. Bei der Prüfung können mehrere Spiele gleichzeitig markiert werden.
-„Vorbereitung aufs Spiel“, „Speicher freigeben“, „Wiederherstellen“ und das Leeren des Shader-Caches nutzen ebenfalls Karten.
-Die Hinweise zu den Laptop-Modi sind genauer: Bei ASUS hängt die Modustaste vom Modell ab, bei Lenovo ist es Fn+Q.
-Spielsymbole kommen aus dem neuen Steam-Cache; gibt es dort keins, werden sie aus der Spieldatei oder der Verknüpfung genommen.
-Programme, die keine Spiele sind, zum Beispiel Porthole, wurden aus der Steam-Spieleliste entfernt.
+VR-Prüfung: Die Schaltfläche „VR prüfen“ prüft Headset, SteamVR, WLAN, Grafikkarte und Arbeitsspeicher und zeigt, was gefunden wurde und was man beheben sollte. Das Ergebnis öffnet sich in einem eigenen Fenster: Du kannst es kopieren oder dem Entwickler schicken.
+Live-WLAN-Prüfung für VR: 30 Pings, einer pro Sekunde, zum Router. Sie zeigt Paketverluste, mittlere Verzögerung und Sprünge, gibt ein Urteil „stabil“, „erträglich“ oder „instabil“ und erklärt, wie das berechnet wird.
+Die Ergebnisse aller Schaltflächen des Programms öffnen sich jetzt in einem eigenen Fenster statt als Zeile unten.
+Das Änderungsprotokoll zeigt, was das Programm geändert hat und wie es vorher war: Energieschemas mit Namen in der Programmsprache, eine Zeile zu CPU-Boost, gleiche NVIDIA-Zeilen werden nur einmal gezeigt.
+Vor dem Löschen überflüssiger Kopien eines Energieschemas fragt das Programm nach deiner Zustimmung: Ohne sie wird nichts gelöscht.
+Sensoren: Der Prozessortakt kommt direkt von Windows — aktuell und nominell (zum Beispiel 2400 MHz) — statt aus einem Zähler berechnet zu werden. Netzwerk-Sensoren zählen virtuelle WSL- und Hyper-V-Adapter sowie Bluetooth nicht mehr mit, deshalb wird der Datenverkehr nicht mehr doppelt gezählt.
+Tipps für VR: Bei Air Link, Virtual Desktop und Steam Link verbindest du den PC am besten per Kabel mit dem Router und hältst das Headset im 5- oder 6-GHz-Band in der Nähe des Routers. Wi-Fi 7 ist ein Standard und kein eigenes Band: Es läuft auf denselben 2,4-, 5- und 6-GHz-Bändern.
+Akkuzustand am Notebook: Im Bereich „Notebook“ siehst du, wie viel der Werkskapazität noch übrig ist (aktuelle Vollladekapazität im Verhältnis zur Werkskapazität), wie viele Ladezyklen es waren und was das bedeutet. Meldet der Akku keine Daten, sagt das Programm das.
+Linux: das Fenster „Alle Sensoren“ wie HWiNFO — Temperaturen, Lüfter, Takt, Auslastung, Netzwerk, WLAN, Akku und ausführliche Hardware-Angaben; Zustand der Datenträger per SMART (braucht smartmontools, das Programm bietet die Installation mit dem Administratorpasswort an).

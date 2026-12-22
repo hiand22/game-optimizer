@@ -13,167 +13,6 @@ using System.Windows.Forms;
 
 namespace VrOptimizer
 {
-    // Данные видеокарты NVIDIA из официальной утилиты nvidia-smi (ставится вместе с драйвером)
-    class GpuSample
-    {
-        public bool Ok;
-        public string Name = "", PState = "";
-        public double Temp = double.NaN, TempHeadroom = double.NaN, Util = double.NaN, MemUtil = double.NaN;
-        public double CoreMHz = double.NaN, MemMHz = double.NaN, MaxCoreMHz = double.NaN, MaxMemMHz = double.NaN;
-        public double VramUsedMB = double.NaN, VramTotalMB = double.NaN;
-        public double PowerW = double.NaN, PowerLimitW = double.NaN, PowerMaxW = double.NaN, PowerMinW = double.NaN, PowerDefaultW = double.NaN, FanPct = double.NaN;
-        public double PcieGen = double.NaN, PcieWidth = double.NaN;
-        public List<string> Throttle = new List<string>();
-        public string Source = "nvidia-smi";   // "windows" — данные от самой Windows (AMD, Intel, NVIDIA без nvidia-smi)
-        public double FanRpm = double.NaN;
-    }
-
-    // Температура видеокарты от Windows — как в Диспетчере задач (D3DKMT, WDDM 2.4+): работает для AMD, Intel и NVIDIA
-    static class D3dGpu
-    {
-        [StructLayout(LayoutKind.Sequential)] struct LUID { public uint Low; public int High; }
-        [StructLayout(LayoutKind.Sequential)] struct ADAPTERINFO { public uint hAdapter; public LUID Luid; public uint NumOfSources; public int Precise; }
-        [StructLayout(LayoutKind.Sequential)] struct ENUMADAPTERS2 { public uint NumAdapters; public IntPtr pAdapters; }
-        [StructLayout(LayoutKind.Sequential)] struct QUERYADAPTERINFO { public uint hAdapter; public int Type; public IntPtr pData; public uint DataSize; }
-        [StructLayout(LayoutKind.Sequential)] struct CLOSEADAPTER { public uint hAdapter; }
-        [DllImport("gdi32.dll")] static extern int D3DKMTEnumAdapters2(ref ENUMADAPTERS2 e);
-        [DllImport("gdi32.dll")] static extern int D3DKMTQueryAdapterInfo(ref QUERYADAPTERINFO q);
-        [DllImport("gdi32.dll")] static extern int D3DKMTCloseAdapter(ref CLOSEADAPTER c);
-        const int RegistryInfo = 8, PerfData = 62;   // KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERPERFDATA
-        static bool failed;
-
-        public class Adapter { public string Name = "", Luid = ""; public double Temp = double.NaN, MemMHz = double.NaN; public long FanRpm; }
-
-        static bool Query(uint h, int type, IntPtr buf, int size)
-        {
-            var q = new QUERYADAPTERINFO { hAdapter = h, Type = type, pData = buf, DataSize = (uint)size };
-            return D3DKMTQueryAdapterInfo(ref q) == 0;
-        }
-
-        public static List<Adapter> Read()
-        {
-            var res = new List<Adapter>();
-            if (failed) return res;
-            try
-            {
-                var e = new ENUMADAPTERS2();
-                if (D3DKMTEnumAdapters2(ref e) != 0 || e.NumAdapters == 0 || e.NumAdapters > 64) return res;
-                int sz = Marshal.SizeOf(typeof(ADAPTERINFO));
-                IntPtr list = Marshal.AllocHGlobal(sz * (int)e.NumAdapters);
-                IntPtr reg = Marshal.AllocHGlobal(4 * 260 * 2), perf = Marshal.AllocHGlobal(64);
-                try
-                {
-                    e.pAdapters = list;
-                    if (D3DKMTEnumAdapters2(ref e) != 0) return res;
-                    for (int i = 0; i < e.NumAdapters; i++)
-                    {
-                        var a = (ADAPTERINFO)Marshal.PtrToStructure(new IntPtr(list.ToInt64() + (long)i * sz), typeof(ADAPTERINFO));
-                        try
-                        {
-                            var ad = new Adapter { Luid = string.Format("luid_0x{0:X8}_0x{1:X8}", (uint)a.Luid.High, a.Luid.Low) };
-                            for (int k = 0; k < 4 * 260 * 2; k++) Marshal.WriteByte(reg, k, 0);
-                            if (Query(a.hAdapter, RegistryInfo, reg, 4 * 260 * 2)) ad.Name = (Marshal.PtrToStringUni(reg) ?? "").Trim();
-                            for (int k = 0; k < 64; k++) Marshal.WriteByte(perf, k, 0);
-                            if (Query(a.hAdapter, PerfData, perf, 64))
-                            {
-                                long mem = Marshal.ReadInt64(perf, 8);
-                                int temp = Marshal.ReadInt32(perf, 56);   // в десятых долях градуса
-                                if (mem > 0) ad.MemMHz = mem / 1e6;
-                                if (temp > 0 && temp < 2000) ad.Temp = temp / 10.0;
-                                ad.FanRpm = (uint)Marshal.ReadInt32(perf, 48);
-                            }
-                            res.Add(ad);
-                        }
-                        finally { var c = new CLOSEADAPTER { hAdapter = a.hAdapter }; D3DKMTCloseAdapter(ref c); }
-                    }
-                }
-                finally { Marshal.FreeHGlobal(list); Marshal.FreeHGlobal(reg); Marshal.FreeHGlobal(perf); }
-            }
-            catch { failed = true; }
-            return res;
-        }
-
-        // Главная видеокарта: температура (Windows), загрузка и видеопамять (счётчики «GPU Engine» / «GPU Adapter Memory»)
-        public static GpuSample Sample()
-        {
-            var s = new GpuSample { Source = "windows" };
-            var main = GpuVendor.MainGpu;
-            var list = Read().Where(x => x.Name.Length > 0 && x.Name.IndexOf("Basic Render", StringComparison.OrdinalIgnoreCase) < 0).ToList();
-            var a = list.FirstOrDefault(x => main != null && string.Equals(x.Name, main.Name, StringComparison.OrdinalIgnoreCase))
-                 ?? list.FirstOrDefault(x => GpuVendor.Main != "" && GpuVendor.Of(x.Name) == GpuVendor.Main)
-                 ?? list.FirstOrDefault(x => !double.IsNaN(x.Temp));
-            if (a == null) return s;
-            s.Name = a.Name; s.Temp = a.Temp; s.MemMHz = a.MemMHz;
-            if (a.FanRpm > 0 && a.FanRpm < 20000) s.FanRpm = a.FanRpm;
-            double v;
-            lock (GpuEngines.Totals)
-            {
-                if (GpuEngines.UtilByLuid.TryGetValue(a.Luid, out v)) s.Util = v;
-                if (GpuEngines.VramByLuid.TryGetValue(a.Luid, out v)) s.VramUsedMB = v;
-            }
-            if (main != null && main.VramGB > 0 && string.Equals(a.Name, main.Name, StringComparison.OrdinalIgnoreCase)) s.VramTotalMB = main.VramGB * 1024;
-            s.Ok = !double.IsNaN(s.Temp) || !double.IsNaN(s.Util);
-            return s;
-        }
-    }
-
-    static class NvSmi
-    {
-        public static string ExePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "nvidia-smi.exe"); } }
-        public static bool Available { get { return File.Exists(ExePath); } }
-
-        const string FullFields = "name,temperature.gpu,temperature.gpu.tlimit,utilization.gpu,utilization.memory,clocks.gr,clocks.mem,clocks.max.gr,clocks.max.mem," +
-            "memory.used,memory.total,power.draw,power.limit,power.max_limit,power.min_limit,power.default_limit,fan.speed,pstate,pcie.link.gen.current,pcie.link.width.current," +
-            "clocks_event_reasons.sw_power_cap,clocks_event_reasons.hw_slowdown,clocks_event_reasons.sw_thermal_slowdown,clocks_event_reasons.hw_thermal_slowdown";
-        const string BasicFields = "name,temperature.gpu,utilization.gpu,utilization.memory,clocks.gr,clocks.mem,clocks.max.gr,clocks.max.mem,memory.used,memory.total,power.draw,power.limit,fan.speed,pstate";
-        static bool useBasic;
-
-        static double D(string s)
-        {
-            double v;
-            s = (s ?? "").Trim();
-            return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : double.NaN;
-        }
-
-        static GpuSample Parse(string line, bool basic)
-        {
-            var s = new GpuSample();
-            if (string.IsNullOrEmpty(line)) return s;
-            var f = line.Split(',').Select(x => x.Trim()).ToArray();
-            int i = 0;
-            Func<string> next = () => i < f.Length ? f[i++] : "";
-            s.Name = next(); s.Temp = D(next());
-            if (!basic) s.TempHeadroom = D(next());
-            s.Util = D(next()); s.MemUtil = D(next());
-            s.CoreMHz = D(next()); s.MemMHz = D(next()); s.MaxCoreMHz = D(next()); s.MaxMemMHz = D(next());
-            s.VramUsedMB = D(next()); s.VramTotalMB = D(next());
-            s.PowerW = D(next()); s.PowerLimitW = D(next());
-            if (!basic) { s.PowerMaxW = D(next()); s.PowerMinW = D(next()); s.PowerDefaultW = D(next()); }
-            s.FanPct = D(next()); s.PState = next();
-            if (!basic)
-            {
-                s.PcieGen = D(next()); s.PcieWidth = D(next());
-                string[] names = { "лимит мощности", "аппаратное снижение", "перегрев (драйвер)", "перегрев (аппаратно)" };
-                for (int k = 0; k < names.Length; k++) if (next() == "Active") s.Throttle.Add(names[k]);
-            }
-            s.Ok = !double.IsNaN(s.Temp) || !double.IsNaN(s.Util);
-            return s;
-        }
-
-        public static GpuSample QueryOnce()
-        {
-            if (!Available) return new GpuSample();
-            string o = Util.Run(ExePath, "--query-gpu=" + (useBasic ? BasicFields : FullFields) + " --format=csv,noheader,nounits");
-            if (!useBasic && o.IndexOf("not a valid field", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                useBasic = true;
-                o = Util.Run(ExePath, "--query-gpu=" + BasicFields + " --format=csv,noheader,nounits");
-            }
-            string line = o.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-            return Parse(line, useBasic);
-        }
-    }
-
     // Снимок всех показателей
     class MonSnapshot
     {
@@ -532,7 +371,7 @@ namespace VrOptimizer
                 double now = sw.Elapsed.TotalSeconds, dt = Math.Max(0.2, now - lastT);
                 lastT = now;
                 // Видеокарта: NVIDIA — через nvidia-smi; AMD, Intel (или нет nvidia-smi) — данные от самой Windows
-                if (GpuVendor.Main != "amd" && GpuVendor.Main != "intel") { try { s.Gpu = NvSmi.QueryOnce(); } catch { } }
+                if (GpuVendor.Main != "amd" && GpuVendor.Main != "intel") { try { s.Gpu = NvSmi.QueryCached(2500); } catch { } }
                 bool viaWindows = !s.Gpu.Ok;
                 Dictionary<int, double> eng = null;
                 if (viaWindows)
@@ -559,7 +398,7 @@ namespace VrOptimizer
                 try { pf = PerfCounters.Sample(); } catch { }
 
                 // Частота и загрузка ядер
-                if (pf != null) { s.CpuBaseMHz = pf.BaseMHz; s.CpuMHz = pf.BaseMHz * pf.PerfPct / 100.0; s.Cores = pf.Cores; }
+                if (pf != null) s.Cores = pf.Cores;
                 else try
                 {
                     var cores = new List<KeyValuePair<string, double>>();
@@ -576,6 +415,10 @@ namespace VrOptimizer
                     s.Cores = cores.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => c.Value).ToArray();
                 }
                 catch { }
+
+                // частота: текущая и номинальная — прямо от Windows, не расчётом по счётчику «% Processor Performance»
+                double pAvg, pMax, pNom;
+                if (PowerFreq.TryRead(out pAvg, out pMax, out pNom)) { s.CpuMHz = pAvg; s.CpuBaseMHz = pNom; }
 
                 try { s.CpuWatts = CpuPower.Watts(); } catch { }
 
@@ -618,7 +461,7 @@ namespace VrOptimizer
                     long rx = 0, tx = 0;
                     foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
                     {
-                        if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                        if (ni.OperationalStatus != OperationalStatus.Up || !IsPhysical(ni)) continue;   // виртуальные адаптеры (WSL, Hyper-V) повторяют трафик физического
                         var st = ni.GetIPv4Statistics();
                         rx += st.BytesReceived; tx += st.BytesSent;
                     }
@@ -666,120 +509,15 @@ namespace VrOptimizer
             }
         }
 
+        // Физические адаптеры: проводной и Wi-Fi. Виртуальные (Hyper-V, WSL) повторяют трафик физического — их не считаем
+        static bool IsPhysical(NetworkInterface ni)
+        {
+            if (ni.NetworkInterfaceType != NetworkInterfaceType.Ethernet && ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211) return false;
+            string d = (ni.Description ?? "") + " " + (ni.Name ?? "");
+            return d.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) < 0 && d.IndexOf("Hyper-V", StringComparison.OrdinalIgnoreCase) < 0 && d.IndexOf("vEthernet", StringComparison.OrdinalIgnoreCase) < 0 && d.IndexOf("Bluetooth", StringComparison.OrdinalIgnoreCase) < 0;
+        }
+
         public static double[] Hist(Queue<double> q) { lock (sync) return q.ToArray(); }
     }
 
-    // Таблица процессов как в диспетчере задач: сверху общая загрузка, по нажатию на столбец — сортировка
-    class ProcessTable : Control, IMeasured
-    {
-        public List<ProcRow> Rows = new List<ProcRow>();
-        public string Sort = "cpu";
-        public double TotCpu = double.NaN, TotMem = double.NaN, TotDisk = double.NaN, TotGpu = double.NaN, RamTotalMB;
-        public HashSet<int> GamePids = new HashSet<int>();
-        public string Sub = "";
-        public int MaxRows = 12;
-        static readonly string[] Keys = { "name", "cpu", "mem", "disk", "gpu" };
-        static readonly string[] Heads = { "Имя", "ЦП", "Память", "Диск", "Видеокарта" };
-        readonly Rectangle[] heads = new Rectangle[5];
-
-        public ProcessTable()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Card;
-        }
-
-        int RowH { get { return Ui.Px(27); } }
-        int HeadTop { get { return Ui.Px(72); } }
-        int HeadH { get { return Ui.Px(46); } }
-
-        public int HeightFor(int width) { return HeadTop + HeadH + Ui.Px(4) + Math.Max(1, Math.Min(MaxRows, Rows.Count)) * RowH + Ui.Px(14); }
-
-        List<ProcRow> Sorted()
-        {
-            IEnumerable<ProcRow> q;
-            switch (Sort)
-            {
-                case "name": q = Rows.OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase); break;
-                case "mem": q = Rows.OrderByDescending(r => r.MemMB); break;
-                case "disk": q = Rows.OrderByDescending(r => r.DiskMBs).ThenByDescending(r => r.Cpu); break;
-                case "gpu": q = Rows.OrderByDescending(r => double.IsNaN(r.Gpu) ? -1 : r.Gpu).ThenByDescending(r => r.Cpu); break;
-                default: q = Rows.OrderByDescending(r => r.Cpu).ThenByDescending(r => r.MemMB); break;
-            }
-            return q.Take(MaxRows).ToList();
-        }
-
-        protected override void OnMouseClick(MouseEventArgs e)
-        {
-            for (int i = 0; i < heads.Length; i++)
-                if (heads[i].Contains(e.Location)) { Sort = Keys[i]; Invalidate(); }
-            base.OnMouseClick(e);
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            Cursor = heads.Any(h => h.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
-            base.OnMouseMove(e);
-        }
-
-        static string Pct(double v) { return double.IsNaN(v) ? "—" : Math.Round(v).ToString("0") + "%"; }
-        static string Mem(double mb) { return mb >= 1024 ? (mb / 1024).ToString("0.00") + " ГБ" : mb.ToString("0.0") + " МБ"; }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
-            int pad = Ui.Px(18);
-            TextRenderer.DrawText(g, Glyph.Apps, Theme.Icons, new Rectangle(pad - Ui.Px(2), Ui.Px(14), Ui.Px(28), Ui.Px(28)), Theme.Text, Theme.Card, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, Lang.T("Процессы"), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
-            TextRenderer.DrawText(g, Lang.T(Sub), Theme.Small, new Rectangle(pad, Ui.Px(46), Width - pad * 2, Ui.Px(18)), Theme.TextDim, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
-
-            int numW = Ui.Px(108), nameW = Width - pad * 2 - numW * 4;
-            int[] xs = { pad, pad + nameW, pad + nameW + numW, pad + nameW + numW * 2, pad + nameW + numW * 3 };
-            int[] ws = { nameW, numW, numW, numW, numW };
-            string[] tots = { "", Pct(TotCpu), Pct(TotMem), Pct(TotDisk), Pct(TotGpu) };
-            using (var big = new Font(Theme.FontSemi, 12f))
-                for (int i = 0; i < 5; i++)
-                {
-                    heads[i] = new Rectangle(xs[i], HeadTop, ws[i], HeadH);
-                    bool sel = Sort == Keys[i];
-                    var align = i == 0 ? TextFormatFlags.Left : TextFormatFlags.Right;
-                    int tx = xs[i] + Ui.Px(6), tw = ws[i] - Ui.Px(12);
-                    if (tots[i].Length > 0)
-                        TextRenderer.DrawText(g, tots[i], big, new Rectangle(tx, HeadTop, tw, Ui.Px(24)), Theme.Text, Theme.Card, align | TextWrap.Flags);
-                    TextRenderer.DrawText(g, Lang.T(Heads[i]) + (sel ? (i == 0 ? "  ▲" : "  ▼") : ""), Theme.Small, new Rectangle(tx, HeadTop + Ui.Px(25), tw, Ui.Px(18)),
-                        sel ? Theme.Accent : Theme.TextDim, Theme.Card, align | TextWrap.Flags);
-                }
-            int y = HeadTop + HeadH + Ui.Px(2);
-            using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255))) g.DrawLine(pen, pad, y - 1, Width - pad, y - 1);
-            y += Ui.Px(2);
-
-            var rows = Sorted();
-            if (rows.Count == 0)
-                TextRenderer.DrawText(g, Lang.T("Собираю данные…"), Theme.Small, new Rectangle(pad + Ui.Px(6), y, Width - pad * 2, RowH), Theme.TextDim, Theme.Card, TextFormatFlags.VerticalCenter | TextWrap.Flags);
-            foreach (var row in rows)
-            {
-                bool game = GamePids.Count > 0 && row.Pids.Any(GamePids.Contains);
-                string name = row.Title + (row.Count > 1 ? "  (" + row.Count + ")" : "");
-                TextRenderer.DrawText(g, name, Theme.Small, new Rectangle(xs[0] + Ui.Px(6), y, ws[0] - Ui.Px(12), RowH), game ? Theme.Accent : Theme.Text, Theme.Card,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextWrap.Flags);
-                Cell(g, xs[1], y, ws[1], row.Cpu / 50, row.Cpu < 0.05 ? "0%" : row.Cpu.ToString("0.0") + "%");
-                Cell(g, xs[2], y, ws[2], RamTotalMB > 0 ? row.MemMB / RamTotalMB * 5 : 0, Mem(row.MemMB));
-                Cell(g, xs[3], y, ws[3], row.DiskMBs / 50, row.DiskMBs < 0.05 ? "0 МБ/с" : row.DiskMBs.ToString("0.0") + " МБ/с");
-                Cell(g, xs[4], y, ws[4], double.IsNaN(row.Gpu) ? 0 : row.Gpu / 60, double.IsNaN(row.Gpu) ? "—" : row.Gpu.ToString("0") + "%");
-                y += RowH;
-            }
-        }
-
-        // Ячейка с подсветкой: чем больше нагрузка, тем ярче (как в диспетчере задач)
-        void Cell(Graphics g, int x, int y, int w, double heat, string text)
-        {
-            heat = Math.Max(0, Math.Min(1, heat));
-            bool lit = heat > 0.01;
-            Color bg = lit ? Theme.Blend(Theme.Card, Theme.Accent, (float)(0.10 + 0.35 * heat)) : Theme.Card;
-            var r = new Rectangle(x + Ui.Px(2), y + Ui.Px(1), w - Ui.Px(4), RowH - Ui.Px(2));
-            if (lit) using (var b = new SolidBrush(bg)) g.FillRectangle(b, r);
-            TextRenderer.DrawText(g, Lang.T(text), Theme.Small, new Rectangle(r.X + Ui.Px(4), r.Y, r.Width - Ui.Px(8), r.Height), Theme.Text, bg,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextWrap.Flags);
-        }
-    }
 }

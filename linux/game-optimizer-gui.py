@@ -70,6 +70,46 @@ IDX = LANGS.index(LANG)
 
 TX = {
     "app": ("Игровой оптимизатор", "Ігровий оптимізатор", "Game Optimizer", "Game Optimizer"),
+    "sens_title": ("Все датчики", "Усі датчики", "All sensors", "Alle Sensoren"),
+    "sens_open": ("Открыть все датчики", "Відкрити всі датчики", "Open all sensors", "Alle Sensoren öffnen"),
+    "sens_open_d": ("Температуры, вентиляторы, напряжения, мощность и частоты по устройствам — с минимумом, максимумом и средним.", "Температури, вентилятори, напруги, потужність і частоти за пристроями — з мінімумом, максимумом і середнім.", "Temperatures, fans, voltages, power and clocks by device — with minimum, maximum and average.", "Temperaturen, Lüfter, Spannungen, Leistung und Takte nach Gerät — mit Minimum, Maximum und Durchschnitt."),
+    "sens_col_name": ("Датчик", "Датчик", "Sensor", "Sensor"),
+    "sens_col_now": ("Сейчас", "Зараз", "Current", "Aktuell"),
+    "sens_col_min": ("Мин.", "Мін.", "Min", "Min"),
+    "sens_col_max": ("Макс.", "Макс.", "Max", "Max"),
+    "sens_col_avg": ("Среднее", "Середнє", "Average", "Mittel"),
+    "sens_reset": ("Сбросить мин. и макс.", "Скинути мін. і макс.", "Reset min and max", "Min und Max zurücksetzen"),
+    "sens_foot": ("Минимум, максимум и среднее — с момента открытия окна. Температуры: жёлтым от 85 °C, красным от 95 °C.", "Мінімум, максимум і середнє — з моменту відкриття вікна. Температури: жовтим від 85 °C, червоним від 95 °C.", "Min, max and average since the window opened. Temperatures turn yellow from 85 °C and red from 95 °C.", "Minimum, Maximum und Mittel seit dem Öffnen des Fensters. Temperaturen werden ab 85 °C gelb und ab 95 °C rot."),
+    "g_gpu": ("Видеокарта", "Відеокарта", "Graphics card", "Grafikkarte"),
+    "g_cpu": ("Процессор", "Процесор", "Processor", "Prozessor"),
+    "g_mem": ("Память", "Пам'ять", "Memory", "Speicher"),
+    "g_disk": ("Накопители", "Накопичувачі", "Storage", "Speicher"),
+    "g_net": ("Сеть", "Мережа", "Network", "Netzwerk"),
+    "g_bat": ("Батарея", "Батарея", "Battery", "Akku"),
+    "g_board": ("Датчики платы", "Датчики плати", "Board sensors", "Platinensensoren"),
+    "g_zones": ("Зоны температуры ACPI", "Зони температури ACPI", "ACPI thermal zones", "ACPI-Temperaturzonen"),
+    "s_freq_avg": ("Частота, среднее", "Частота, середня", "Clock, average", "Takt, Mittelwert"),
+    "s_freq_max": ("Частота, максимум", "Частота, максимум", "Clock, maximum", "Takt, Maximum"),
+    "s_cpu_temp": ("Температура процессора", "Температура процесора", "CPU temperature", "CPU-Temperatur"),
+    "s_rapl": ("Мощность процессора", "Потужність процесора", "CPU power", "CPU-Leistung"),
+    "s_need_root": ("нужны права администратора", "потрібні права адміністратора", "needs admin rights", "Administratorrechte nötig"),
+    "s_nodata": ("нет данных", "немає даних", "no data", "keine Daten"),
+    "s_mem_avail": ("Доступно", "Доступно", "Available", "Verfügbar"),
+    "s_mem_cached": ("Кэш", "Кеш", "Cache", "Cache"),
+    "s_mem_total": ("Всего", "Усього", "Total", "Gesamt"),
+    "s_mem_buffers": ("Буферы", "Буфери", "Buffers", "Puffer"),
+    "s_mem_shared": ("Общая память (shared)", "Спільна пам'ять (shared)", "Shared memory", "Gemeinsamer Speicher"),
+    "s_swap_total": ("Подкачка всего", "Підкачка всього", "Swap total", "Swap gesamt"),
+    "s_core_load": ("Ядро %d · загрузка", "Ядро %d · завантаження", "Core %d · load", "Kern %d · Auslastung"),
+    "s_core_freq": ("Ядро %d · частота", "Ядро %d · частота", "Core %d · clock", "Kern %d · Takt"),
+    "s_busy": ("Занятость", "Зайнятість", "Busy", "Auslastung"),
+    "s_bat_charge": ("Заряд", "Заряд", "Charge", "Ladestand"),
+    "s_bat_power": ("Мощность батареи", "Потужність батареї", "Battery power", "Akkuleistung"),
+    "s_bat_volt": ("Напряжение батареи", "Напруга батареї", "Battery voltage", "Akkuspannung"),
+    "s_bat_health": ("Здоровье батареи", "Здоров'я батареї", "Battery health", "Akkugesundheit"),
+    "sandbox_t": ("Программа в изолированной среде", "Програма в ізольованому середовищі", "The app runs in a sandbox", "Die App läuft in einer Sandbox"),
+    "sandbox_d": ("Программа запущена в %s. Процессы и диск она видит только внутри этой среды, поэтому цифры могут отличаться от всего компьютера. Открой её из обычного меню приложений.", "Програма запущена у %s. Процеси та диск вона бачить лише всередині цього середовища, тому цифри можуть відрізнятися від усього комп'ютера. Відкрий її з звичайного меню застосунків.", "The app runs inside %s. It sees processes and disk only inside that sandbox, so numbers can differ from the whole computer. Open it from the normal application menu.", "Die App läuft in %s. Prozesse und Datenträger sieht sie nur innerhalb dieser Sandbox, daher können Werte vom ganzen Computer abweichen. Öffne sie über das normale Anwendungsmenü."),
+    "container": ("контейнере", "контейнері", "a container", "einem Container"),
     "subtitle": ("Ускорение ПК для игр · Linux", "Прискорення ПК для ігор · Linux", "PC speed-up for games · Linux", "PC-Boost für Spiele · Linux"),
     # разделы
     "p_home": ("Главное", "Головне", "Home", "Start"),
@@ -714,19 +754,7 @@ def nvidia_asleep():
     return found
 
 
-def cpu_temp():
-    base = P("/sys/class/hwmon")
-    try:
-        hs = sorted(os.listdir(base))
-    except OSError:
-        return None
-    for h in hs:
-        name = rd("/sys/class/hwmon/%s/name" % h)
-        if name in ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz"):
-            v = num(rd("/sys/class/hwmon/%s/temp1_input" % h), -1)
-            if v > 0:
-                return v / 1000
-    return None
+# cpu_temp: см. блок «датчики» выше (hwmon, thermal_zone, /proc/cpuinfo)
 
 
 def net_totals():
@@ -1128,16 +1156,8 @@ class Sampler:
         return max(0.0, min(100.0, db * 100.0 / (db + di))) if db + di > 0 else 0.0
 
     def cpu_freq(self):
-        vals = []
-        try:
-            for c in os.listdir(P("/sys/devices/system/cpu")):
-                if re.match(r"^cpu\d+$", c):
-                    f = num(rd("/sys/devices/system/cpu/%s/cpufreq/scaling_cur_freq" % c), 0)
-                    if f > 0:
-                        vals.append(f)
-        except OSError:
-            pass
-        return max(vals) / 1e6 if vals else None
+        mhz = cpu_mhz_list()
+        return max(mhz) / 1000.0 if mhz else None
 
     def nvidia(self):
         if not shutil.which("nvidia-smi") or nvidia_asleep():
@@ -1314,7 +1334,9 @@ def run_engine(args, root=True):
         return 1, "⚠ " + t("no_pkexec", ENGINE)
     cmd = pre + [bash_path(), ENGINE] + list(args) + ["--lang", LANG]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        # установка пакета может идти долго на медленной сети: для неё ждём дольше, чем для остальных действий
+        wait = 1800 if args and args[0] == "--smart-install" else 300
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=wait)
     except (OSError, subprocess.SubprocessError) as e:
         return 1, "⚠ " + t("failed", str(e))
     out = (r.stdout or "") + (("\n" + r.stderr) if r.stderr.strip() else "")
@@ -1388,8 +1410,1163 @@ def selftest():
         b = battery_dir()
         check(code == 0 and b and rd(b + "/charge_control_end_threshold") == "80", "charge limit 80 (%d)" % code)
         run_engine(["--restore"])
+    # датчики на подменённой системе (тест U в test-linux.sh): температуры, вентилятор, напряжение, частоты, RAPL, Wi-Fi, батарея, песочница
+    if R and os.path.isdir(P("/sys/class/hwmon/hwmon0")):
+        def by_key(groups):
+            return {x["key"]: x for g in groups for x in g["rows"]}
+        check(cpu_temp() == 52.0, "sensors: CPU temperature is the coretemp package (%s)" % cpu_temp())
+        check(cpu_mhz_list() == [3000.0, 2100.0], "sensors: CPU clocks from cpufreq (%s)" % cpu_mhz_list())
+        sr = SensorReader()
+        r1 = by_key(sr.read({"cpu": 12.0}))
+        check(abs(r1["hw:hwmon0:temp1"]["value"] - 52.0) < 1e-9 and r1["hw:hwmon0:temp1"]["label"] == "Package id 0", "sensors: coretemp package row")
+        check(abs(r1["hw:hwmon1:temp1"]["value"] - 41.85) < 1e-9, "sensors: NVMe temperature (%s)" % r1["hw:hwmon1:temp1"]["value"])
+        check(abs(r1["hw:hwmon2:fan1"]["value"] - 1180.0) < 1e-9 and r1["hw:hwmon2:fan1"]["kind"] == "rpm", "sensors: fan speed in rpm")
+        check(abs(r1["hw:hwmon2:in0"]["value"] - 1.04) < 1e-9, "sensors: voltage in volts")
+        check(abs(r1["zone:thermal_zone0"]["value"] - 27.8) < 1e-9, "sensors: ACPI thermal zone")
+        check(abs(r1["cpu:freq_avg"]["value"] - 2550.0) < 1e-9 and abs(r1["cpu:freq_max"]["value"] - 3000.0) < 1e-9, "sensors: clock average and maximum")
+        check(r1["bat:charge"]["value"] == 76.0, "sensors: battery charge from sysfs")
+        check(any(g["key"] == "hw:cpu" and g["rows"] for g in hw_groups()), "hardware: CPU group with rows")
+        check(sandbox_name() == "Flatpak", "sensors: sandbox marker is found (%s)" % sandbox_name())
+        # второй замер через полсекунды: мощность процессора (RAPL) и скорость Wi-Fi — по разнице счётчиков
+        with open(P("/sys/class/powercap/intel-rapl:0/energy_uj"), "w") as f:
+            f.write("1025000000")
+        with open(P("/proc/net/dev"), "w") as f:
+            f.write("Inter-|   Receive\n face |bytes\n  wlan0: 2001000 0 0 0 0 0 0 0 5000 0 0 0 0 0 0 0\ndocker0: 9000 0 0 0 0 0 0 0 9000 0 0 0 0 0 0 0\n")
+        time.sleep(0.5)
+        r2 = by_key(sr.read({"cpu": 12.0}))
+        w2 = r2.get("rapl:intel-rapl:0", {}).get("value")
+        check(w2 is not None and 0 < w2 < 300, "sensors: CPU power from RAPL energy (%s W)" % w2)
+        d2 = r2.get("net:wlan0:down", {}).get("value")
+        check(d2 is not None and d2 > 0, "sensors: Wi-Fi download speed from counters (%s)" % d2)
+        check(not any("docker0" in k for k in r2), "sensors: virtual adapter docker0 is not counted")
+        # сведения о железе и система на подменённой системе (тест U): микрокод, NVIDIA VBIOS и лимиты, интерфейс и раздел диска, MTU, размер экрана по EDID, песочница
+        edid = bytearray(128)
+        edid[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+        edid[8], edid[9] = 0x04, 0x69                  # производитель ACI
+        edid[21], edid[22] = 60, 34                    # размер экрана, см
+        edid[54:72] = b"\x00\x00\x00\xfc\x00" + b"ROG XG27UQ\n  "
+        with open(P("/sys/class/drm/card1-DP-1/edid"), "wb") as f:
+            f.write(bytes(edid))
+        hwg = {g["key"]: g for g in hw_groups()}
+        def hwv(gkey, suffix):
+            for x in hwg.get(gkey, {}).get("rows", []):
+                if x["key"].endswith(suffix):
+                    return x["note"]
+            return None
+        check(hwv("hw:cpu", ":micro") == "0x114", "hardware: CPU microcode (%s)" % hwv("hw:cpu", ":micro"))
+        check(hwv("hw:cpu", ":family") == "6 / 197 / 2", "hardware: CPU family / model / stepping (%s)" % hwv("hw:cpu", ":family"))
+        check(hwv("hw:disk:nvme0n1", ":iface") == "NVMe (PCIe)", "hardware: disk interface (%s)" % hwv("hw:disk:nvme0n1", ":iface"))
+        check(hwv("hw:disk:nvme0n1", ":sched") == "none", "hardware: disk scheduler (%s)" % hwv("hw:disk:nvme0n1", ":sched"))
+        check(hwv("hw:disk:nvme0n1", ":parts") == "2", "hardware: disk partitions (%s)" % hwv("hw:disk:nvme0n1", ":parts"))
+        check(hwv("hw:disk:nvme0n1", ":root") == "nvme0n1p2 · ext4", "hardware: system partition and filesystem (%s)" % hwv("hw:disk:nvme0n1", ":root"))
+        check(hwv("hw:net:wlan0", ":mtu") == "1500", "hardware: network MTU (%s)" % hwv("hw:net:wlan0", ":mtu"))
+        gpus = [k for k in hwg if k.startswith("hw:gpu:")]
+        check(bool(gpus) and hwv(gpus[0], ":vbios") == "96.07.00.00.00", "hardware: NVIDIA VBIOS (%s)" % (hwv(gpus[0], ":vbios") if gpus else "no gpu"))
+        check(bool(gpus) and (hwv(gpus[0], ":plimit") or "").startswith("125"), "hardware: NVIDIA power limit range (%s)" % (hwv(gpus[0], ":plimit") if gpus else ""))
+        disps = [k for k in hwg if k.startswith("hw:disp:")]
+        check(bool(disps) and (hwv(disps[0], ":size") or "").startswith("27"), "hardware: screen size from EDID (%s)" % (hwv(disps[0], ":size") if disps else ""))
+        check(bool(disps) and hwv(disps[0], ":maker") == "ACI", "hardware: manufacturer code from EDID (%s)" % (hwv(disps[0], ":maker") if disps else ""))
+        check(hwv("hw:sys", ":sandbox") == "Flatpak", "hardware: sandbox shown in the system group (%s)" % hwv("hw:sys", ":sandbox"))
+        check(abs(r1["sys:load1"]["value"] - 0.52) < 1e-9 and proc_count() > 0, "live: load average and process count")
+        check(r1["cpu:gov"]["note"] == "powersave" and r1["cpu:epp"]["note"] == "balance_performance", "live: CPU governor and energy profile (%s / %s)" % (r1["cpu:gov"]["note"], r1["cpu:epp"]["note"]))
+        check(r1["cpu:turbo"]["note"] == t("on"), "live: turbo boost on (%s)" % r1["cpu:turbo"]["note"])
+        check(abs(r1["net:wlan0:quality"]["value"] - 70.0) < 1e-9 and abs(r1["net:wlan0:signal"]["value"] + 52.0) < 1e-9, "live: Wi-Fi quality and signal level")
+        check(r1["net:wlan0:state"]["note"] == L4("подключено", "підключено", "connected", "verbunden"), "live: Wi-Fi link state")
+        check(hwv("hw:disk:nvme0n1", ":state") == L4("работает", "працює", "working", "läuft"), "hardware: SSD state from sysfs (%s)" % hwv("hw:disk:nvme0n1", ":state"))
+        check(hwv("hw:disk:nvme0n1", ":trim") == L4("поддерживается", "підтримується", "supported", "unterstützt"), "hardware: SSD TRIM support (%s)" % hwv("hw:disk:nvme0n1", ":trim"))
+        check(hwv("hw:disk:nvme0n1", ":wcache") == L4("включён", "увімкнено", "on", "an"), "hardware: SSD write cache (%s)" % hwv("hw:disk:nvme0n1", ":wcache"))
+        check((hwv("hw:disk:nvme0n1", ":health") or "").startswith("97"), "hardware: SSD health from SMART (%s)" % hwv("hw:disk:nvme0n1", ":health"))
+        check(hwv("hw:disk:nvme0n1", ":hours") == "2345", "hardware: SSD power-on hours (%s)" % hwv("hw:disk:nvme0n1", ":hours"))
+        check((hwv("hw:disk:nvme0n1", ":written") or "").startswith("5"), "hardware: SSD total written (%s)" % hwv("hw:disk:nvme0n1", ":written"))
+        check(hwv("hw:disk:nvme0n1", ":smartok") == L4("в норме", "у нормі", "passed", "bestanden"), "hardware: SMART status (%s)" % hwv("hw:disk:nvme0n1", ":smartok"))
+        check((hwv("hw:bat", ":health") or "").startswith("88"), "hardware: battery health from capacity (%s)" % hwv("hw:bat", ":health"))
+        check(battery_wear_health(51, 50) == (0.0, 100.0) and battery_wear_health(44, 50) == (12.0, 88.0) and battery_wear_health(0, 50) == (None, None),
+              "battery: wear is never negative and health never above 100 %")
+        check("bat:state" in r1 and r1["bat:state"]["note"].startswith("88"), "live: battery condition (%s)" % (r1["bat:state"]["note"] if "bat:state" in r1 else "none"))
+
+    # SMART: разбор JSON smartctl и вывода --smart-read (без настоящего диска)
+    smart_sample = '{"smart_status":{"passed":true},"nvme_smart_health_information_log":{"percentage_used":3,"power_on_hours":2345,"data_units_written":9765625}}'
+    sm = smart_parse_output("=== DISK nvme0n1 ===\n" + smart_sample + "\n\n=== DISK sdb ===\nnot json\n")
+    check(sm.get("nvme0n1", {}).get("health") == 97 and sm["nvme0n1"].get("hours") == 2345 and sm["nvme0n1"].get("passed") is True,
+          "smart: NVMe JSON parsed (health, hours, status)")
+    check("sdb" not in sm, "smart: a piece that is not JSON is skipped")
+    check(abs(sm["nvme0n1"]["written_tb"] - 5.0) < 1e-6, "smart: data units written converted to TB (5.0)")
+    ata_sample = '{"smart_status":{"passed":false},"ata_smart_attributes":{"table":[{"name":"Power_On_Hours","value":90,"raw":{"string":"1234"}},{"name":"Percent_Lifetime_Remain","value":42}]}}'
+    ad = smart_from_json(json.loads(ata_sample))
+    check(ad.get("health") == 42 and ad.get("hours") == 1234 and ad.get("passed") is False, "smart: ATA attributes parsed (life left, hours, warning)")
+    check(smart_from_json({}) == {"denied": True} and "97%" in smart_summary_text(sm), "smart: no data means denied; summary shows the health")
     print("PASSED: %d  FAILED: %d" % (ok[0], ok[1]))
     return 0 if ok[1] == 0 else 1
+
+
+# ------------------------------------------------------------------ датчики: всё, что видно через /sys и /proc (окно «Все датчики»)
+CPU_CHIPS = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "x86_pkg_temp")
+GPU_CHIPS = ("amdgpu", "radeon", "nouveau", "i915", "xe")
+DISK_CHIPS = ("nvme", "drivetemp")
+NET_CHIP_RE = re.compile(r"^(iwlwifi|ath|rtw|mt7|r8169|r8125|e1000|igc|ixgbe|tg3|bnxt)")
+HWMON_SPEC = (
+    ("temp", r"temp(\d+)_input", 1000.0, "temp"),          # миллиградусы → °C
+    ("fan", r"fan(\d+)_input", 1.0, "rpm"),                 # об/мин
+    ("in", r"in(\d+)_input", 1000.0, "volt"),               # милливольты → В
+    ("power", r"power(\d+)_(?:average|input)", 1000000.0, "watt"),   # микроватты → Вт
+    ("freq", r"freq(\d+)_input", 1000000.0, "mhz"),         # герцы → МГц
+)
+UNIT_SYM = {
+    "ru": {"rpm": "об/мин", "V": "В", "W": "Вт", "MHz": "МГц"},
+    "uk": {"rpm": "об/хв", "V": "В", "W": "Вт", "MHz": "МГц"},
+    "en": {"rpm": "RPM", "V": "V", "W": "W", "MHz": "MHz"},
+    "de": {"rpm": "U/min", "V": "V", "W": "W", "MHz": "MHz"},
+}
+
+
+def unit_sym(name):
+    return UNIT_SYM[LANG][name]
+
+
+def L4(ru, uk, en, de):
+    """Текст на языке программы: порядок ru, uk, en, de (как в TX)."""
+    return (ru, uk, en, de)[IDX]
+
+
+def grp(key, title, rows):
+    return {"key": key, "title": title, "rows": rows}
+
+
+def hw_row(key, label_text, value):
+    """Строка сведений о железе: значение текстом на всю ширину (вид «info»). Нет данных — тире."""
+    return {"key": key, "label": label_text, "value": None, "kind": "info", "note": value or "—"}
+
+
+def dmi_text(name):
+    """Строка из DMI (/sys/class/dmi/id) без заглушек вроде «To Be Filled By O.E.M.»."""
+    v = rd("/sys/class/dmi/id/" + name).strip()
+    if v.lower() in ("", "to be filled by o.e.m.", "default string", "system version", "not specified", "none", "unknown"):
+        return ""
+    return v
+
+
+def join_text(*parts):
+    return " · ".join(p for p in parts if p)
+
+
+def driver_of(dev):
+    """Имя драйвера устройства (nvidia, amdgpu, i915, iwlwifi…) по ссылке device/driver."""
+    p = P(dev + "/driver")
+    return os.path.basename(os.path.realpath(p)) if os.path.exists(p) else ""
+
+
+def edid_name(path):
+    """Имя монитора из EDID (дескриптор с тегом 0xFC). Пусто, если файла или имени нет."""
+    try:
+        with open(P(path), "rb") as f:
+            b = f.read(256)
+    except OSError:
+        return ""
+    for off in (54, 72, 90, 108):
+        d = b[off:off + 18]
+        if len(d) == 18 and d[:3] == b"\x00\x00\x00" and d[3] == 0xFC:
+            return d[5:18].split(b"\n")[0].decode("ascii", "replace").strip()
+    return ""
+
+
+def cpu_facts():
+    """Процессор из /proc/cpuinfo: физические ядра, потоки, флаги (виртуализация), модель."""
+    cores, threads, flags, model = set(), 0, [], ""
+    try:
+        with open(P("/proc/cpuinfo"), encoding="utf-8", errors="replace") as f:
+            blocks = f.read().split("\n\n")
+    except OSError:
+        blocks = []
+    for b in blocks:
+        d = {}
+        for line in b.splitlines():
+            k, sep, v = line.partition(":")
+            if sep:
+                d.setdefault(k.strip(), v.strip())
+        if "processor" in d:
+            threads += 1
+            if "core id" in d:
+                cores.add((d.get("physical id", ""), d["core id"]))
+        if not flags and "flags" in d:
+            flags = d["flags"].split()
+        if not model and "model name" in d:
+            model = d["model name"]
+    return {"cores": len(cores), "threads": threads, "flags": flags, "model": model}
+
+
+def cpu_cache_text():
+    """Кэш процессора по первому ядру: L1d, L1i, L2, L3."""
+    base = "/sys/devices/system/cpu/cpu0/cache"
+    try:
+        idx = [d for d in os.listdir(P(base)) if d.startswith("index")]
+    except OSError:
+        return ""
+    items = []
+    for d in idx:
+        lvl = rd("%s/%s/level" % (base, d)).strip()
+        typ = rd("%s/%s/type" % (base, d)).strip()
+        size = rd("%s/%s/size" % (base, d)).strip()
+        if not lvl or not size:
+            continue
+        mult = 1048576 if size.endswith("M") else (1024 if size.endswith("K") else 1)
+        tag = "L" + lvl + {"Data": "d", "Instruction": "i"}.get(typ, "")
+        items.append((int(lvl), tag, num(size.rstrip("KMGkmg"), 0) * mult))
+    return " · ".join("%s %s" % (tag, human(n)) for _, tag, n in sorted(items))
+
+
+GPU_VENDOR = {"0x10de": "NVIDIA", "0x1002": "AMD", "0x8086": "Intel"}
+PCIE_GEN = {"2.5": 1, "5.0": 2, "8.0": 3, "16.0": 4, "32.0": 5, "64.0": 6}
+
+
+def nvidia_facts():
+    """NVIDIA: название, версия драйвера, видеопамять, линк PCIe. Пусто, если карты нет или она спит (не будим)."""
+    if not shutil.which("nvidia-smi") or nvidia_asleep():
+        return {}
+    try:
+        out = subprocess.run(["nvidia-smi", "-i", "0", "--query-gpu=name,driver_version,memory.total,pcie.link.gen.current,pcie.link.width.current",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=8).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    f = [x.strip() for x in out[0].split(",")] if out else []
+    if len(f) < 5:
+        return {}
+    return {"name": f[0], "driver": f[1], "vram": num(f[2], 0) * 1048576, "gen": f[3], "width": f[4]}
+
+
+def board_groups():
+    return [grp("hw:board", L4("Материнская плата", "Материнська плата", "Motherboard", "Mainboard"), [
+        hw_row("hw:board:vendor", L4("Производитель", "Виробник", "Manufacturer", "Hersteller"), dmi_text("board_vendor") or dmi_text("sys_vendor")),
+        hw_row("hw:board:board", L4("Плата", "Плата", "Board", "Platine"), dmi_text("board_name")),
+        hw_row("hw:board:product", L4("Компьютер", "Комп'ютер", "Computer", "Computer"), join_text(dmi_text("sys_vendor"), dmi_text("product_name"))),
+        hw_row("hw:board:bios", "BIOS", join_text(dmi_text("bios_vendor"), dmi_text("bios_version"), dmi_text("bios_date"))),
+    ])]
+
+
+def cpu_groups():
+    ci = cpu_facts()
+    cpu0 = "/sys/devices/system/cpu/cpu0/cpufreq"
+    mx = num(rd(cpu0 + "/cpuinfo_max_freq"), 0)
+    virt = "Intel VT-x" if "vmx" in ci["flags"] else ("AMD-V" if "svm" in ci["flags"] else L4("нет", "немає", "no", "nein"))
+    short = cpu_name().split(" · ")[0] or ci["model"]
+    return [grp("hw:cpu", L4("Процессор", "Процесор", "Processor", "Prozessor") + " · " + short, [
+        hw_row("hw:cpu:model", L4("Модель", "Модель", "Model", "Modell"), short),
+        hw_row("hw:cpu:cores", L4("Ядер / потоков", "Ядер / потоків", "Cores / threads", "Kerne / Threads"),
+               "%s / %s" % (ci["cores"] or "?", ci["threads"] or os.cpu_count() or "?")),
+        hw_row("hw:cpu:maxfreq", L4("Макс. частота", "Макс. частота", "Max clock", "Max. Takt"), fmt_value(mx / 1000.0, "mhz") if mx else ""),
+        hw_row("hw:cpu:cache", L4("Кэш", "Кеш", "Cache", "Cache"), cpu_cache_text()),
+        hw_row("hw:cpu:virt", L4("Виртуализация", "Віртуалізація", "Virtualization", "Virtualisierung"), virt),
+        hw_row("hw:cpu:driver", L4("Драйвер частоты", "Драйвер частоти", "Frequency driver", "Frequenztreiber"), rd(cpu0 + "/scaling_driver").strip()),
+        hw_row("hw:cpu:arch", L4("Архитектура", "Архітектура", "Architecture", "Architektur"), os.uname().machine),
+        hw_row("hw:cpu:micro", L4("Микрокод", "Мікрокод", "Microcode", "Microcode"), cpu_ids().get("microcode", "")),
+        hw_row("hw:cpu:family", L4("Семейство / модель / степпинг", "Родина / модель / степінг", "Family / model / stepping", "Familie / Modell / Stepping"),
+               " / ".join(x for x in (cpu_ids().get("cpu family", ""), cpu_ids().get("model", ""), cpu_ids().get("stepping", "")) if x)),
+    ])]
+
+
+def mem_groups():
+    return [grp("hw:mem", L4("Память · модули", "Пам'ять · модулі", "Memory · modules", "Speicher · Module"), [
+        hw_row("hw:mem:modules", L4("Тип, частота, слоты", "Тип, частота, слоти", "Type, speed, slots", "Typ, Takt, Steckplätze"),
+               L4("нужны права администратора: sudo dmidecode -t memory", "потрібні права адміністратора: sudo dmidecode -t memory",
+                  "needs admin rights: sudo dmidecode -t memory", "Administratorrechte nötig: sudo dmidecode -t memory")),
+    ])]
+
+
+def gpu_groups():
+    out = []
+    try:
+        cards = sorted(c for c in os.listdir(P("/sys/class/drm")) if re.match(r"^card\d+$", c))
+    except OSError:
+        return out
+    nv = None
+    for c in cards:
+        dev = "/sys/class/drm/%s/device" % c
+        vendor = GPU_VENDOR.get(rd(dev + "/vendor").strip().lower())
+        if not vendor:
+            continue
+        name = rd(dev + "/product_name").strip()
+        drv = driver_of(dev)
+        vram = num(rd(dev + "/mem_info_vram_total"), 0)
+        if vendor == "NVIDIA":
+            if nv is None:
+                nv = nvidia_facts()
+            name = nv.get("name") or name
+            drv = join_text(drv or "nvidia", nv.get("driver", ""))
+            vram = nv.get("vram") or vram
+            gen = nv.get("gen") if (nv.get("gen") or "").isdigit() else None
+            width = nv.get("width") if (nv.get("width") or "").isdigit() else None
+        else:
+            speed = rd(dev + "/current_link_speed").split()
+            gen = PCIE_GEN.get(speed[0]) if speed else None
+            width = rd(dev + "/current_link_width").strip()
+        pcie = "PCIe %s.0 x%s" % (gen, width) if gen and width else ""
+        k = "hw:" + c + ":"
+        nv_rows = []
+        if vendor == "NVIDIA":
+            lim = nvidia_limits()
+            if lim:
+                nv_rows = [
+                    hw_row(k + "vbios", "VBIOS", lim.get("vbios") or ""),
+                    hw_row(k + "plimit", L4("Лимит мощности", "Ліміт потужності", "Power limit", "Leistungslimit"),
+                           ("%s–%s · %s %s" % (fmt_value(lim["pmin"], "watt"), fmt_value(lim["pmax"], "watt"),
+                                               L4("заводской", "заводський", "default", "Standard"), fmt_value(lim["pdef"], "watt")))
+                           if lim.get("pmin") and lim.get("pmax") and lim.get("pdef") else ""),
+                    hw_row(k + "maxclk", L4("Макс. частота ядра / памяти", "Макс. частота ядра / пам'яті", "Max core / memory clock", "Max. Kern- / Speichertakt"),
+                           ("%s / %s" % (fmt_value(lim["cgr"], "mhz"), fmt_value(lim["cmem"], "mhz")))
+                           if lim.get("cgr") and lim.get("cmem") else ""),
+                ]
+        out.append(grp("hw:gpu:" + c, L4("Видеокарта", "Відеокарта", "Graphics card", "Grafikkarte") + " · " + (name or vendor), [
+            hw_row(k + "vendor", L4("Производитель", "Виробник", "Manufacturer", "Hersteller"), vendor),
+            hw_row(k + "model", L4("Модель", "Модель", "Model", "Modell"), name),
+            hw_row(k + "driver", L4("Драйвер", "Драйвер", "Driver", "Treiber"), drv),
+            hw_row(k + "vram", L4("Видеопамять", "Відеопам'ять", "Video memory", "Videospeicher"), human(vram) if vram else ""),
+            hw_row(k + "pcie", "PCIe", pcie),
+            *nv_rows,
+        ]))
+    return out
+
+
+def disk_groups():
+    out = []
+    try:
+        names = sorted(os.listdir(P("/sys/block")))
+    except OSError:
+        return out
+    for n in names:
+        if re.match(r"^(loop|ram|zram|sr|dm-|md|fd)", n) or rd("/sys/block/%s/removable" % n) == "1":
+            continue
+        size = num(rd("/sys/block/%s/size" % n), 0) * 512
+        if size <= 0:
+            continue
+        dev = "/sys/block/%s/device" % n
+        model = rd(dev + "/model").strip() or n
+        kind = "NVMe SSD" if n.startswith("nvme") else ("HDD" if rd("/sys/block/%s/queue/rotational" % n) == "1" else "SSD")
+        k = "hw:disk:%s:" % n
+        out.append(grp("hw:disk:" + n, L4("Накопитель", "Накопичувач", "Storage", "Speicher") + " · " + model, [
+            hw_row(k + "model", L4("Модель", "Модель", "Model", "Modell"), model),
+            hw_row(k + "kind", L4("Тип", "Тип", "Type", "Typ"), kind),
+            hw_row(k + "size", L4("Размер", "Розмір", "Size", "Größe"), human(size)),
+            hw_row(k + "fw", L4("Прошивка", "Прошивка", "Firmware", "Firmware"), rd(dev + "/firmware_rev").strip()),
+            hw_row(k + "iface", L4("Интерфейс", "Інтерфейс", "Interface", "Schnittstelle"), disk_interface(n)),
+            hw_row(k + "block", L4("Размер сектора", "Розмір сектора", "Sector size", "Sektorgröße"), rd("/sys/block/%s/queue/logical_block_size" % n).strip()),
+            hw_row(k + "sched", L4("Планировщик", "Планувальник", "I/O scheduler", "I/O-Scheduler"), disk_scheduler(n)),
+            hw_row(k + "parts", L4("Разделов", "Розділів", "Partitions", "Partitionen"), str(len(disk_partitions(n))) if disk_partitions(n) else ""),
+            hw_row(k + "root", L4("Системный раздел /", "Системний розділ /", "System partition /", "Systempartition /"), disk_root_text(n)),
+            hw_row(k + "state", L4("Состояние", "Стан", "State", "Zustand"), disk_state_text(n)),
+            hw_row(k + "trim", "TRIM", disk_trim_text(n)),
+            hw_row(k + "wcache", L4("Кэш записи", "Кеш запису", "Write cache", "Schreibcache"), disk_wcache_text(n)),
+            *smart_rows(k, n),
+        ]))
+    return out
+
+
+def net_groups():
+    out = []
+    try:
+        names = sorted(os.listdir(P("/sys/class/net")))
+    except OSError:
+        return out
+    for n in names:
+        if n == "lo" or not os.path.isdir(P("/sys/class/net/%s/device" % n)):
+            continue
+        base = "/sys/class/net/" + n
+        wifi = os.path.isdir(P(base + "/wireless")) or os.path.isdir(P(base + "/phy80211"))
+        typ = (L4("Беспроводная (Wi-Fi)", "Бездротова (Wi-Fi)", "Wireless (Wi-Fi)", "Drahtlos (WLAN)") if wifi
+               else L4("Проводная (Ethernet)", "Дротова (Ethernet)", "Wired (Ethernet)", "Kabelgebunden (Ethernet)"))
+        k = "hw:net:%s:" % n
+        rows = [
+            hw_row(k + "type", L4("Тип", "Тип", "Type", "Typ"), typ),
+            hw_row(k + "driver", L4("Драйвер", "Драйвер", "Driver", "Treiber"), driver_of(base + "/device")),
+        ]
+        rows.append(hw_row(k + "mtu", "MTU", rd(base + "/mtu").strip()))
+        speed = num(rd(base + "/speed"), 0)
+        if not wifi and speed > 0:
+            rows.append(hw_row(k + "speed", L4("Скорость связи", "Швидкість зв'язку", "Link speed", "Verbindungsgeschwindigkeit"),
+                               "%d %s" % (speed, L4("Мбит/с", "Мбіт/с", "Mbit/s", "Mbit/s"))))
+        out.append(grp("hw:net:" + n, L4("Сеть", "Мережа", "Network", "Netzwerk") + " · " + n, rows))
+    return out
+
+
+def battery_groups():
+    b = battery_dir()
+    if not b:
+        return []
+    design = num(rd(b + "/energy_full_design"), 0) / 1e6
+    full = num(rd(b + "/energy_full"), 0) / 1e6
+    unit = L4("Вт·ч", "Вт·год", "Wh", "Wh")
+    wear_pct, health_pct = battery_wear_health(full, design)
+    return [grp("hw:bat", L4("Батарея", "Батарея", "Battery", "Akku"), [
+        hw_row("hw:bat:model", L4("Модель", "Модель", "Model", "Modell"), rd(b + "/model_name").strip()),
+        hw_row("hw:bat:maker", L4("Производитель", "Виробник", "Manufacturer", "Hersteller"), rd(b + "/manufacturer").strip()),
+        hw_row("hw:bat:tech", L4("Тип элементов", "Тип елементів", "Cell chemistry", "Zellchemie"), rd(b + "/technology").strip()),
+        hw_row("hw:bat:design", L4("Ёмкость при заводе", "Ємність на заводі", "Design capacity", "Designkapazität"), (fmt(design, 1) + " " + unit) if design else ""),
+        hw_row("hw:bat:full", L4("Ёмкость сейчас", "Ємність зараз", "Current capacity", "Aktuelle Kapazität"), (fmt(full, 1) + " " + unit) if full else ""),
+        hw_row("hw:bat:wear", L4("Износ", "Знос", "Wear", "Verschleiß"), (fmt(wear_pct, 0) + "%") if wear_pct is not None else ""),
+        hw_row("hw:bat:cycles", L4("Циклов зарядки", "Циклів заряджання", "Charge cycles", "Ladezyklen"), rd(b + "/cycle_count").strip()),
+        hw_row("hw:bat:health", L4("Справность", "Справність", "Health", "Zustand"),
+               ("%s%% · %s" % (fmt(health_pct, 0), health_word(health_pct))) if health_pct is not None else ""),
+    ])]
+
+
+def display_groups():
+    out = []
+    try:
+        names = sorted(os.listdir(P("/sys/class/drm")))
+    except OSError:
+        return out
+    for n in names:
+        if not re.match(r"^card\d+-", n) or rd("/sys/class/drm/%s/status" % n).strip() != "connected":
+            continue
+        conn = n.split("-", 1)[1]
+        modes = rd("/sys/class/drm/%s/modes" % n).split()
+        mon = edid_name("/sys/class/drm/%s/edid" % n) or conn
+        k = "hw:disp:%s:" % n
+        out.append(grp("hw:disp:" + n, L4("Дисплей", "Дисплей", "Display", "Display") + " · " + conn, [
+            hw_row(k + "name", L4("Монитор", "Монітор", "Monitor", "Monitor"), mon),
+            hw_row(k + "mode", L4("Разрешение", "Роздільна здатність", "Resolution", "Auflösung"), modes[0] if modes else ""),
+            hw_row(k + "size", L4("Размер экрана", "Розмір екрана", "Screen size", "Bildschirmgröße"), edid_info("/sys/class/drm/%s/edid" % n)[0]),
+            hw_row(k + "maker", L4("Производитель (EDID)", "Виробник (EDID)", "Manufacturer (EDID)", "Hersteller (EDID)"), edid_info("/sys/class/drm/%s/edid" % n)[1]),
+        ]))
+    return out
+
+
+def audio_groups():
+    names = []
+    try:
+        with open(P("/proc/asound/cards"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if re.match(r"^\s*\d+ \[", line) and " - " in line:
+                    names.append(line.split(" - ", 1)[1].strip())
+    except OSError:
+        pass
+    if not names:
+        return []
+    return [grp("hw:audio", L4("Звук", "Звук", "Audio", "Audio"), [
+        hw_row("hw:audio:%d" % i, L4("Устройство", "Пристрій", "Device", "Gerät") + " %d" % (i + 1), name) for i, name in enumerate(names)])]
+
+
+def loadavg():
+    """Средняя нагрузка за 1, 5 и 15 минут (/proc/loadavg)."""
+    parts = rd("/proc/loadavg").split()
+    if len(parts) < 3:
+        return [None, None, None]
+    return [num(x, None) for x in parts[:3]]
+
+
+def cpu_turbo_state():
+    """Турбо-режим: Intel — intel_pstate/no_turbo (0 = включён), остальные — cpufreq/boost (1 = включён). None — не сообщает."""
+    v = rd("/sys/devices/system/cpu/intel_pstate/no_turbo").strip()
+    if v in ("0", "1"):
+        return v == "0"
+    v = rd("/sys/devices/system/cpu/cpufreq/boost").strip()
+    if v in ("0", "1"):
+        return v == "1"
+    return None
+
+
+def wireless_links():
+    """Связь Wi-Fi из /proc/net/wireless: {имя: (качество %, уровень dBm)}. Качество — link / 70, как считает драйвер iwlwifi."""
+    out = {}
+    try:
+        with open(P("/proc/net/wireless"), encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[2:]
+    except OSError:
+        return out
+    for line in lines:
+        name, sep, rest = line.partition(":")
+        v = rest.split()
+        if not sep or len(v) < 3:
+            continue
+        link, level = num(v[1].rstrip("."), None), num(v[2].rstrip("."), None)
+        if link is None or level is None:
+            continue
+        out[name.strip()] = (min(100.0, link * 100.0 / 70.0), level)
+    return out
+
+
+def disk_interface(name):
+    """Интерфейс диска: NVMe (PCIe), USB или SATA/SAS. Пусто, если по имени и пути не понять."""
+    if name.startswith("nvme"):
+        return "NVMe (PCIe)"
+    if "/usb" in os.path.realpath(P("/sys/block/" + name)):
+        return "USB"
+    if name.startswith(("sd", "hd")):
+        return "SATA / SAS"
+    return ""
+
+
+def disk_scheduler(name):
+    """Активный планировщик ввода-вывода — тот, что в скобках в /sys/block/<диск>/queue/scheduler, например [none]."""
+    m = re.search(r"\[([^\]]+)\]", rd("/sys/block/%s/queue/scheduler" % name))
+    return m.group(1) if m else ""
+
+
+def disk_partitions(name):
+    """Разделы диска: nvme0n1p1, nvme0n1p2… или sda1… — у каждого есть файл partition."""
+    try:
+        items = os.listdir(P("/sys/block/" + name))
+    except OSError:
+        return []
+    pat = re.compile(r"^%s(p?\d+)$" % re.escape(name))
+    return sorted(x for x in items if pat.match(x) and os.path.exists(P("/sys/block/%s/%s/partition" % (name, x))))
+
+
+def root_mount():
+    """Раздел, смонтированный в /: (устройство, файловая система), например ('/dev/nvme0n1p2', 'ext4'). Пусто — не видно."""
+    try:
+        with open(P("/proc/mounts"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                p = line.split()
+                if len(p) >= 3 and p[1] == "/":
+                    return p[0], p[2]
+    except OSError:
+        pass
+    return "", ""
+
+
+def disk_root_text(name):
+    """Системный раздел / на этом диске: «nvme0n1p2 · ext4». На других дисках — пусто."""
+    dev, fs = root_mount()
+    base = os.path.basename(dev)
+    return (base + " · " + fs) if dev and fs and re.match(r"^%s(p?\d+)$" % re.escape(name), base) else ""
+
+
+def edid_info(path):
+    """Размер экрана и производитель по EDID: (диагональ в дюймах, код производителя из трёх букв). Пусто, если EDID нет или испорчен."""
+    try:
+        with open(P(path), "rb") as f:
+            b = f.read(128)
+    except OSError:
+        return "", ""
+    if len(b) < 23 or b[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return "", ""
+    code = (b[8] << 8) | b[9]
+    maker = "".join(chr(((code >> s) & 0x1F) + 64) for s in (10, 5, 0))
+    if not all("A" <= ch <= "Z" for ch in maker):
+        maker = ""
+    w, h = b[21], b[22]
+    diag = (fmt(((w * w + h * h) ** 0.5) / 2.54, 1) + '"') if w and h else ""
+    return diag, maker
+
+
+def cpu_ids():
+    """Микрокод, семейство, модель и степпинг процессора — из первого блока /proc/cpuinfo."""
+    d = {}
+    try:
+        with open(P("/proc/cpuinfo"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                k, sep, v = line.partition(":")
+                if not sep:
+                    if d:
+                        break           # первый процессор кончился пустой строкой
+                    continue
+                d.setdefault(k.strip(), v.strip())
+    except OSError:
+        return {}
+    return {k: d[k] for k in ("microcode", "cpu family", "model", "stepping") if k in d}
+
+
+def nvidia_limits():
+    """NVIDIA: версия прошивки (VBIOS), диапазон лимита мощности, макс. частоты ядра и памяти. Пусто, если карты нет или она спит."""
+    if not shutil.which("nvidia-smi") or nvidia_asleep():
+        return {}
+    try:
+        out = subprocess.run(["nvidia-smi", "-i", "0", "--query-gpu=vbios_version,power.min_limit,power.default_limit,power.max_limit,clocks.max.gr,clocks.max.mem",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=8).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    f = [x.strip() for x in out[0].split(",")] if out else []
+    if len(f) < 6:
+        return {}
+    return {"vbios": f[0], "pmin": num(f[1], None), "pdef": num(f[2], None), "pmax": num(f[3], None),
+            "cgr": num(f[4], None), "cmem": num(f[5], None)}
+
+
+def system_groups():
+    """Система: ОС, ядро, рабочий стол и, если программа в песочнице, какая."""
+    rows = [
+        hw_row("hw:sys:os", L4("ОС", "ОС", "OS", "System"), os_name()),
+        hw_row("hw:sys:kernel", L4("Ядро Linux", "Ядро Linux", "Linux kernel", "Linux-Kernel"), rd("/proc/sys/kernel/osrelease").strip()),
+        hw_row("hw:sys:desktop", L4("Рабочий стол", "Робочий стіл", "Desktop", "Desktop"), desktop_name()),
+    ]
+    sb = sandbox_name()
+    if sb:
+        rows.append(hw_row("hw:sys:sandbox", L4("Песочница", "Пісочниця", "Sandbox", "Sandbox"), t("container") if sb == "container" else sb))
+    return [grp("hw:sys", L4("Система", "Система", "System", "System"), rows)]
+
+
+def battery_wear_health(full, design):
+    """Износ и справность батареи в процентах; (None, None), если данных нет.
+    Полная ёмкость бывает чуть выше паспортной: износа меньше нуля не бывает, справность — не больше 100 %."""
+    if not (design and full):
+        return None, None
+    health = min(100.0, full * 100.0 / design)
+    return max(0.0, 100.0 - health), health
+
+
+def health_word(pct):
+    """Слово о состоянии по проценту справности — для батареи и накопителя."""
+    if pct is None:
+        return ""
+    if pct >= 90:
+        return L4("отлично", "чудово", "excellent", "sehr gut")
+    if pct >= 80:
+        return L4("хорошо", "добре", "good", "gut")
+    if pct >= 60:
+        return L4("заметный износ", "помітний знос", "noticeable wear", "merklicher Verschleiß")
+    return L4("сильный износ, пора менять", "сильний знос, час міняти", "heavy wear, replacement advised", "starker Verschleiß, Austausch empfohlen")
+
+
+def disk_state_text(name):
+    """Состояние накопителя из sysfs (без root): контроллер NVMe — /sys/class/nvme/nvmeN/state, SATA/SCSI — device/state."""
+    m = re.match(r"^(nvme\d+)n\d+$", name)
+    st = rd("/sys/class/nvme/%s/state" % m.group(1)).strip() if m else rd("/sys/block/%s/device/state" % name).strip()
+    return {"live": L4("работает", "працює", "working", "läuft"), "running": L4("работает", "працює", "working", "läuft")}.get(st, st)
+
+
+def disk_trim_text(name):
+    """TRIM: поддерживается, если у устройства задан лимит discard — он нужен, чтобы SSD не деградировал со временем."""
+    raw = rd("/sys/block/%s/queue/discard_max_bytes" % name).strip()
+    if not raw:
+        return ""
+    if num(raw, 0) > 0:
+        return L4("поддерживается", "підтримується", "supported", "unterstützt")
+    return L4("не поддерживается", "не підтримується", "not supported", "nicht unterstützt")
+
+
+def disk_wcache_text(name):
+    """Кэш записи накопителя: включён (write back) или выключен (write through)."""
+    v = rd("/sys/block/%s/queue/write_cache" % name).strip()
+    return {"write back": L4("включён", "увімкнено", "on", "an"), "write through": L4("выключен", "вимкнено", "off", "aus")}.get(v, v)
+
+
+SMART_CACHE = {}          # сведения SMART, прочитанные с правами администратора: {имя диска: разбор}
+
+
+def smartctl_path():
+    """Путь к smartctl: в PATH или в /usr/sbin (там он обычно и лежит). Нет — None."""
+    return shutil.which("smartctl", path=os.environ.get("PATH", "") + os.pathsep + "/usr/sbin" + os.pathsep + "/sbin")
+
+
+def smart_facts(name):
+    """SMART диска: из кэша после чтения с правами, иначе smartctl без прав — обычно {'denied': True}."""
+    if name in SMART_CACHE:
+        return SMART_CACHE[name]
+    sc = smartctl_path()
+    if not sc:
+        return {"denied": True}
+    try:
+        r = subprocess.run([sc, "-a", "-j", "/dev/" + name], capture_output=True, text=True, timeout=10)
+        data = json.loads(r.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"denied": True}
+    return smart_from_json(data)
+
+
+def smart_from_json(data):
+    """Разбор JSON smartctl: справность %, часы работы, записано, статус. Данных SMART нет — {'denied': True}."""
+    passed = (data.get("smart_status") or {}).get("passed")
+    log = data.get("nvme_smart_health_information_log")
+    if log:
+        used = num(log.get("percentage_used"), None)
+        units = num(log.get("data_units_written"), None)
+        return {"health": (100 - used) if used is not None else None,
+                "hours": num(log.get("power_on_hours"), None),
+                "written_tb": (units * 512000 / 1e12) if units is not None else None,
+                "passed": passed}
+    ata = (data.get("ata_smart_attributes") or {}).get("table") or []
+    if ata:
+        wear = next((num(a.get("value"), None) for a in ata
+                     if a.get("name") in ("Media_Wearout_Indicator", "Wear_Leveling_Count", "Percent_Lifetime_Remain", "SSD_Life_Left")), None)
+        hours = next((num((a.get("raw") or {}).get("string"), None) for a in ata if a.get("name") == "Power_On_Hours"), None)
+        return {"health": wear, "hours": hours, "written_tb": None, "passed": passed}
+    return {"denied": True}
+
+
+def smart_parse_output(out):
+    """Вывод --smart-read: {имя диска: сведения SMART}. Кусок, который не JSON, пропускается."""
+    res = {}
+    for m in re.finditer(r"=== DISK (\S+) ===\n(.*?)(?=\n=== DISK |\Z)", out, re.S):
+        try:
+            data = json.loads(m.group(2).strip())
+        except ValueError:
+            continue
+        res[m.group(1)] = smart_from_json(data)
+    return res
+
+
+def smart_summary_text(cache):
+    """Строки карточки SMART: по каждому диску — справность, часы, записано, статус."""
+    lines = []
+    for name in sorted(cache):
+        info = cache[name]
+        if info.get("denied"):
+            lines.append("%s · %s" % (name, L4("SMART не отдаёт данных", "SMART не віддає даних", "SMART gives no data", "SMART liefert keine Daten")))
+            continue
+        parts = []
+        if info.get("health") is not None:
+            parts.append("%s%% · %s" % (fmt(info["health"], 0), health_word(info["health"])))
+        if info.get("hours") is not None:
+            parts.append("%d %s" % (info["hours"], L4("ч работы", "год роботи", "h running", "Betriebsstunden")))
+        if info.get("written_tb") is not None:
+            parts.append("%s TB %s" % (fmt(info["written_tb"], 1), L4("записано", "записано", "written", "geschrieben")))
+        if info.get("passed") is not None:
+            parts.append(L4("статус в норме", "статус у нормі", "status passed", "Status bestanden") if info["passed"]
+                         else L4("есть предупреждение", "є попередження", "warning", "Warnung"))
+        lines.append(name + " · " + " · ".join(parts))
+    return "\n".join(lines)
+
+
+def smart_rows(k, name):
+    """Строки SMART для накопителя: справность, часы, записано, статус. Если smartctl нет или нет прав — подсказка, что сделать."""
+    if not smartctl_path():
+        return [hw_row(k + "smart", "SMART", L4("не установлен, нужен пакет: ", "не встановлено, потрібен пакет: ", "not installed, package needed: ", "nicht installiert, Paket nötig: ") + pkg_cmd("smartmontools"))]
+    info = smart_facts(name)
+    if info.get("denied") and name in SMART_CACHE:
+        return [hw_row(k + "smart", "SMART", L4("SMART не отдаёт данных", "SMART не віддає даних", "SMART gives no data", "SMART liefert keine Daten"))]
+    if info.get("denied"):
+        return [hw_row(k + "smart", "SMART", L4("нужны права администратора: sudo smartctl -a /dev/", "потрібні права адміністратора: sudo smartctl -a /dev/",
+                                                "needs admin rights: sudo smartctl -a /dev/", "Administratorrechte nötig: sudo smartctl -a /dev/") + name)]
+    rows = []
+    h = info.get("health")
+    rows.append(hw_row(k + "health", L4("Справность (SMART)", "Справність (SMART)", "Health (SMART)", "Zustand (SMART)"),
+                       ("%s%% · %s" % (fmt(h, 0), health_word(h))) if h is not None else ""))
+    if info.get("hours") is not None:
+        rows.append(hw_row(k + "hours", L4("Часов работы", "Годин роботи", "Power-on hours", "Betriebsstunden"), "%d" % info["hours"]))
+    if info.get("written_tb") is not None:
+        rows.append(hw_row(k + "written", L4("Записано всего", "Записано всього", "Total written", "Gesamt geschrieben"), "%s TB" % fmt(info["written_tb"], 1)))
+    if info.get("passed") is not None:
+        rows.append(hw_row(k + "smartok", L4("Статус SMART", "Статус SMART", "SMART status", "SMART-Status"),
+                           L4("в норме", "у нормі", "passed", "bestanden") if info["passed"] else L4("есть предупреждение", "є попередження", "warning", "Warnung")))
+    return rows
+
+
+def hw_groups():
+    """Сведения о железе для окна «Все датчики»: по устройствам, текстом. Читается один раз в фоне — железо не меняется."""
+    out = []
+    for part in (board_groups, cpu_groups, mem_groups, gpu_groups, disk_groups, net_groups, battery_groups, display_groups, audio_groups, system_groups):
+        try:
+            out += part()
+        except Exception as e:      # один блок не должен прятать остальные
+            print("hardware:", part.__name__, e, file=sys.stderr)
+    return out
+
+
+def srow(key, label_text, value, kind, note=None):
+    """Одна строка датчика: ключ, подпись, значение (None — данных нет), вид значения и пояснение вместо значения."""
+    return {"key": key, "label": label_text, "value": value, "kind": kind, "note": note}
+
+
+def hwmon_chips():
+    """Все чипы hwmon: [(имя чипа, папка)] — например (coretemp, …/hwmon3) или (nvme, …/hwmon1)."""
+    base = "/sys/class/hwmon"
+    try:
+        names = sorted(os.listdir(P(base)))
+    except OSError:
+        return []
+    return [(rd("%s/%s/name" % (base, h)) or h, "%s/%s" % (base, h)) for h in names]
+
+
+def hwmon_readings(d):
+    """Показания одного чипа: [{key, label, value, kind}] — значения уже в своих единицах (°C, об/мин, В, Вт, МГц)."""
+    try:
+        files = sorted(os.listdir(P(d)))
+    except OSError:
+        return []
+    out = []
+    for prefix, rx, div, kind in HWMON_SPEC:
+        done = set()
+        for f in files:
+            m = re.match("^" + rx + "$", f)
+            if not m or m.group(1) in done:
+                continue
+            v = num(rd(d + "/" + f), None)
+            if v is None:
+                continue
+            v = v / div
+            if kind == "temp" and not -60 <= v <= 150:      # явный мусор от датчика — не показываем
+                continue
+            n = m.group(1)
+            done.add(n)
+            label_text = rd("%s/%s%s_label" % (d, prefix, n)) or ("%s%s" % (prefix, n))
+            out.append({"key": "hw:%s:%s%s" % (os.path.basename(d), prefix, n), "label": label_text, "value": v, "kind": kind})
+    return out
+
+
+def thermal_zones():
+    """Зоны температуры ACPI (/sys/class/thermal): [{key, label, value, kind}]."""
+    base = "/sys/class/thermal"
+    try:
+        names = sorted(os.listdir(P(base)))
+    except OSError:
+        return []
+    out = []
+    for z in names:
+        if not re.match(r"^thermal_zone\d+$", z):
+            continue
+        v = num(rd("%s/%s/temp" % (base, z)), None)
+        if v is None or v <= 0:
+            continue
+        out.append({"key": "zone:" + z, "label": rd("%s/%s/type" % (base, z)) or z, "value": v / 1000.0, "kind": "temp"})
+    return out
+
+
+def cpu_temp():
+    """Температура процессора (°C): пакет (Package id 0, Tctl, Tdie) из coretemp/k10temp, иначе зона x86_pkg_temp. None — датчика нет."""
+    for name, d in hwmon_chips():
+        if name not in CPU_CHIPS:
+            continue
+        temps = [r for r in hwmon_readings(d) if r["kind"] == "temp"]
+        for r in temps:
+            if re.search(r"package|tctl|tdie|cpu", r["label"], re.I):
+                return r["value"]
+        if temps:
+            return temps[0]["value"]
+    for z in thermal_zones():
+        if re.search(r"x86_pkg|cpu", z["label"], re.I):
+            return z["value"]
+    return None
+
+
+def cpu_mhz_map():
+    """Текущая частота каждого процессора (МГц) по его номеру: {0: 3000.0, 1: 2100.0…}. Без cpufreq — пусто."""
+    out = {}
+    try:
+        for c in sorted(os.listdir(P("/sys/devices/system/cpu"))):
+            m = re.match(r"^cpu(\d+)$", c)
+            if m:
+                f = num(rd("/sys/devices/system/cpu/%s/cpufreq/scaling_cur_freq" % c), 0)
+                if f > 0:
+                    out[int(m.group(1))] = f / 1000.0
+    except OSError:
+        pass
+    return out
+
+
+def cpu_mhz_list():
+    """Текущие частоты всех процессоров (МГц): cpufreq, а если его нет — /proc/cpuinfo (там тоже текущая частота)."""
+    vals = []
+    try:
+        for c in sorted(os.listdir(P("/sys/devices/system/cpu"))):
+            if re.match(r"^cpu\d+$", c):
+                f = num(rd("/sys/devices/system/cpu/%s/cpufreq/scaling_cur_freq" % c), 0)
+                if f > 0:
+                    vals.append(f / 1000.0)
+    except OSError:
+        pass
+    if vals:
+        return vals
+    try:
+        with open(P("/proc/cpuinfo"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("cpu MHz"):
+                    v = num(line.partition(":")[2], 0)
+                    if v > 0:
+                        vals.append(v)
+    except OSError:
+        pass
+    return vals
+
+
+def rapl_domains():
+    """Счётчики энергии процессора (RAPL): [(папка, имя)]. На новых ядрах файл energy_uj читает только root."""
+    base = "/sys/class/powercap"
+    try:
+        names = sorted(os.listdir(P(base)))
+    except OSError:
+        return []
+    return [("%s/%s" % (base, z), rd("%s/%s/name" % (base, z)) or z) for z in names
+            if z.startswith("intel-rapl") and os.path.exists(P("%s/%s/energy_uj" % (base, z)))]
+
+
+def battery_info(d):
+    """Батарея: заряд %, мощность Вт, напряжение В, здоровье % (полная ёмкость к паспортной)."""
+    out = {}
+    if not d:
+        return out
+    cap = num(rd(d + "/capacity"), None)
+    if cap is not None:
+        out["charge"] = cap
+    pw = num(rd(d + "/power_now"), 0)
+    if pw <= 0:
+        pw = num(rd(d + "/current_now"), 0) * num(rd(d + "/voltage_now"), 0) / 1e6
+    if pw > 0:
+        out["watt"] = pw / 1e6
+    volt = num(rd(d + "/voltage_now"), 0)
+    if volt > 0:
+        out["volt"] = volt / 1e6
+    # полная и паспортная ёмкость берутся одной парой: энергия (µWh) или заряд (µAh)
+    for full_f, design_f in (("energy_full", "energy_full_design"), ("charge_full", "charge_full_design")):
+        full, design = num(rd(d + "/" + full_f), 0), num(rd(d + "/" + design_f), 0)
+        if full > 0 and design > 0:
+            out["health"] = min(100.0, full * 100.0 / design)   # полная ёмкость бывает чуть выше паспортной: справность не больше 100 %
+            break
+    return out
+
+
+def sandbox_name():
+    """Flatpak, Snap или контейнер: внутри них программа видит не всё, что есть у компьютера."""
+    if os.environ.get("SNAP"):
+        return "Snap"
+    if os.path.exists(P("/.flatpak-info")):
+        return "Flatpak"
+    if os.path.exists(P("/run/.containerenv")) or os.path.exists(P("/.dockerenv")):
+        return "container"
+    return None
+
+
+_SHORT_CPU = []
+
+
+def short_cpu():
+    if not _SHORT_CPU:
+        _SHORT_CPU.append(cpu_name().split(" · ")[0])
+    return _SHORT_CPU[0]
+
+
+def fmt_value(v, kind, note=None):
+    """Значение датчика с единицами в языке программы."""
+    if v is None:
+        return note or "—"
+    if kind == "temp":
+        return fmt(v, 1) + " °C"
+    if kind == "pct":
+        return fmt(v, 0) + "%"
+    if kind == "rpm":
+        return fmt(v, 0) + " " + unit_sym("rpm")
+    if kind == "volt":
+        return fmt(v, 3) + " " + unit_sym("V")
+    if kind == "watt":
+        return fmt(v, 1) + " " + unit_sym("W")
+    if kind == "mhz":
+        return fmt(v, 0) + " " + unit_sym("MHz")
+    if kind == "bytes":
+        return human(v)
+    if kind == "rate":
+        return speed(v)
+    if kind == "dbm":
+        return fmt(v, 0) + " dBm"
+    if kind == "count":
+        return str(int(v))
+    if kind == "load":
+        return fmt(v, 2)
+    return fmt(v, 1)
+
+
+def heat_class(v, kind):
+    """Цвет температуры: жёлтым от 85 °C, красным от 95 °C (классы libadwaita)."""
+    if kind != "temp" or v is None:
+        return None
+    if v >= 95:
+        return "error"
+    if v >= 85:
+        return "warning"
+    return None
+
+
+class SensorReader:
+    """Все датчики по группам устройств, как в HWiNFO. Скорости, мощность и занятость — по разнице двух замеров."""
+
+    def __init__(self):
+        self.prev_t = None
+        self.hw = []             # сведения о железе: появятся, когда фоновый поток их соберёт
+        self.hw_started = False
+        self.prev_rapl = {}
+        self.prev_net = {}
+        self.prev_disk = {}
+
+    def _hw_fetch(self):
+        self.hw = hw_groups()
+
+    def read(self, s):
+        now = time.time()
+        dt = now - self.prev_t if self.prev_t and now - self.prev_t < 10 else 0.0
+        self.prev_t = now
+        if not self.hw_started:          # сведения о железе читаем в фоне: nvidia-smi может задуматься
+            self.hw_started = True
+            threading.Thread(target=self._hw_fetch, daemon=True).start()
+        mhz = cpu_mhz_list()
+        cpu = [
+            srow("cpu:load", t("load"), s.get("cpu"), "pct"),
+            srow("cpu:freq_avg", t("s_freq_avg"), (sum(mhz) / len(mhz)) if mhz else None, "mhz"),
+            srow("cpu:freq_max", t("s_freq_max"), max(mhz) if mhz else None, "mhz"),
+        ]
+        # каждое ядро отдельно: загрузка и текущая частота (номера — как в системе)
+        loads = dict(zip(s.get("core_ids") or [], s.get("cores") or []))
+        fmap = cpu_mhz_map()
+        for cid in sorted(set(loads) | set(fmap)):
+            cpu.append(srow("cpu:core%d:load" % cid, t("s_core_load") % cid, loads.get(cid), "pct"))
+            cpu.append(srow("cpu:core%d:freq" % cid, t("s_core_freq") % cid, fmap.get(cid), "mhz"))
+        groups_hw = {"cpu": [], "gpu": [], "disk": [], "net": []}
+        boards = []
+        for name, d in hwmon_chips():
+            rows = hwmon_readings(d)
+            if not rows:
+                continue
+            if name in CPU_CHIPS:
+                groups_hw["cpu"] += rows
+            elif name in GPU_CHIPS:
+                groups_hw["gpu"] += rows
+            elif name in DISK_CHIPS:
+                groups_hw["disk"] += rows
+            elif NET_CHIP_RE.match(name):
+                groups_hw["net"] += rows
+            else:
+                boards.append(("%s · %s" % (t("g_board"), name), rows))
+        if not any(r["kind"] == "temp" for r in groups_hw["cpu"]):
+            cpu.append(srow("cpu:temp", t("s_cpu_temp"), None, "temp", t("s_nodata")))
+        gov = rd("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").strip()
+        epp = rd("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference").strip()
+        turbo = cpu_turbo_state()
+        cpu += [
+            srow("cpu:gov", t("s_gov"), None, "info", gov or "—"),
+            srow("cpu:epp", L4("Энергопрофиль (EPP)", "Енергопрофіль (EPP)", "Energy profile (EPP)", "Energieprofil (EPP)"), None, "info", epp or "—"),
+            srow("cpu:turbo", L4("Турбо-режим", "Турбо-режим", "Turbo boost", "Turbo-Modus"), None, "info",
+                 "—" if turbo is None else (t("on") if turbo else t("off"))),
+        ]
+        cpu += groups_hw["cpu"]
+        for path, name in rapl_domains():
+            key = "rapl:" + os.path.basename(path)
+            e = num(rd(path + "/energy_uj"), None)
+            if e is None:
+                cpu.append(srow(key, t("s_rapl") + " · " + name, None, "watt", t("s_need_root")))
+                continue
+            prev = self.prev_rapl.get(path)
+            self.prev_rapl[path] = (e, now)
+            w = None
+            if prev and now > prev[1] and e >= prev[0]:
+                w = (e - prev[0]) / 1e6 / (now - prev[1])
+            cpu.append(srow(key, t("s_rapl") + " · " + name, w, "watt", t("s_nodata")))
+
+        m = meminfo()
+        tot = m.get("MemTotal", 0)
+        av = m.get("MemAvailable", m.get("MemFree", 0))
+        mem = [
+            srow("mem:load", t("load"), s.get("ram_pct"), "pct"),
+            srow("mem:total", t("s_mem_total"), tot or None, "bytes"),
+            srow("mem:used", t("used"), (tot - av) if tot else None, "bytes"),
+            srow("mem:free", t("free"), m.get("MemFree") or None, "bytes"),
+            srow("mem:avail", t("s_mem_avail"), av if tot else None, "bytes"),
+            srow("mem:cached", t("s_mem_cached"), m.get("Cached") or None, "bytes"),
+            srow("mem:buffers", t("s_mem_buffers"), m.get("Buffers") or None, "bytes"),
+            srow("mem:shared", t("s_mem_shared"), m.get("Shmem") or None, "bytes"),
+            srow("mem:swap_total", t("s_swap_total"), m.get("SwapTotal") or None, "bytes"),
+            srow("mem:swap", t("swap"), s.get("swap_used"), "bytes"),
+        ]
+
+        gk = s.get("gpu_kind")
+        gpu = []
+        if gk == "nvidia":
+            gpu += [
+                srow("gpu:temp", t("temp"), s.get("gpu_temp"), "temp"),
+                srow("gpu:load", t("load"), s.get("gpu_util"), "pct"),
+                srow("gpu:clock", t("freq"), s.get("gpu_clock"), "mhz"),
+                srow("gpu:vram", t("vram"), s.get("gpu_vram"), "bytes"),
+                srow("gpu:power", t("power"), s.get("gpu_power"), "watt"),
+                srow("gpu:fan", t("fan"), s.get("gpu_fan"), "pct"),
+            ]
+        elif gk == "amd":
+            gpu += [
+                srow("gpu:load", t("load"), s.get("gpu_util"), "pct"),
+                srow("gpu:vram", t("vram"), s.get("gpu_vram"), "bytes"),
+            ]
+        gpu += groups_hw["gpu"]
+        if not gpu:
+            gpu.append(srow("gpu:none", t("g_gpu"), None, "pct", t("gpu_sleep") if gk == "sleep" else t("no_gpu_data")))
+
+        try:
+            whole = [n for n in sorted(os.listdir(P("/sys/block"))) if not re.match(r"^(loop|ram|zram|sr|dm-|md|fd)", n)]
+        except OSError:
+            whole = []
+        stats = {}
+        try:
+            with open(P("/proc/diskstats"), encoding="utf-8") as f:
+                for line in f:
+                    v = line.split()
+                    if len(v) > 12 and v[2] in whole:
+                        stats[v[2]] = (int(v[5]), int(v[9]), int(v[12]))      # сектора чтения, сектора записи, мс занятости
+        except (OSError, ValueError):
+            pass
+        disks = list(groups_hw["disk"])
+        for name in whole:
+            if name not in stats:
+                continue
+            cur = stats[name]
+            prev = self.prev_disk.get(name)
+            rr = ww = busy = None
+            if prev and dt > 0:
+                rr = max(0, cur[0] - prev[0]) * 512.0 / dt
+                ww = max(0, cur[1] - prev[1]) * 512.0 / dt
+                busy = min(100.0, max(0, cur[2] - prev[2]) / (dt * 1000.0) * 100.0)
+            self.prev_disk[name] = cur
+            disks += [srow("io:%s:r" % name, "%s · %s" % (t("read"), name), rr, "rate"),
+                      srow("io:%s:w" % name, "%s · %s" % (t("write"), name), ww, "rate"),
+                      srow("io:%s:b" % name, "%s · %s" % (t("s_busy"), name), busy, "pct")]
+
+        net_now = {}
+        try:
+            with open(P("/proc/net/dev"), encoding="utf-8") as f:
+                for line in f.readlines()[2:]:
+                    name, _, rest = line.strip().partition(":")
+                    name = name.strip()
+                    if not name or name == "lo" or not os.path.isdir(P("/sys/class/net/%s/device" % name)):
+                        continue            # виртуальные (мосты, Docker, VPN): их трафик уже считан на физическом адаптере
+                    v = rest.split()
+                    if len(v) >= 9:
+                        net_now[name] = (int(v[0]), int(v[8]))
+        except (OSError, ValueError):
+            pass
+        net = list(groups_hw["net"])
+        links = wireless_links()
+        for name in sorted(net_now):
+            rx, tx = net_now[name]
+            prev = self.prev_net.get(name)
+            down = max(0, rx - prev[0]) / dt if prev and dt > 0 else None
+            up = max(0, tx - prev[1]) / dt if prev and dt > 0 else None
+            st = rd("/sys/class/net/%s/operstate" % name).strip()
+            net += [srow("net:%s:down" % name, "%s · %s" % (t("down"), name), down, "rate"),
+                    srow("net:%s:up" % name, "%s · %s" % (t("up"), name), up, "rate"),
+                    srow("net:%s:state" % name, "%s · %s" % (L4("Связь", "Зв'язок", "Link", "Verbindung"), name), None, "info",
+                         L4("подключено", "підключено", "connected", "verbunden") if st == "up" else (st or "—"))]
+            if name in links:
+                q, lv = links[name]
+                net += [srow("net:%s:quality" % name, "%s · %s" % (L4("Качество сигнала", "Якість сигналу", "Signal quality", "Signalqualität"), name), q, "pct"),
+                        srow("net:%s:signal" % name, "%s · %s" % (L4("Уровень сигнала", "Рівень сигналу", "Signal level", "Signalpegel"), name), lv, "dbm")]
+        self.prev_net = net_now
+
+        b = battery_dir()
+        bi = battery_info(b)
+        bat = []
+        if b:
+            bat = [srow("bat:charge", t("s_bat_charge"), bi.get("charge"), "pct"),
+                   srow("bat:power", t("s_bat_power"), bi.get("watt"), "watt"),
+                   srow("bat:volt", t("s_bat_volt"), bi.get("volt"), "volt"),
+                   srow("bat:health", t("s_bat_health"), bi.get("health"), "pct")]
+            if bi.get("health") is not None:
+                bat.append(srow("bat:state", L4("Состояние батареи", "Стан батареї", "Battery condition", "Akkuzustand"), None, "info",
+                                "%s%% · %s" % (fmt(bi["health"], 0), health_word(bi["health"]))))
+
+        l1, l5, l15 = loadavg()
+        sysrows = [srow("sys:load1", L4("Нагрузка, 1 мин", "Навантаження, 1 хв", "Load, 1 min", "Last, 1 Min."), l1, "load"),
+                   srow("sys:load5", L4("Нагрузка, 5 мин", "Навантаження, 5 хв", "Load, 5 min", "Last, 5 Min."), l5, "load"),
+                   srow("sys:load15", L4("Нагрузка, 15 мин", "Навантаження, 15 хв", "Load, 15 min", "Last, 15 Min."), l15, "load"),
+                   srow("sys:procs", L4("Процессов", "Процесів", "Processes", "Prozesse"), s.get("procs"), "count"),
+                   srow("sys:uptime", L4("Работает с загрузки", "Працює з завантаження", "Uptime", "Laufzeit"), None, "info", uptime_text())]
+        groups = [{"key": "cpu", "title": t("g_cpu") + (" · " + short_cpu() if short_cpu() else ""), "rows": cpu},
+                  {"key": "gpu", "title": t("g_gpu") + ((" · " + s["gpu_name"]) if s.get("gpu_name") else ""), "rows": gpu},
+                  {"key": "sys", "title": L4("Система", "Система", "System", "System"), "rows": sysrows},
+                  {"key": "mem", "title": t("g_mem"), "rows": mem}]
+        if disks:
+            groups.append({"key": "disk", "title": t("g_disk"), "rows": disks})
+        if net:
+            groups.append({"key": "net", "title": t("g_net"), "rows": net})
+        if bat:
+            groups.append({"key": "bat", "title": t("g_bat"), "rows": bat})
+        for title, rows in boards:
+            groups.append({"key": "board:" + title, "title": title, "rows": rows})
+        zones = thermal_zones()
+        if zones:
+            groups.append({"key": "zones", "title": t("g_zones"), "rows": [dict(z, note=None) for z in zones]})
+        return groups + list(self.hw)
 
 
 # ------------------------------------------------------------------ окно (GTK 4)
@@ -1516,10 +2693,147 @@ def run_gui(shots_dir=None):
                 if bh >= 0.5:
                     snap.append_color(self.fg, Graphene.Rect().init(i * bw, h - bh, max(1.0, bw - 1), bh))
 
+    def clear(w):
+        child = w.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            w.remove(child)
+            child = nxt
+
+    def heat_set(w, cls):
+        w.remove_css_class("go-warn")
+        w.remove_css_class("go-bad")
+        if cls:
+            w.add_css_class(cls)
+
+    class SensorWindow:
+        """Окно «Все датчики» (как HWiNFO): группы по устройствам; в строке — сейчас, минимум, максимум и среднее."""
+
+        def __init__(self, main):
+            self.main = main
+            self.stats = {}
+            self.layout = None
+            self.cells = {}
+            self.win = Gtk.Window(title=t("sens_title"))
+            self.win.set_transient_for(main.win)
+            self.win.set_default_size(860, 860)
+            hb = Gtk.HeaderBar()
+            hb.pack_end(button(t("sens_reset"), self.reset))
+            self.win.set_titlebar(hb)
+            # закрытие только прячет окно: счётчики мин./макс. при следующем открытии начинаются заново
+            self.win.connect("close-request", lambda *_: (self.win.set_visible(False), True)[1])
+            sc = Gtk.ScrolledWindow()
+            sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sc.set_vexpand(True)
+            outer = box(Gtk.Orientation.VERTICAL, 10)
+            outer.set_margin_top(12)
+            outer.set_margin_bottom(12)
+            outer.set_margin_start(16)
+            outer.set_margin_end(16)
+            self.grid = Gtk.Grid(column_spacing=18, row_spacing=3)
+            self.grid.set_margin_top(12)
+            self.grid.set_margin_bottom(12)
+            self.grid.set_margin_start(16)
+            self.grid.set_margin_end(16)
+            card_box = box(Gtk.Orientation.VERTICAL, 0, "go-card")
+            card_box.append(self.grid)
+            outer.append(card_box)
+            self.foot = label(t("sens_foot"), "go-dim", "go-small", wrap=True)
+            outer.append(self.foot)
+            sc.set_child(outer)
+            self.win.set_child(sc)
+
+        def open(self):
+            self.stats = {}
+            self.layout = None
+            sb = sandbox_name()
+            text = t("sens_foot")
+            if sb:
+                text += "\n" + t("sandbox_d", t("container") if sb == "container" else sb)
+            self.foot.set_label(text)
+            self.win.present()
+
+        def reset(self):
+            self.stats = {}
+
+        def build(self, groups):
+            clear(self.grid)
+            self.cells = {}
+            r = 0
+            heads = ("sens_col_name", "sens_col_now", "sens_col_min", "sens_col_max", "sens_col_avg")
+            for c, k in enumerate(heads):
+                self.grid.attach(label(t(k), "go-dim", "go-small", wrap=False, xalign=0.0 if c == 0 else 1.0), c, r, 1, 1)
+            r += 1
+            for g in groups:
+                head = label(g["title"], "go-head", wrap=False)
+                head.set_margin_top(14 if r > 1 else 0)
+                self.grid.attach(head, 0, r, 5, 1)
+                r += 1
+                for x in g["rows"]:
+                    name_l = label(x["label"], wrap=False)
+                    name_l.set_ellipsize(Pango.EllipsizeMode.END)
+                    name_l.set_hexpand(True)
+                    if x["kind"] == "info":          # сведения о железе: значение текстом на всю ширину
+                        val_l = label("—", wrap=False, xalign=0.0)
+                        val_l.set_ellipsize(Pango.EllipsizeMode.END)
+                        val_l.set_hexpand(True)
+                        self.grid.attach(name_l, 0, r, 1, 1)
+                        self.grid.attach(val_l, 1, r, 4, 1)
+                        self.cells[x["key"]] = (name_l, val_l, None, None, None)
+                        r += 1
+                        continue
+                    cells = [name_l]
+                    for _ in range(4):
+                        cl = label("—", wrap=False, xalign=1.0)
+                        cl.set_width_chars(11)
+                        cells.append(cl)
+                    for c, w in enumerate(cells):
+                        self.grid.attach(w, c, r, 1, 1)
+                    self.cells[x["key"]] = tuple(cells)
+                    r += 1
+
+        def update(self, groups):
+            sig = [(g["key"], tuple(x["key"] for x in g["rows"])) for g in groups]
+            if sig != self.layout:
+                self.build(groups)
+                self.layout = sig
+            heat = {"error": "go-bad", "warning": "go-warn"}
+            for g in groups:
+                for x in g["rows"]:
+                    key, kind, v = x["key"], x["kind"], x["value"]
+                    if v is not None:
+                        st = self.stats.get(key)
+                        if st is None:
+                            st = self.stats[key] = [v, v, 0.0, 0]
+                        st[0] = min(st[0], v)
+                        st[1] = max(st[1], v)
+                        st[2] += v
+                        st[3] += 1
+                    cells = self.cells.get(key)
+                    if cells is None:
+                        continue
+                    if kind == "info":
+                        cells[1].set_label(x.get("note") or "—")
+                        continue
+                    name_l, now_l, min_l, max_l, avg_l = cells
+                    now_l.set_label(fmt_value(v, kind, x.get("note")))
+                    heat_set(now_l, heat.get(heat_class(v, kind)))
+                    st = self.stats.get(key)
+                    if st:
+                        min_l.set_label(fmt_value(st[0], kind))
+                        max_l.set_label(fmt_value(st[1], kind))
+                        avg_l.set_label(fmt_value(st[2] / st[3], kind))
+                        heat_set(max_l, heat.get(heat_class(st[1], kind)))
+                    else:
+                        for cl in (min_l, max_l, avg_l):
+                            cl.set_label("—")
+
     class Window:
         def __init__(self, app):
             self.app = app
             self.sm = Sampler()
+            self.sr = SensorReader()
+            self.sensor_win = None
             self.kv = {}
             self.busy = False
             self.action_buttons = []
@@ -1732,6 +3046,9 @@ def run_gui(shots_dir=None):
             row.append(self.log_btn)
             row.append(self.log_info)
             pg.append(row)
+            sens = card(t("sens_title"), t("sens_open_d"))
+            sens.append(button(t("sens_open"), self.open_sensors, "suggested-action"))
+            pg.append(sens)
 
             def metric_card(key, title, hist):
                 c = card()
@@ -1813,6 +3130,9 @@ def run_gui(shots_dir=None):
         # ---------- «Система»: подкачка для работы и для игр, с откатом; на Steam Deck — с оговоркой про SteamOS
         def page_system(self):
             pg = box(Gtk.Orientation.VERTICAL, 10)
+            sb_name = sandbox_name()
+            if sb_name:
+                pg.append(card(t("sandbox_t"), t("sandbox_d", t("container") if sb_name == "container" else sb_name)))
             hc = card(t("sf_t"), t("sf_d"))
             self.sf_box = box(Gtk.Orientation.VERTICAL, 4)
             hc.append(self.sf_box)
@@ -1837,9 +3157,75 @@ def run_gui(shots_dir=None):
             cl = card(t("cl_t"), t("cl_d"))
             cl.append(button(t("cl_btn"), self.open_cleanup, "suggested-action"))
             pg.append(cl)
+            pg.append(self.smart_card())
             if dm:
                 pg.append(card(t("sys_deck_t"), t("sys_deck_d")))
             return pg
+
+        def smart_card(self):
+            c = card(L4("Здоровье дисков (SMART)", "Здоров'я дисків (SMART)", "Disk health (SMART)", "Festplattenzustand (SMART)"),
+                     L4("Только чтение: на диске ничего не меняется. Чтение SMART спрашивает пароль администратора.",
+                        "Лише читання: на диску нічого не змінюється. Читання SMART питає пароль адміністратора.",
+                        "Read-only: nothing on the disk is changed. Reading SMART asks for the administrator password.",
+                        "Nur Lesezugriff: auf dem Datenträger wird nichts geändert. Das Lesen von SMART fragt nach dem Administratorpasswort."))
+            self.smart_text = label("", "go-dim", wrap=True)
+            c.append(self.smart_text)
+            row = box(Gtk.Orientation.HORIZONTAL, 8)
+            self.smart_install_btn = button(L4("Установить smartmontools", "Встановити smartmontools", "Install smartmontools", "smartmontools installieren"),
+                                            self.do_smart_install, "suggested-action")
+            self.smart_read_btn = button(L4("Прочитать SMART", "Прочитати SMART", "Read SMART", "SMART lesen"), self.do_smart_read, "suggested-action")
+            self.action_buttons += [self.smart_install_btn, self.smart_read_btn]
+            row.append(self.smart_install_btn)
+            row.append(self.smart_read_btn)
+            c.append(row)
+            self.smart_refresh_card()
+            return c
+
+        def smart_refresh_card(self):
+            has = smartctl_path() is not None
+            self.smart_install_btn.set_visible(not has)
+            self.smart_read_btn.set_visible(has)
+            if SMART_CACHE:
+                self.smart_text.set_label(smart_summary_text(SMART_CACHE))
+            elif has:
+                self.smart_text.set_label(L4("Нажми «Прочитать SMART», понадобится пароль администратора.",
+                                             "Натисни «Прочитати SMART», знадобиться пароль адміністратора.",
+                                             "Press «Read SMART»; the administrator password is needed.",
+                                             "Drücke „SMART lesen“; das Administratorpasswort wird gebraucht."))
+            else:
+                self.smart_text.set_label(L4("smartmontools не установлен. Нажми «Установить smartmontools», понадобится пароль администратора.",
+                                             "smartmontools не встановлено. Натисни «Встановити smartmontools», знадобиться пароль адміністратора.",
+                                             "smartmontools is not installed. Press «Install smartmontools»; the administrator password is needed.",
+                                             "smartmontools ist nicht installiert. Drücke „smartmontools installieren“; das Administratorpasswort wird gebraucht."))
+
+        def do_smart_install(self):
+            self.run_action(["--smart-install"], root=True)
+
+        def do_smart_read(self):
+            if self.busy:
+                return
+            self.smart_read_btn.set_sensitive(False)
+            self.smart_text.set_label(L4("Читаю SMART…", "Читаю SMART…", "Reading SMART…", "SMART wird gelesen…"))
+
+            def work():
+                code, out = run_engine(["--smart-read"], root=True)
+                data = smart_parse_output(out) if code == 0 else {}
+
+                def ui():
+                    self.smart_read_btn.set_sensitive(True)
+                    if data:
+                        SMART_CACHE.clear()
+                        SMART_CACHE.update(data)
+                        self.sr.hw_started = False      # сведения о дисках перечитаем уже с SMART
+                        self.smart_refresh_card()
+                    elif code != 0:
+                        self.smart_text.set_label(out or t("failed", code))
+                    else:
+                        self.smart_text.set_label(L4("Диски не отдали данных SMART.", "Диски не віддали даних SMART.",
+                                                     "The disks gave no SMART data.", "Die Datenträger lieferten keine SMART-Daten."))
+                    return False
+                GLib.idle_add(ui)
+            threading.Thread(target=work, daemon=True).start()
 
         # ---------- состояние системы: читаем в фоне, ничего не меняем
         def refresh_sysfacts(self):
@@ -2181,6 +3567,8 @@ def run_gui(shots_dir=None):
                     self.refresh_kv()
                     if hasattr(self, "sf_box"):
                         self.refresh_sysfacts()
+                    if hasattr(self, "smart_text"):
+                        self.smart_refresh_card()
                     return False
                 GLib.idle_add(ui)
             threading.Thread(target=work, daemon=True).start()
@@ -2274,6 +3662,11 @@ def run_gui(shots_dir=None):
             self.inst_btn.set_visible(not inst)
             self.uninst_btn.set_visible(inst)
             return False
+
+        def open_sensors(self):
+            if self.sensor_win is None:
+                self.sensor_win = SensorWindow(self)
+            self.sensor_win.open()
 
         def toggle_log(self):
             if self.slog.active:
@@ -2418,6 +3811,11 @@ def run_gui(shots_dir=None):
             if "bat" in s:
                 self.bat_big.set_label(t("bat_line", s["bat"], t("st_" + s["bat_status"]) if ("st_" + s["bat_status"]) in TX else s["bat_status"]))
                 self.bat_draw.set_label(t("draw", fmt(s["bat_w"], 1)) if s.get("bat_w") else "")
+            if self.sensor_win is not None and self.sensor_win.win.get_visible():
+                try:
+                    self.sensor_win.update(self.sr.read(s))
+                except Exception as e:
+                    print("sensors:", e, file=sys.stderr)
             return True
 
     _cpu_short = [None]
@@ -2472,8 +3870,24 @@ def run_gui(shots_dir=None):
                     shot(os.path.join(shots_dir, "linux-%s.png" % pages[step["i"]]))
                 step["i"] += 1
                 if step["i"] >= len(pages):
-                    w.log_text("✔ " + t("inst_yes") + "\n⚠ " + t("cancelled"))
-                    GLib.timeout_add(1200, lambda: (shot(os.path.join(shots_dir, "linux-result.png")), a.quit(), False)[-1])
+                    def finish():
+                        w.log_text("✔ " + t("inst_yes") + "\n⚠ " + t("cancelled"))
+                        GLib.timeout_add(1200, lambda: (shot(os.path.join(shots_dir, "linux-result.png")), a.quit(), False)[-1])
+                    if os.environ.get("GO_SENSORS_SHOT"):      # снимок окна «Все датчики» для проверки вида
+                        w.open_sensors()
+
+                        def sens_done():
+                            path = os.path.join(shots_dir, "linux-sensors.png")
+                            if shutil.which("import") and os.environ.get("DISPLAY"):
+                                subprocess.run(["import", "-window", "root", path], capture_output=True, timeout=30)
+                            else:
+                                snap_widget(w.sensor_win.win.get_child(), path)
+                            w.sensor_win.win.set_visible(False)
+                            finish()
+                            return False
+                        GLib.timeout_add(2500, sens_done)
+                    else:
+                        finish()
                     return False
                 w.show_page(pages[step["i"]])
                 return True
