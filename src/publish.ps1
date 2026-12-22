@@ -108,11 +108,14 @@ try {
 finally { Pop-Location }
 
 # Выпуск: установщик (для людей) + сама программа (для автообновления) + Linux-скрипт, контрольные суммы и подпись.
+# Коммит, из которого собран выпуск: тег ставим на него, а не на главную ветку (gh без --target берёт main)
+$targetSha = (& git -C $root rev-parse HEAD 2>$null | Out-String).Trim()
+if ($targetSha -notmatch '^[0-9a-f]{40}$') { throw 'Не удалось узнать номер коммита для выпуска.' }
 . (Join-Path $src 'release-notes.ps1')
 $notes = New-ReleaseNotes $version $whatsNew $repo $hash $shash $lhash $sig $whatsNewUk $whatsNewEn $whatsNewDe
 $notesFile = Join-Path $env:TEMP 'game-optimizer-release-notes.md'
 [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
-& $gh release create $tag $setup $exe $linux --repo $repo --title "Game Optimizer $version" --notes-file $notesFile 2>&1 | Out-String
+& $gh release create $tag $setup $exe $linux --repo $repo --target $targetSha --title "Game Optimizer $version" --notes-file $notesFile 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { throw 'Не получилось создать выпуск на GitHub.' }
 
 # После выпуска: скачать файлы так, как их скачают люди, и проверить Defender ещё раз — ложные срабатывания
