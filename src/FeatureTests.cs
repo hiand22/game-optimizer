@@ -1014,6 +1014,11 @@ namespace VrOptimizer
                 var bhLive = BatteryHealth.Read();   // синхронно: на ноутбуке тест проверяет настоящие данные, на ПК без батареи — null
                 check(bhLive == null || (bhLive.Pct >= 0 && bhLive.Pct <= 100 && bhLive.Design > 0 && bhLive.Full > 0),
                       "battery health: live read is empty or sane (" + (bhLive == null ? "no battery data" : bhLive.Pct + " %") + ")");
+                // фоновое чтение, им пользуется строка в разделе «Ноутбук»: оно завершается и не зависает
+                var bhWatch = Stopwatch.StartNew();
+                BatteryHealth.Get();
+                while (BatteryHealth.Pending() && bhWatch.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(20);
+                check(!BatteryHealth.Pending(), "battery health: background read finishes (" + bhWatch.ElapsedMilliseconds + " ms)");
                 // запуск программы: вывод и код; зависшая программа останавливается по таймауту и не держит приложение
                 string runOut;
                 int runCode = Util.Run("cmd.exe", "/c echo battery-test", out runOut);
