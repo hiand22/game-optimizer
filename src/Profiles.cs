@@ -36,7 +36,7 @@ namespace VrOptimizer
     static class Profiles
     {
         public static readonly Dictionary<string, string> KindNames = new Dictionary<string, string> {
-            { "quality", "Качество" }, { "fps", "Максимум FPS" }, { "vr", "VR" }, { "off", "Выключен" }
+            { "quality", "Качество" }, { "balance", "Баланс" }, { "fps", "Максимум FPS" }, { "vr", "VR" }, { "off", "Выключен" }
         };
 
         static readonly string[] NotGames = {
@@ -503,6 +503,14 @@ namespace VrOptimizer
         {
             switch (kind)
             {
+                case "balance":
+                    if (level >= 2) return new[] {
+                        Up("Пресет «Высокие», DLSS «Баланс»: картинка чуть мягче, чем на «Качестве», зато FPS заметно выше."),
+                        "Трассировка лучей — по вкусу: без неё FPS выше ещё заметнее."
+                    };
+                    return new[] {
+                        Up("Пресет «Средние», DLSS «Баланс» или «Производительность» — компромисс между картинкой и FPS.")
+                    };
                 case "fps":
                     return new[] {
                         "Пресет «Низкие» или «Средние»: тени, эффекты и постобработка — низко" + (level >= 2 ? ", текстуры — высокие (видеопамяти хватает)." : ", текстуры — средние."),
@@ -562,7 +570,7 @@ namespace VrOptimizer
             var games = FindGames();
             Log.Head("Твой ПК: класс «" + tier.Name + "»");
             Log.Info(tier.Summary);
-            foreach (var kind in new[] { "quality", "fps", "vr" })
+            foreach (var kind in new[] { "quality", "balance", "fps", "vr" })
             {
                 var list = games.Where(g => g.Effective == kind).Select(g => g.Name).ToList();
                 if (list.Count == 0) continue;
@@ -578,7 +586,7 @@ namespace VrOptimizer
             Log.Tip("После игры всё возвращается, а здесь появится сводка: сколько играл, максимальная температура и загрузка видеокарты и процессора.");
         }
 
-        public static readonly string[] ChoiceKeys = { "auto", "quality", "fps", "vr", "off" };
+        public static readonly string[] ChoiceKeys = { "auto", "quality", "balance", "fps", "vr", "off" };
 
         // Советы для одной игры (кнопка «?» в списке игр)
         public static string AdviceText(GameInfo g, PcTier tier)
@@ -593,6 +601,7 @@ namespace VrOptimizer
             foreach (var a in Advice(kind, tier != null ? tier.Level : 1)) sb.AppendLine("•  " + a);
             sb.AppendLine();
             if (eff == "off") sb.Append("Профиль выключен — при запуске этой игры программа ничего не меняет.");
+            else if (eff == "balance") sb.Append("Когда игра запущена (если включено «Автоматически при запуске игры»): игре — повышенный приоритет, схема питания — сбалансированная. После игры всё вернётся само.");
             else sb.Append("Когда игра запущена (если включено «Автоматически при запуске игры»): " +
                            (kind == "fps" ? "игре — высокий приоритет" : "игре — повышенный приоритет") + ", питание — на максимум" +
                            (kind == "vr" ? ", VR-программам — высокий приоритет" : "") + ". После игры всё вернётся само.");
@@ -735,6 +744,14 @@ namespace VrOptimizer
             catch { }   // некоторые игры с античитом не дают менять приоритет — это нормально
         }
 
+        // Схема питания на время игры: «Баланс» — сбалансированная (без максимума); остальные — выбранная пользователем или максимальная
+        public static string GamePlanFor(string kind, string userPlanNew)
+        {
+            if (kind == "balance") return Power.Balanced;
+            if (!string.IsNullOrEmpty(userPlanNew) && Power.Exists(userPlanNew)) return userPlanNew;
+            return Power.Exists(Power.Ultimate) ? Power.Ultimate : Power.High;
+        }
+
         static void StartSession(GameInfo g, IEnumerable<int> pids)
         {
             var s = new Session { Game = g, Start = DateTime.Now };
@@ -746,8 +763,7 @@ namespace VrOptimizer
             {
                 s.PrevPlan = Power.ActiveGuid();
                 var b = Backup.Load();
-                string target = !string.IsNullOrEmpty(b.PowerPlanNew) && Power.Exists(b.PowerPlanNew) ? b.PowerPlanNew
-                              : Power.Exists(Power.Ultimate) ? Power.Ultimate : Power.High;
+                string target = GamePlanFor(kind, b.PowerPlanNew);
                 if (s.PrevPlan != null && s.PrevPlan != target && Power.Exists(target))
                 {
                     Util.Run("powercfg.exe", "/setactive " + target);
@@ -772,7 +788,7 @@ namespace VrOptimizer
             SysMonitor.ResetPeaks();
             SysMonitor.StartStats();
             lock (sync) active = s;
-            Say("Запущена игра «" + g.Name + "» — включён профиль «" + KindNames[kind] + "»" + (s.OurPlan != null ? ", питание на максимуме" : "") + ".", "ok");
+            Say("Запущена игра «" + g.Name + "» — включён профиль «" + KindNames[kind] + "»" + (s.OurPlan != null ? (kind == "balance" ? ", схема питания — сбалансированная" : ", питание на максимуме") : "") + ".", "ok");
         }
 
         static void EndSession()

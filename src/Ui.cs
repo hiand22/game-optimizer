@@ -2194,6 +2194,7 @@ namespace VrOptimizer
                 case "fps": what = "при запуске: высокий приоритет, питание на максимум"; break;
                 case "vr": what = "при запуске: приоритет VR, питание на максимум"; break;
                 case "off": what = "профиль выключен — программа эту игру не трогает"; break;
+                case "balance": what = "при запуске: повышенный приоритет, схема питания — сбалансированная"; break;
                 default: what = "при запуске: повышенный приоритет, питание на максимум"; break;
             }
             return Lang.T(g.Source) + (g.IsVr ? " · VR" : "") + " · " + what;
@@ -2205,7 +2206,7 @@ namespace VrOptimizer
             var cb = new NoWheelCombo { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(170) };
             Native.DarkControl(cb, "DarkMode_CFD");
             cb.Items.Add(Lang.T("Авто — " + Profiles.KindNames[g.Kind]));
-            cb.Items.Add(Lang.T("Качество")); cb.Items.Add(Lang.T("Максимум FPS")); cb.Items.Add("VR"); cb.Items.Add(Lang.T("Выключен"));
+            cb.Items.Add(Lang.T("Качество")); cb.Items.Add(Lang.T("Баланс")); cb.Items.Add(Lang.T("Максимум FPS")); cb.Items.Add("VR"); cb.Items.Add(Lang.T("Выключен"));
             int idx = Array.IndexOf(Profiles.ChoiceKeys, g.Profile ?? "auto");
             cb.SelectedIndex = idx < 0 ? 0 : idx;
             cb.Location = new Point(0, Math.Max(0, (panel.Height - cb.Height) / 2));

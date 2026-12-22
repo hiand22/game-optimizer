@@ -1019,6 +1019,17 @@ namespace VrOptimizer
                 BatteryHealth.Get();
                 while (BatteryHealth.Pending() && bhWatch.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(20);
                 check(!BatteryHealth.Pending(), "battery health: background read finishes (" + bhWatch.ElapsedMilliseconds + " ms)");
+                // профили игр: пресет «Баланс» — в списке между «Качеством» и «Максимумом FPS», схема питания — сбалансированная
+                check(Profiles.ChoiceKeys.Length == 6 && Profiles.ChoiceKeys[1] == "quality" && Profiles.ChoiceKeys[2] == "balance" && Profiles.ChoiceKeys[3] == "fps" && Profiles.KindNames["balance"] == "Баланс",
+                      "game profiles: «Баланс» is listed between «Качество» and «Максимум FPS»");
+                check(Profiles.GamePlanFor("balance", null) == Power.Balanced && Profiles.GamePlanFor("balance", "x") == Power.Balanced,
+                      "game profiles: «Баланс» uses the balanced power plan while the game runs");
+                check(Profiles.GamePlanFor("fps", null) != Power.Balanced && Profiles.GamePlanFor("quality", null) != Power.Balanced,
+                      "game profiles: «Качество» and «Максимум FPS» keep their plan, not the balanced one");
+                var balGame = new GameInfo { Name = "Тест", Dir = "C:\\x", Profile = "balance", Kind = "quality" };
+                string balText = Profiles.AdviceText(balGame, null);
+                check(balText.Contains("Профиль: «Баланс»") && balText.Contains("схема питания — сбалансированная") && Profiles.Advice("balance", 2).Length > 0 && Profiles.Advice("balance", 0).Length > 0,
+                      "game profiles: «Баланс» advice and description");
                 // запуск программы: вывод и код; зависшая программа останавливается по таймауту и не держит приложение
                 string runOut;
                 int runCode = Util.Run("cmd.exe", "/c echo battery-test", out runOut);
