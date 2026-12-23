@@ -200,7 +200,7 @@ namespace VrOptimizer
 
             bool official = Dlss5List.Has(dlss5Games, g.Name);
             if (official)
-                Log.Ok("DLSS 5 — официально: его добавил разработчик игры. Включается в игре: «Настройки» → «Графика» → DLSS 5.");
+                Log.Ok("DLSS 5 — официально: его добавил разработчик игры. Включается в настройках графики игры (пункт может называться «DLSS Neural Rendering»).");
             else
             {
                 Log.Info("DLSS 5 официально нет: разработчик игры его не добавил.");

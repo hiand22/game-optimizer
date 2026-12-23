@@ -73,17 +73,23 @@ namespace VrOptimizer
             preset.Items.Add("— выбери, чтобы заполнить всё сразу —");
             foreach (var n in Nv.PresetNames) preset.Items.Add(n);
             preset.SelectedIndex = 0;
+            // Строка под списком: что важно знать о выбранном профиле (выгода и цена); для остальных профилей пуста
+            var presetHint = Ui.NewLabel("", 10f, "#C5C5C5", false, 4, 790);
+            presetHint.Visible = false;
             preset.SelectedIndexChanged += delegate
             {
                 int p = preset.SelectedIndex - 1;
-                if (p < 0) return;
+                if (p < 0) { presetHint.Visible = false; return; }
                 for (int i = 0; i < combos.Count && i < Nv.Presets[p].Length; i++) combos[i].SelectedIndex = Nv.Presets[p][i];
+                presetHint.Text = Nv.PresetHints[p];
+                presetHint.Visible = Nv.PresetHints[p].Length > 0;
             };
             AddRow(grid, Ui.NewLabel("Готовый профиль:", 11f, "#FFFFFF", true, 16), preset, null);
             AddSpan(grid, Ui.NewLabel(
                 "В списках выбрано то, что уже стоит в драйвере («← сейчас»). Меняется только то, что ты переключишь. " +
                 "Жёлтым подсвечено то, что изменится. «?» — что делает настройка и где её найти вручную.",
                 9f, "#9096A0", false, 4, 790));
+            AddSpan(grid, presetHint);
 
             string section = null;
             foreach (var c in Nv.Controls)

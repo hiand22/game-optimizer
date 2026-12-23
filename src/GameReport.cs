@@ -22,6 +22,9 @@ namespace VrOptimizer
         public readonly HashSet<string> ThrottleReasons = new HashSet<string>();
         public int LoadSamples, ClockDropSamples, PowerCapSamples;   // под нагрузкой; ниже пика частоты; упирается в лимит мощности
         public double PeakCoreMHz = double.NaN;
+        public double AvgFps = double.NaN, Low1Fps = double.NaN;   // замер FPS (PresentMon): средний и самые тяжёлые 1% кадров
+        public long FpsFrames;
+        public string FpsNote;                                     // почему FPS не измерен (null — измерен или не пробовали)
 
         static double Max(double a, double b) { return double.IsNaN(b) ? a : double.IsNaN(a) ? b : Math.Max(a, b); }
 
@@ -68,6 +71,7 @@ namespace VrOptimizer
         public DateTime Start, End;
         public double AvgGpu = double.NaN, MaxGpuTemp = double.NaN, MaxGpuPower = double.NaN, MaxVramGB = double.NaN, VramTotalGB = double.NaN;
         public double AvgCpu = double.NaN, MaxCpu = double.NaN, MaxCpuTemp = double.NaN, MaxRamPct = double.NaN;
+        public double AvgFps = double.NaN, Low1Fps = double.NaN;   // FPS за игру (PresentMon); NaN — не измерен
         public string Headset;                         // VR: шлем и подключение
         public List<string[]> Notes = new List<string[]>();   // { вид, текст }: ok / warn / tip / info
 
@@ -83,6 +87,7 @@ namespace VrOptimizer
             r.AvgGpu = st.AvgGpuUtil; r.MaxGpuTemp = st.MaxGpuTemp; r.MaxGpuPower = st.MaxGpuPower;
             r.MaxVramGB = st.MaxVramMB / 1024; r.VramTotalGB = st.VramTotalMB / 1024;
             r.AvgCpu = st.AvgCpu; r.MaxCpu = st.MaxCpu; r.MaxCpuTemp = st.MaxCpuTemp; r.MaxRamPct = st.MaxRamPct;
+            r.AvgFps = st.AvgFps; r.Low1Fps = st.Low1Fps;
             bool vr = kind == "vr" || st.VrSeen;
             if (vr && hs != null && hs.Found) r.Headset = hs.Name + (string.IsNullOrEmpty(hs.Connection) ? "" : " · " + hs.Connection);
             int n = Math.Max(1, st.Samples);
@@ -130,6 +135,17 @@ namespace VrOptimizer
                 r.Add("warn", "Играл от батареи — видеокарта и процессор работают медленнее. Подключи зарядку для полной скорости.");
             if (vr && hs != null && hs.Found && hs.WiFi && !double.IsNaN(st.AvgGpuUtil) && st.AvgGpuUtil < 70)
                 r.Add("tip", "VR по Wi-Fi: если картинка дёргалась при запасе по видеокарте — дело, скорее всего, в сети. Компьютер — кабелем к роутеру, шлем — в одной комнате с роутером на 5 ГГц.");
+            // FPS (PresentMon): средний и самые тяжёлые 1% кадров. Если тяжёлые кадры сильно медленнее — подтормаживания
+            if (!double.IsNaN(st.AvgFps))
+            {
+                if (!double.IsNaN(st.Low1Fps) && st.Low1Fps < st.AvgFps * 0.6)
+                    r.Add("tip", Lang.F("FPS в среднем {0}, но самые тяжёлые 1% кадров — всего {1} FPS. Такие провалы чаще всего из-за загрузки текстур, шейдеров или фоновых программ: помогут «Подготовка к игре» и меньшие текстуры.", st.AvgFps.ToString("0"), st.Low1Fps.ToString("0")));
+                else if (!double.IsNaN(st.Low1Fps))
+                    r.Add("ok", Lang.F("FPS в среднем {0}, самые тяжёлые 1% кадров — {1} FPS.", st.AvgFps.ToString("0"), st.Low1Fps.ToString("0")));
+                else
+                    r.Add("ok", Lang.F("FPS в среднем {0}.", st.AvgFps.ToString("0")));
+            }
+            else if (st.FpsNote != null) r.Add("info", st.FpsNote);
             if (r.Notes.Count == 0) r.Add("ok", "Ничего подозрительного не заметил.");
             return r;
         }
@@ -142,7 +158,8 @@ namespace VrOptimizer
             get
             {
                 return "«" + Game + "» — " + Played + " · " + string.Format("видеокарта до {0} °C, в среднем {1}%", N(MaxGpuTemp, "0"), N(AvgGpu, "0")) +
-                       " · " + string.Format("процессор в среднем {0}%", N(AvgCpu, "0")) + " · " + string.Format("ОЗУ до {0}%", N(MaxRamPct, "0"));
+                       " · " + string.Format("процессор в среднем {0}%", N(AvgCpu, "0")) + " · " + string.Format("ОЗУ до {0}%", N(MaxRamPct, "0")) +
+                       (double.IsNaN(AvgFps) ? "" : " · " + string.Format("FPS в среднем {0}", N(AvgFps, "0")));
             }
         }
 
@@ -153,6 +170,7 @@ namespace VrOptimizer
                 { "Game", Game }, { "Kind", Kind }, { "Start", Start.ToString("o") }, { "End", End.ToString("o") },
                 { "AvgGpu", Num(AvgGpu) }, { "MaxGpuTemp", Num(MaxGpuTemp) }, { "MaxGpuPower", Num(MaxGpuPower) }, { "MaxVramGB", Num(MaxVramGB) }, { "VramTotalGB", Num(VramTotalGB) },
                 { "AvgCpu", Num(AvgCpu) }, { "MaxCpu", Num(MaxCpu) }, { "MaxCpuTemp", Num(MaxCpuTemp) }, { "MaxRamPct", Num(MaxRamPct) },
+                { "AvgFps", Num(AvgFps) }, { "Low1Fps", Num(Low1Fps) },
                 { "Headset", Headset }, { "Notes", Notes.Select(x => x[0] + "|" + x[1]).ToArray() }
             };
         }
@@ -169,6 +187,7 @@ namespace VrOptimizer
             r.End = DateTime.TryParse(s("End"), null, System.Globalization.DateTimeStyles.RoundtripKind, out b) ? b : r.Start;
             r.AvgGpu = num("AvgGpu"); r.MaxGpuTemp = num("MaxGpuTemp"); r.MaxGpuPower = num("MaxGpuPower"); r.MaxVramGB = num("MaxVramGB"); r.VramTotalGB = num("VramTotalGB");
             r.AvgCpu = num("AvgCpu"); r.MaxCpu = num("MaxCpu"); r.MaxCpuTemp = num("MaxCpuTemp"); r.MaxRamPct = num("MaxRamPct");
+            r.AvgFps = num("AvgFps"); r.Low1Fps = num("Low1Fps");
             object notes;
             if (d.TryGetValue("Notes", out notes) && notes is IEnumerable && !(notes is string))
                 foreach (var x in (IEnumerable)notes)
@@ -239,6 +258,15 @@ namespace VrOptimizer
             string when = r.Start == DateTime.MinValue ? "" : r.Start.ToString("dd.MM HH:mm") + "–" + r.End.ToString("HH:mm") + " · ";
             flow.Controls.Add(new TextLabel { Text = when + Lang.T("сыграно:") + " " + Lang.T(r.Played) + (r.Headset != null ? " · VR: " + r.Headset : ""),
                                               Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, MaximumSize = new Size(W - Ui.Px(44), 0), Margin = new Padding(0, Ui.Px(2), 0, Ui.Px(12)) });
+
+            // FPS (PresentMon) — широкой плиткой над остальными цифрами: средний и самые тяжёлые 1% кадров
+            if (!double.IsNaN(r.AvgFps))
+            {
+                var fpsCard = new Card { Size = new Size(W - Ui.Px(44), Ui.Px(66)), Margin = new Padding(0, 0, 0, Ui.Px(6)) };
+                fpsCard.Controls.Add(new Label { Text = Lang.T("FPS в среднем · самые тяжёлые 1% кадров"), Font = Theme.Small, ForeColor = Theme.TextDim, BackColor = Theme.Card, AutoSize = true, Location = new Point(Ui.Px(12), Ui.Px(9)) });
+                fpsCard.Controls.Add(new Label { Text = r.AvgFps.ToString("0") + " · " + (double.IsNaN(r.Low1Fps) ? "—" : r.Low1Fps.ToString("0")), Font = new Font(Theme.FontSemi, 14f), ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = true, Location = new Point(Ui.Px(11), Ui.Px(28)) });
+                flow.Controls.Add(fpsCard);
+            }
 
             // Цифры — плитками
             var grid = new TableLayoutPanel { ColumnCount = 3, RowCount = 2, AutoSize = true, BackColor = Theme.Bg, Margin = new Padding(0, 0, 0, Ui.Px(10)) };

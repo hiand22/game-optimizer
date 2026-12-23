@@ -806,6 +806,26 @@ namespace VrOptimizer
             return Power.Exists(Power.Ultimate) ? Power.Ultimate : Power.High;
         }
 
+        // Главный процесс игры: тот, у которого есть окно; пока окна нет — самый «тяжёлый» по памяти
+        static int PickGamePid(IEnumerable<int> pids)
+        {
+            int best = 0;
+            long bestMem = -1;
+            foreach (int pid in pids)
+            {
+                try
+                {
+                    using (var p = Process.GetProcessById(pid))
+                    {
+                        if (p.MainWindowHandle != IntPtr.Zero) return pid;
+                        if (p.WorkingSet64 > bestMem) { bestMem = p.WorkingSet64; best = pid; }
+                    }
+                }
+                catch { }
+            }
+            return best;
+        }
+
         static void StartSession(GameInfo g, IEnumerable<int> pids)
         {
             var s = new Session { Game = g, Start = DateTime.Now };
@@ -855,9 +875,11 @@ namespace VrOptimizer
             SysMonitor.Acquire();
             SysMonitor.ResetPeaks();
             SysMonitor.StartStats();
+            string fpsWhy = FpsMeter.Begin(PickGamePid(s.Pids));   // замер FPS: PresentMon, нужны права администратора
             lock (sync) active = s;
             Say("Запущена игра «" + g.Name + "» — включён профиль «" + KindNames[kind] + "»" + (s.OurPlan != null ? (kind == "balance" ? ", схема питания — сбалансированная" : ", питание на максимуме") : "") + ".", "ok");
             Say(Lang.F("Приоритет игры: {0}.", PrioText(prio)), prio == "blocked" ? "warn" : "info");
+            Say(fpsWhy == null ? "Замер FPS идёт: PresentMon читает время кадров из Windows и в игру не заходит. Итог будет в отчёте после игры." : fpsWhy, fpsWhy == null ? "info" : "warn");
             if (plan == "failed" || plan == "already") Say(Lang.F("Схема питания: {0}.", PlanText(plan)), plan == "failed" ? "warn" : "info");
             if (kind != "balance")
             {
@@ -886,7 +908,9 @@ namespace VrOptimizer
             catch { left = "не удалось вернуть схему питания"; }
             restorePlan = null;
             SaveSettings();
-            var stats = SysMonitor.TakeStats();
+            var stats = SysMonitor.TakeStats() ?? new SessionStats();
+            var fps = FpsMeter.End();   // замер FPS закрываем до отчёта: его итог попадает в отчёт
+            if (fps != null) { stats.AvgFps = fps.Avg; stats.Low1Fps = fps.Low1; stats.FpsFrames = fps.Frames; stats.FpsNote = fps.Note; }
             SysMonitor.Release();
             SysMonitor.Quiet = false;
             SetYield(false);

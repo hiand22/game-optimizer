@@ -99,7 +99,20 @@ $common = @(
     ('/resource:' + (Join-Path $src 'pawnio\IntelMSR.bin') + ',IntelMSR.bin')   # модуль PawnIO для температуры процессора Intel
 )
 
-& $csc @($common + @("/out:$out", '/main:VrOptimizer.Program') + $files + $infoFile)
+# PresentMon (счётчик FPS) вшивается только в саму программу: установщик несёт её внутри себя, второй копии не нужно
+$presentDir = Join-Path $src 'presentmon'
+$presentFiles = @(
+    @{ File = 'PresentMon-2.6.1-x64.exe'; Name = 'PresentMon.exe' },
+    @{ File = 'LICENSE.txt'; Name = 'PresentMon-LICENSE.txt' },
+    @{ File = 'THIRD_PARTY.txt'; Name = 'PresentMon-THIRD_PARTY.txt' }
+)
+$presentRes = @()
+foreach ($pf in $presentFiles) {
+    $p = Join-Path $presentDir $pf.File
+    if (-not (Test-Path -LiteralPath $p)) { throw "Нет файла PresentMon: src\presentmon\$($pf.File)" }
+    $presentRes += ('/resource:' + $p + ',' + $pf.Name)
+}
+& $csc @($common + $presentRes + @("/out:$out", '/main:VrOptimizer.Program') + $files + $infoFile)
 if ($LASTEXITCODE -ne 0) { Restore-LastGood; throw "Сборка не удалась (код $LASTEXITCODE)" }
 "Готово: версия $version (сборка $stamp) → $out"
 

@@ -118,7 +118,7 @@ namespace VrOptimizer
                         else Log.Tip(Lang.F("NVIDIA: режим электропитания — «{0}». В разделе NVIDIA можно поставить «Максимальная производительность».", Lang.T(now("power"))));
                         Log.Dim(Lang.F("NVIDIA сейчас: фильтрация текстур — {0}, анизотропная — {1}, низкая задержка — {2}.", Lang.T(now("texq")), Lang.T(now("aniso")), Lang.T(now("lowlat"))));
                         if (Nv.CurrentIndex(Nv.Find("dlss"), nv) == 1) Log.Ok("DLSS: во всех играх включена самая новая модель.");
-                        else Log.Tip("DLSS: модель выбирает сама игра. Раздел NVIDIA → DLSS → «Вкл» включит новейший DLSS 4.5 во всех играх с DLSS.");
+                        else Log.Tip("DLSS: модель выбирает сама игра. Раздел NVIDIA → DLSS → «Вкл» включит новейшую модель DLSS, которую поддерживает видеокарта, во всех играх с DLSS. Версию DLSS 5 добавляет разработчик игры.");
                     }
                 }
 

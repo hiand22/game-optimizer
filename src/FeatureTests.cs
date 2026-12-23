@@ -900,6 +900,57 @@ namespace VrOptimizer
                 check(PawnIoCpu.Decode(0x08691400UL, 0x88290800UL, out pawnT1) && Math.Abs(pawnT1 - 64) < 0.001 &&
                       !PawnIoCpu.Decode(0x08691400UL, 0x08290800UL, out pawnT2) && !PawnIoCpu.Decode(0x0UL, 0x88290800UL, out pawnT3),
                       "cpu temp via PawnIO: TjMax 105 minus readout gives 64; invalid bit or missing TjMax gives nothing");
+                // готовые профили NVIDIA: названия и строки про выгоду и цену переведены (на английском и немецком не осталось русского)
+                bool nvBad = Nv.PresetHints.Length != Nv.PresetNames.Length;
+                string nvOldLang = Lang.Code;
+                try
+                {
+                    foreach (var nvCode in new[] { "en", "de" })
+                    {
+                        Lang.UseForTest(nvCode);
+                        foreach (var nvText in Nv.PresetNames.Concat(Nv.PresetHints.Where(x => x.Length > 0)))
+                            if (System.Text.RegularExpressions.Regex.IsMatch(Lang.T(nvText), "[А-Яа-яЁёІіЇїЄєҐґ]")) nvBad = true;
+                    }
+                }
+                finally { Lang.UseForTest(nvOldLang); }
+                check(!nvBad, "nvidia presets: names and hint lines have English and German translations");
+                // счётчик FPS на известных кадрах (без PresentMon): средний FPS и 1% low без пауз, живой FPS за последние две секунды
+                var fpsSt = new FpsStats();
+                for (int k = 0; k < 1000; k++) fpsSt.Add(16.0);
+                for (int k = 0; k < 10; k++) fpsSt.Add(100.0);
+                fpsSt.Add(5000); fpsSt.Add(5000); fpsSt.Add(5000);   // загрузка: в FPS не входит
+                check(fpsSt.Frames == 1010 && fpsSt.Pauses == 3 && Math.Abs(fpsSt.Average - 59.41) < 0.01 && Math.Abs(fpsSt.OnePercentLow - 10.83) < 0.02,
+                      "fps: average 59.4 and 1% low 10.8 from 1010 frames, pauses left out (" + fpsSt.Average.ToString("0.00") + " / " + fpsSt.OnePercentLow.ToString("0.00") + ")");
+                var fpsLive = new FpsStats();
+                for (int k = 0; k < 300; k++) fpsLive.Add(1000.0 / 60);
+                check(Math.Abs(fpsLive.Live - 60) < 0.5, "fps: live counter reads the last two seconds (" + fpsLive.Live.ToString("0.0") + ")");
+                // разбор CSV от PresentMon: колонка времени кадра — по заголовку (с BOM тоже); строка с лишним столбцом пропускается
+                string fpsHead = "Application,ProcessID,SwapChainAddress,PresentRuntime,SyncInterval,PresentFlags,AllowsTearing,PresentMode,FrameType,TimeInQPC,MsBetweenSimulationStart,MsBetweenPresents";
+                int fpsCol = FpsParse.ColumnOf(fpsHead, FpsParse.FrameColumn);
+                double fpsMs1, fpsMs2, fpsMs3;
+                bool fpsRow = FpsParse.FrameMs("game.exe,1234,0x1,DXGI,0,0,0,Hardware: Independent Flip,Application,100.0,0.0,16.667", fpsCol, 12, out fpsMs1);
+                bool fpsBanner = FpsParse.FrameMs("PresentMon 2.6.1", fpsCol, 12, out fpsMs2);
+                bool fpsExtraComma = FpsParse.FrameMs("my, game.exe,1234,0x1,DXGI,0,0,0,Hardware,Application,100.0,0.0,16.667", fpsCol, 12, out fpsMs3);
+                check(fpsCol == 11 && FpsParse.ColumnOf("\uFEFF" + fpsHead, FpsParse.FrameColumn) == 11 && fpsRow && Math.Abs(fpsMs1 - 16.667) < 1e-9 && !fpsBanner && !fpsExtraComma,
+                      "fps: frame time column found by header (BOM too); banner and extra-comma rows are skipped");
+                // права и файл: без администратора, в папке, куда пишут все, или с плохим файлом замер не стартует; вне игры замера нет
+                check(FpsMeter.Blocker(false, false, true) != null && FpsMeter.Blocker(true, true, true) != null && FpsMeter.Blocker(true, false, false) != null && FpsMeter.Blocker(true, false, true) == null
+                      && FpsMeter.Note == null && double.IsNaN(FpsMeter.LiveFps()) && FpsMeter.ExplainError("failed to start trace session: access denied.").Contains("Performance Log Users"),
+                      "fps: no admin, a folder anyone can write to or a bad file each block the meter; nothing runs outside a session; access denied gets a readable reason");
+                // PresentMon, вшитый в программу, — ровно тот файл, чей SHA-256 закреплён; лицензии PresentMon рядом
+                var fpsExe = FpsMeter.Embedded("PresentMon.exe");
+                check(fpsExe != null && FpsMeter.SameHash(fpsExe, FpsMeter.ExeSha256) && FpsMeter.Embedded("PresentMon-LICENSE.txt") != null && FpsMeter.Embedded("PresentMon-THIRD_PARTY.txt") != null,
+                      "PresentMon built into the program has the pinned hash; its license files are built in too");
+                // отчёт: 1% low ниже 60% от среднего — совет про подтормаживания; FPS не измерен — причина; FPS переживает сохранение в истории
+                var fpsRep = GameReport.Build("FPS test", "fps", DateTime.Now.AddMinutes(-30), DateTime.Now, new SessionStats { AvgFps = 120, Low1Fps = 50, Samples = 40 }, null);
+                var fpsRepNo = GameReport.Build("FPS test", "fps", DateTime.Now.AddMinutes(-30), DateTime.Now, new SessionStats { FpsNote = "Замер FPS работает только с правами администратора: перезапусти программу и нажми «Да»." }, null);
+                check(fpsRep.Notes.Any(n => n[0] == "tip" && n[1].Contains("1%")) && fpsRepNo.Notes.Any(n => n[0] == "info" && n[1].Contains("администратора")) && GameReport.FromDict(fpsRep.ToDict()).AvgFps == 120,
+                      "report: 1% low under 60% of the average gives a tip; no FPS measurement gives the reason; FPS survives history");
+                // датчики: группа «Игра» есть, пока идёт замер или есть причина; без игры её нет
+                var fpsSnap = new MonSnapshot { RamTotalGB = 16, RamUsedGB = 6, RamPct = 37, GameFps = 143.2 };
+                check(Sensors.Build(fpsSnap, 4).Any(gr => gr.Title == "Игра" && gr.Items.Any(it => it.Key == "game.fps" && it.Value == 143.2)) &&
+                      Sensors.Build(new MonSnapshot { RamTotalGB = 16, RamUsedGB = 6, RamPct = 37 }, 4).All(gr => gr.Title != "Игра"),
+                      "sensors: game group with live FPS while a measurement runs, absent otherwise");
                 // запись датчиков в CSV: заголовок, две строки, значения с точкой и без пустых ячеек
                 SensorLog.FolderOverride = Path.Combine(Path.GetTempPath(), "go-sensorlog-test-" + Guid.NewGuid().ToString("N"));
                 var slGroups = new List<SensorGroup>();
@@ -950,6 +1001,11 @@ namespace VrOptimizer
                     VramUsedMB = 512, VramTotalMB = 4096, FanRpm = 3200, Source = "windows" } });   // портативная приставка: только данные Windows
                 tV.Add(new MonSnapshot { RamTotalGB = 8, RamUsedGB = 3, Gpu = new GpuSample { Ok = true, Name = "Intel(R) UHD Graphics", Util = 10, Source = "windows" } });   // Intel без датчиков
                 tV.Add(new MonSnapshot { RamTotalGB = 8, RamUsedGB = 3, Gpu = new GpuSample { Ok = false } });   // видеокарта не отвечает
+                tV.Add(new MonSnapshot { RamTotalGB = 16, RamUsedGB = 6, RamPct = 37, GameFps = 143.2, Gpu = new GpuSample { Ok = true, Name = "NVIDIA GeForce RTX 4060 Laptop GPU", Temp = 70, Util = 95, Source = "nvidia-smi" } });   // идёт игра, FPS измеряется
+                tV.Add(new MonSnapshot { RamTotalGB = 16, RamUsedGB = 6, RamPct = 37, GameFpsNote = "Замер FPS работает только с правами администратора: перезапусти программу и нажми «Да»." });   // игра идёт, замера нет — причина в строке
+                foreach (string tNote in new[] { FpsMeter.ExplainError("failed to start trace session: access denied."), FpsMeter.ExplainError("something else"), "Жду первые кадры игры…",
+                    "Кадров не видно: игра ещё грузится или рисует через API, который PresentMon не читает.", FpsMeter.Blocker(true, true, true), FpsMeter.Blocker(true, false, false) })
+                    tV.Add(new MonSnapshot { RamTotalGB = 16, RamUsedGB = 6, RamPct = 37, GameFpsNote = tNote });   // все причины FPS — тоже переведены
                 bool tBad = false;
                 var tLabels = new List<string>();
                 foreach (var tSnap in tV)

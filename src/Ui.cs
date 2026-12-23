@@ -3396,6 +3396,7 @@ namespace VrOptimizer
                     s.Gpu = new GpuSample { Ok = true, Temp = 66 + k / 6.0, Util = 70, VramUsedMB = 9800, VramTotalMB = 12288, PowerW = 210 };
                     demo.Add(s, false, k > 100);
                 }
+                demo.AvgFps = 96; demo.Low1Fps = 61; demo.FpsFrames = 9000;   // пример замера FPS (PresentMon) для снимка окна
                 var demoHs = new Headset { Found = true, Name = "Meta Quest 2", Connection = "Steam Link (Wi-Fi)", WiFi = true };
                 using (var gw = new GameReportWindow(GameReport.Build("Half-Life: Alyx", "vr", DateTime.Now.AddMinutes(-73), DateTime.Now, demo, demoHs)))
                 {

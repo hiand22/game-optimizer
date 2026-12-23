@@ -82,7 +82,19 @@ namespace VrOptimizer
                 wait.Info("Состояние", "Собираю данные…");
                 return new List<SensorGroup> { wait };
             }
-            return new List<SensorGroup> { Gpu(s.Gpu), Cpu(s, cpuCores), Memory(s), Disk(s), Network(s) };
+            var list = new List<SensorGroup>();
+            if (!double.IsNaN(s.GameFps) || s.GameFpsNote != null) list.Add(Game(s));   // идёт игра с замером FPS — первой группой
+            list.AddRange(new[] { Gpu(s.Gpu), Cpu(s, cpuCores), Memory(s), Disk(s), Network(s) });
+            return list;
+        }
+
+        // Игра: FPS сейчас (минимум, максимум и среднее — как у остальных датчиков). Если замера нет — причина в строке «Состояние»
+        static SensorGroup Game(MonSnapshot s)
+        {
+            var g = new SensorGroup { Title = "Игра" };
+            if (!double.IsNaN(s.GameFps)) g.Add("game.fps", "FPS сейчас", "FPS", s.GameFps, 0);
+            g.Info("Состояние", s.GameFpsNote);
+            return g;
         }
 
         static SensorGroup Gpu(GpuSample g)

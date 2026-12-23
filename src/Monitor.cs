@@ -23,6 +23,8 @@ namespace VrOptimizer
         public double DiskPct = double.NaN, DiskReadMBs = double.NaN, DiskWriteMBs = double.NaN;
         public double NetDownMbit = double.NaN, NetUpMbit = double.NaN;
         public List<ProcRow> Procs = new List<ProcRow>();
+        public double GameFps = double.NaN;      // живой FPS игры (PresentMon), NaN — замера нет
+        public string GameFpsNote;               // почему FPS сейчас не показываем (null — показываем число или игры нет)
     }
 
     // Строка таблицы процессов: одна программа (все её процессы вместе, как в диспетчере задач)
@@ -487,6 +489,10 @@ namespace VrOptimizer
                     try { onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; } catch { }
                     if (tick % 10 == 0) { try { vrNow = Util.Running(Info.BoostNames); } catch { } }
                 }
+
+                // Живой FPS игры (PresentMon) — для датчиков; без замера поля пустые
+                s.GameFps = FpsMeter.LiveFps();
+                s.GameFpsNote = FpsMeter.Note;
 
                 lock (sync)
                 {
