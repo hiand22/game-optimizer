@@ -1708,9 +1708,11 @@ namespace VrOptimizer
             settingsRows.Add(autostartRow);
             settingsRows.Add(new SettingRow(Glyph.Chart, "Отчёт после игры",
                 "После игры с профилем показывать окно: сколько играл, температуры, загрузка и что мешало (перегрев, нехватка памяти, упор в процессор).", tgReport));
-            settingsRows.Add(new SettingRow(Glyph.Chart, "Температура процессора Intel",
-                "Читается через драйвер PawnIO при запуске с правами администратора. Почему её нет сейчас — написано в «Датчиках».",
-                Btn("Как включить", false, ShowCpuTempHelp)));
+            // PawnIO читает температуру только у процессоров Intel: на AMD эта строка и её кнопка ни к чему
+            if (Checks.IsIntelCpu(CpuInfo.Name))
+                settingsRows.Add(new SettingRow(Glyph.Chart, "Температура процессора Intel",
+                    "Читается через драйвер PawnIO при запуске с правами администратора. Почему её нет сейчас — написано в «Датчиках».",
+                    Btn("Как включить", false, ShowCpuTempHelp)));
             settingsRows.Add(new SettingRow(Glyph.Shield, "Проверка программы",
                 "Всё ли на месте: ярлыки, запись в «Установленных приложениях», автозапуск, файлы настроек, нужные службы Windows. Что сломано — исправит.",
                 Btn("Проверить", false, delegate { Busy(delegate { ClearOut(); SelfCheck.Show(); }); RefreshAutostartRow(); })));

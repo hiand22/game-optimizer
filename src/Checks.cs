@@ -92,13 +92,13 @@ namespace VrOptimizer
             {
                 var main = dgpus.OrderByDescending(g => g.VramGB).First();
                 double v = main.VramGB;
-                if (v >= 8) Log.Ok(main.Name + ": видеопамяти для игр и VR хватает.");
-                else if (v >= 6) Log.Ok(main.Name + ": для игр и VR нормально. В тяжёлых играх ставь средние настройки.");
-                else if (v >= 4) Log.Warn(main.Name + ": это минимум — в играх ставь средние настройки, в VR — низкое разрешение и 72 Гц.");
-                else if (v > 0) Log.Bad(main.Name + ": мало видеопамяти — современные игры и VR будут тормозить.");
+                if (v >= 8) Log.Ok(Lang.F("{0}: видеопамяти для игр и VR хватает.", main.Name));
+                else if (v >= 6) Log.Ok(Lang.F("{0}: для игр и VR нормально. В тяжёлых играх ставь средние настройки.", main.Name));
+                else if (v >= 4) Log.Warn(Lang.F("{0}: это минимум — в играх ставь средние настройки, в VR — низкое разрешение и 72 Гц.", main.Name));
+                else if (v > 0) Log.Bad(Lang.F("{0}: мало видеопамяти — современные игры и VR будут тормозить.", main.Name));
 
                 if (main.AgeDays.HasValue && main.AgeDays.Value > 180)
-                    Log.Warn(string.Format("Драйвер видеокарты старый (около {0} мес.). Обнови его через NVIDIA App, AMD Adrenalin или Intel Graphics Software — новые драйверы часто убирают лаги в играх и VR.", main.AgeDays.Value / 30));
+                    Log.Warn(Lang.F("Драйвер видеокарты старый (около {0} мес.). Обнови его через NVIDIA App, AMD Adrenalin или Intel Graphics Software — новые драйверы часто убирают лаги в играх и VR.", main.AgeDays.Value / 30));
                 else if (main.AgeDays.HasValue)
                     Log.Ok("Драйвер видеокарты свежий.");
 
@@ -115,8 +115,8 @@ namespace VrOptimizer
                         };
                         var power = Nv.Find("power");
                         if (Nv.CurrentIndex(power, nv) == 2) Log.Ok("NVIDIA: режим электропитания — максимальная производительность.");
-                        else Log.Tip("NVIDIA: режим электропитания — «" + now("power") + "». В разделе NVIDIA можно поставить «Максимальная производительность».");
-                        Log.Dim("NVIDIA сейчас: фильтрация текстур — " + now("texq") + ", анизотропная — " + now("aniso") + ", низкая задержка — " + now("lowlat") + ".");
+                        else Log.Tip(Lang.F("NVIDIA: режим электропитания — «{0}». В разделе NVIDIA можно поставить «Максимальная производительность».", Lang.T(now("power"))));
+                        Log.Dim(Lang.F("NVIDIA сейчас: фильтрация текстур — {0}, анизотропная — {1}, низкая задержка — {2}.", Lang.T(now("texq")), Lang.T(now("aniso")), Lang.T(now("lowlat"))));
                         if (Nv.CurrentIndex(Nv.Find("dlss"), nv) == 1) Log.Ok("DLSS: во всех играх включена самая новая модель.");
                         else Log.Tip("DLSS: модель выбирает сама игра. Раздел NVIDIA → DLSS → «Вкл» включит новейший DLSS 4.5 во всех играх с DLSS.");
                     }
@@ -146,7 +146,7 @@ namespace VrOptimizer
             Log.Head("Процессор");
             long cores = L(cpu, "NumberOfCores");
             string cpuName = Regex.Replace(S(cpu, "Name"), @"\s+", " ").Trim();
-            Log.Info(string.Format("{0} — ядер: {1}, потоков: {2}", cpuName, cores, L(cpu, "NumberOfLogicalProcessors")));
+            Log.Info(Lang.F("{0} — ядер: {1}, потоков: {2}", cpuName, cores, L(cpu, "NumberOfLogicalProcessors")));
             if (cores < 4) Log.Bad("Меньше 4 ядер — для современных игр и VR этого мало, игры могут дёргаться.");
             else if (cores < 6) Log.Warn("Процессор на минимуме для игр и VR — перед игрой обязательно закрывай лишние программы.");
             else Log.Ok("Процессора для игр и VR хватает.");
@@ -157,8 +157,8 @@ namespace VrOptimizer
             if (loadObj != null)
             {
                 long load = Util.L(loadObj);
-                if (load >= 50) Log.Warn(string.Format("Процессор уже загружен на {0}% без игры — что-то тяжёлое работает в фоне (смотри список ниже).", load));
-                else Log.Dim(string.Format("Загрузка процессора сейчас: {0}%", load));
+                if (load >= 50) Log.Warn(Lang.F("Процессор уже загружен на {0}% без игры — что-то тяжёлое работает в фоне (смотри список ниже).", load));
+                else Log.Dim(Lang.F("Загрузка процессора сейчас: {0}%", load));
             }
 
             // --- Память
@@ -186,14 +186,14 @@ namespace VrOptimizer
             bool fast = planGuid == Power.Ultimate || planGuid == Power.High
                         || (!string.IsNullOrEmpty(bk.PowerPlanNew) && planGuid == bk.PowerPlanNew)
                         || Power.IsHigh(planGuid, planName);
-            if (fast) Log.Ok("Схема питания «" + planLabel + "» — работает на максимум.");
+            if (fast) Log.Ok(Lang.F("Схема питания «{0}» — работает на максимум.", planLabel));
             else
             {
                 string overlay = Reg.Get(@"HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes", "ActiveOverlayAcPowerScheme") as string;
                 if (string.Equals(overlay, "ded574b5-45a0-4f42-8737-46345c09c238", StringComparison.OrdinalIgnoreCase))
-                    Log.Tip("Схема питания «" + planLabel + "» с режимом «Максимальная производительность» — неплохо, но «Ускорить для VR» ещё уберёт экономию энергии USB и Wi-Fi.");
+                    Log.Tip(Lang.F("Схема питания «{0}» с режимом «Максимальная производительность» — неплохо, но «Ускорить для VR» ещё уберёт экономию энергии USB и Wi-Fi.", planLabel));
                 else
-                    Log.Warn("Схема питания «" + planLabel + "» — Windows экономит энергию и может снижать частоты во время игры.");
+                    Log.Warn(Lang.F("Схема питания «{0}» — Windows экономит энергию и может снижать частоты во время игры.", planLabel));
             }
             int? usb = Power.SettingAc(Power.Tweaks[0][0], Power.Tweaks[0][1]);
             if (usb == 1) Log.Warn("Экономия энергии USB включена — кабель Link может отключаться или лагать.");
@@ -329,14 +329,14 @@ namespace VrOptimizer
             Log.Head("Безопасность");
             var av = Antivirus();
             var on = av.Where(a => a.Value).Select(a => a.Key).Distinct().ToList();
-            if (on.Count > 0) Log.Ok("Антивирус включён: " + string.Join(", ", on) + ".");
-            else if (av.Count > 0) Log.Bad("Антивирус выключен (" + string.Join(", ", av.Select(a => a.Key).Distinct()) + ") — включи его: «Безопасность Windows» → «Защита от вирусов и угроз».");
+            if (on.Count > 0) Log.Ok(Lang.F("Антивирус включён: {0}.", string.Join(", ", on)));
+            else if (av.Count > 0) Log.Bad(Lang.F("Антивирус выключен ({0}) — включи его: «Безопасность Windows» → «Защита от вирусов и угроз».", string.Join(", ", av.Select(a => a.Key).Distinct())));
             else Log.Dim("Не получилось узнать, включён ли антивирус.");
 
             var miners = RunningMiners();
             if (miners.Count > 0)
             {
-                Log.Bad("Работает майнер: " + string.Join(", ", miners) + " — он грузит видеокарту и процессор на 100 % и съедает FPS.");
+                Log.Bad(Lang.F("Работает майнер: {0} — он грузит видеокарту и процессор на 100 % и съедает FPS.", string.Join(", ", miners)));
                 Log.Tip("Если ты его не ставил сам — это вирус: проверь компьютер антивирусом (полная проверка) и удали программу, с которой он пришёл.");
             }
             else Log.Ok("Майнеров не найдено.");
@@ -358,16 +358,16 @@ namespace VrOptimizer
             {
                 var e = eth[0];
                 if (e.Bps > 0 && e.Bps < 1e9)
-                    Log.Warn("ПК подключён кабелем, но скорость порта всего " + Info.SpeedText(e.Bps) + ". Для беспроводного VR нужен 1 Гбит/с — проверь кабель (Cat5e/Cat6) и порт роутера.");
+                    Log.Warn(Lang.F("ПК подключён кабелем, но скорость порта всего {0}. Для беспроводного VR нужен 1 Гбит/с — проверь кабель (Cat5e/Cat6) и порт роутера.", Info.SpeedText(e.Bps)));
                 else
-                    Log.Ok("ПК подключён к роутеру кабелем (" + Info.SpeedText(e.Bps) + ") — отлично для беспроводного VR.");
+                    Log.Ok(Lang.F("ПК подключён к роутеру кабелем ({0}) — отлично для беспроводного VR.", Info.SpeedText(e.Bps)));
             }
             else if (wifi.Count > 0)
             {
                 string band = Info.WifiBand();
-                string txt = "ПК подключён по Wi-Fi (" + Info.SpeedText(wifi[0].Bps);
-                if (band != null) txt += ", " + band;
-                Log.Info(txt + ")");
+                string speed = Info.SpeedText(wifi[0].Bps);
+                string txt = band != null ? Lang.F("ПК подключён по Wi-Fi ({0}, {1})", speed, band) : Lang.F("ПК подключён по Wi-Fi ({0})", speed);
+                Log.Info(txt);
                 if (band != null && band.StartsWith("2")) Log.Bad("ПК на Wi-Fi 2,4 ГГц — для беспроводного VR это слишком медленно.");
                 Log.Tip("Для Air Link и Virtual Desktop лучше подключить ПК к роутеру кабелем, а шлем — по Wi-Fi на 5 или 6 ГГц. Wi-Fi 7 — это стандарт, а не отдельный диапазон: он работает на тех же 2,4, 5 и 6 ГГц. Если играешь по кабелю Link, это неважно.");
             }

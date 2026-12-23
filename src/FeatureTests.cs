@@ -688,6 +688,11 @@ namespace VrOptimizer
                 var coreSnap = new MonSnapshot { RamTotalGB = 32, RamUsedGB = 12, RamPct = 37, Cores = new double[] { 10, 90, 0, 55 } };
                 var coreRows = Sensors.Build(coreSnap, 4).Where(gr => gr.Title == "Процессор").SelectMany(gr => gr.Items).Where(it => it.Key != null && it.Key.StartsWith("cpu.core")).ToList();
                 check(coreRows.Count == 4 && coreRows[1].Name == "Ядро 2" && coreRows[1].Value == 90, "per-core rows: one line per core with its load (" + coreRows.Count + ")");
+                // видеокарта NVIDIA без оборотов и запаса до перегрева (так бывает на ноутбуках): рядом с прочерком — причина
+                var nvNoFan = new MonSnapshot { RamTotalGB = 32, RamUsedGB = 12, RamPct = 37, Gpu = new GpuSample { Ok = true, Name = "NVIDIA GeForce RTX 3050 Laptop GPU", Temp = 70, Util = 30 } };
+                var nvGroup = Sensors.Build(nvNoFan, 4).FirstOrDefault(gr => gr.Title == "NVIDIA GeForce RTX 3050 Laptop GPU");
+                check(nvGroup != null && nvGroup.Items.Any(it => it.Name == "Почему нет оборотов" && it.Text != null) && nvGroup.Items.Any(it => it.Name == "Почему нет запаса до перегрева" && it.Text != null),
+                    "sensors: NVIDIA card without fan speed or headroom says why");
                 // модуль PawnIO, вшитый в программу, — ровно тот, чей хеш закреплён (иначе программа его не примет)
                 var embeddedModule = PawnIoCpu.EmbeddedModule();
                 using (var embSha = System.Security.Cryptography.SHA256.Create())

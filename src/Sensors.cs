@@ -106,6 +106,9 @@ namespace VrOptimizer
             {
                 gr.Add("gpu.power", "Мощность", "Вт", g.PowerW, 0);
                 gr.Add("gpu.fan", "Вентилятор", "%", g.FanPct, 0);
+                // Прочерк без объяснения непонятен: пишем, почему значения нет
+                if (double.IsNaN(g.FanPct)) gr.Info("Почему нет оборотов", "nvidia-smi не отдаёт обороты вентилятора. На ноутбуке вентилятором видеокарты обычно управляет сам ноутбук.");
+                if (double.IsNaN(g.TempHeadroom)) gr.Info("Почему нет запаса до перегрева", "nvidia-smi не сообщает запас до перегрева для этой видеокарты.");
             }
             else gr.Add("gpu.fanrpm", "Обороты вентилятора", "об/мин", g.FanRpm, 0);
             if (!double.IsNaN(g.VramTotalMB)) gr.Info("Видеопамять всего", SensorFmt.Num(g.VramTotalMB / 1024, 1, "ГБ"));

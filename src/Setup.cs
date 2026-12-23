@@ -526,8 +526,10 @@ namespace VrOptimizer
             var stack = new StackPanel { Bounds = new Rectangle(pad, Ui.Px(260), w, Ui.Px(150)) };
             stack.Controls.Add(new SettingRow(Glyph.Display, "Ярлык на рабочем столе", "Ярлык в меню «Пуск» создаётся всегда", tgDesktop));
             stack.Controls.Add(new SettingRow(Glyph.Power, "Запустить после установки", "Программа попросит права администратора — они нужны для её настроек", tgLaunch));
-            stack.Controls.Add(new SettingRow(Glyph.Chart, "Температура процессора Intel",
-                "Ставит драйвер PawnIO и модуль с официальных страниц GitHub; файлы проверяются по контрольной сумме. Нужен интернет. Без галочки не ставится.", tgPawnIo));
+            // PawnIO нужен только для температуры процессора Intel: на других процессорах пункт не показываем
+            if (Checks.IsIntelCpu(CpuInfo.Name))
+                stack.Controls.Add(new SettingRow(Glyph.Chart, "Температура процессора Intel",
+                    "Ставит драйвер PawnIO и модуль с официальных страниц GitHub; файлы проверяются по контрольной сумме. Нужен интернет. Без галочки не ставится.", tgPawnIo));
             stack.Height = stack.Measure(w);
             Controls.Add(stack);
 

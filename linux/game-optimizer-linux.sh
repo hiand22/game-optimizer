@@ -1311,6 +1311,16 @@ install_paths() {
   fi
 }
 
+# Строка Exec= в ярлыке: путь с пробелом или спецсимволом берём в кавычки, иначе меню не запускает программу
+desktop_exec() {
+  case "$1" in
+    *" "*|*\"*|*\$*|*\`*|*\\*)
+      printf 'Exec="%s" --gui\n' "$(printf '%s' "$1" | sed -e 's/[\\"$`]/\\&/g')" ;;
+    *)
+      printf 'Exec=%s --gui\n' "$1" ;;
+  esac
+}
+
 install_app() {
   local scope; scope="$(install_scope)"
   install_paths "$scope"
@@ -1327,7 +1337,7 @@ install_app() {
       "Comment=Gaming and quiet modes, GPU power, battery limit, PC information" \
       "Comment[ru]=Игровой и тихий режим, мощность видеокарты, лимит заряда, сведения о компьютере" \
       "Comment[uk]=Ігровий і тихий режим, потужність відеокарти, ліміт заряду, відомості про комп'ютер"
-    printf 'Exec=%s --gui\n' "$I_EXEC"
+    desktop_exec "$I_EXEC"
     printf '%s\n' "Icon=game-optimizer" "Terminal=false" "Categories=Game;Utility;Settings;" "Keywords=game;optimizer;performance;fps;gpu;battery;steam deck;" \
       "StartupWMClass=io.github.hiand22.GameOptimizer"
   } > "$I_DESKTOP"

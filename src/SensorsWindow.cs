@@ -116,16 +116,20 @@ namespace VrOptimizer
                 p.SetBounds(0, 0, body.ClientSize.Width, body.ClientSize.Height);
         }
 
+        // Таблица встаёт там, где её прокрутили (AutoScrollPosition ≤ 0), а не в самый верх: иначе каждый замер
+        // (раз в секунду) возвращал бы её наверх
         void Relayout()
         {
             int w = Math.Max(200, sensorScroll.ClientSize.Width);
-            table.SetBounds(0, 0, w, table.HeightFor(w));
+            Point p = sensorScroll.AutoScrollPosition;
+            table.SetBounds(p.X, p.Y, w, table.HeightFor(w));
         }
 
         void RelayoutInfo()
         {
             int w = Math.Max(200, cardScroll.ClientSize.Width);
-            cardTable.SetBounds(0, 0, w, cardTable.HeightFor(w));
+            Point p = cardScroll.AutoScrollPosition;
+            cardTable.SetBounds(p.X, p.Y, w, cardTable.HeightFor(w));
         }
 
         void Feed()

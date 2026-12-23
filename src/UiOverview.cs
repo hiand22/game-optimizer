@@ -28,8 +28,8 @@ namespace VrOptimizer
         Control[] BuildOverview()
         {
             pcCard = new PcCard("Твой компьютер");
-            // системный блок в 3D справа от характеристик: тащи мышкой, чтобы повернуть
-            pcModel = new Model3DView { Mesh = Model3DFactory.Tower(), Visible = ThreeD.On };
+            // системный блок в 3D справа от характеристик: тащи мышкой, чтобы повернуть. У ноутбука системного блока нет — не показываем
+            pcModel = new Model3DView { Mesh = Model3DFactory.Tower(), Visible = ThreeD.On && !Laptop.IsLaptop };
             pcCard.Side = pcModel;
             pcCard.Controls.Add(pcModel);
             foreach (var k in new[] { "Компьютер", "Процессор", "Видеокарта", "Память", "Накопители", "Windows", "Время работы", "Класс ПК" }) pcCard.Add(k);
