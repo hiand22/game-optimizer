@@ -1560,10 +1560,10 @@ namespace VrOptimizer
             pageTitles["boost"] = "Ускорение ПК";
             pages["boost"] = new Control[] {
                 new SectionLabel("Питание и игры"),
-                new SettingRow(Glyph.Power, "Питание на максимум", "Без экономии энергии для процессора, USB, Wi-Fi и PCIe — без просадок частот в играх", tgPower),
-                new SettingRow(Glyph.Game, "Игровой режим Windows", "Windows отдаёт игре приоритет и не мешает обновлениями", tgGameMode),
-                new SettingRow(Glyph.Video, "Выключить запись Xbox Game Bar", "Меньше фоновой нагрузки. Win+Alt+R перестанет записывать видео", tgDvr),
-                new SettingRow(Glyph.Speed, "Аппаратное планирование видеокарты", "Видеокарта сама распределяет очередь кадров — меньше задержка. Нужно для Frame Generation на RTX 40/50. Вступит после перезагрузки.", tgHags),
+                new SettingRow(Glyph.Power, "Питание на максимум", "Создаёт схему «Игровой оптимизатор» с максимумом производительности и выключает экономию для USB, Wi-Fi и PCIe. Помогает, если Windows снижает частоты из-за экономии энергии. От перегрева и работы от батареи не спасает.", tgPower),
+                new SettingRow(Glyph.Game, "Игровой режим Windows", "Во время игры Windows меньше отвлекает: не ставит обновления и не показывает напоминания о перезагрузке. Прирост FPS обычно небольшой.", tgGameMode),
+                new SettingRow(Glyph.Video, "Выключить запись Xbox Game Bar", "Отключает фоновую запись Xbox Game Bar. Win+Alt+R перестанет записывать. Если записываешь игры этим способом — не выключай. FPS почти не меняет.", tgDvr),
+                new SettingRow(Glyph.Speed, "Аппаратное планирование видеокарты", "Видеокарта сама управляет очередью кадров. Некоторым играм с Frame Generation это нужно, у других эффект разный: задержка то ниже, то выше. Вступит после перезагрузки; если видеокарта или драйвер не поддерживают, эффекта не будет.", tgHags),
                 new SettingRow(null, "Применить включённое", "Всё можно вернуть в «Настройках» → «Вернуть как было»", Btn("Ускорить", true, StartOptimize)),
                 new SectionLabel("Обслуживание"),
                 new SettingRow(Glyph.Refresh, "Очистить кэш шейдеров",
@@ -2208,7 +2208,7 @@ namespace VrOptimizer
             var cb = new NoWheelCombo { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Control, ForeColor = Theme.Text, Font = Theme.Body, Width = Ui.Px(170) };
             Native.DarkControl(cb, "DarkMode_CFD");
             cb.Items.Add(Lang.T("Авто — " + Profiles.KindNames[g.Kind]));
-            cb.Items.Add(Lang.T("Качество")); cb.Items.Add(Lang.T("Баланс")); cb.Items.Add(Lang.T("Максимум FPS")); cb.Items.Add("VR"); cb.Items.Add(Lang.T("Выключен"));
+            cb.Items.Add(Lang.T("Качество")); cb.Items.Add(Lang.T("Баланс")); cb.Items.Add(Lang.T("Высокий приоритет")); cb.Items.Add("VR"); cb.Items.Add(Lang.T("Выключен"));
             int idx = Array.IndexOf(Profiles.ChoiceKeys, g.Profile ?? "auto");
             cb.SelectedIndex = idx < 0 ? 0 : idx;
             cb.Location = new Point(0, Math.Max(0, (panel.Height - cb.Height) / 2));
@@ -3623,7 +3623,7 @@ namespace VrOptimizer
                       AmdGpu.Fsr41("AMD Radeon 8060S Graphics") && !AmdGpu.Fsr41("AMD Radeon 780M Graphics") && !AmdGpu.Fsr41("NVIDIA GeForce RTX 5070"), "FSR 4.1 support by GPU");
                 check(AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "25.12.1") && AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "26.9.2") &&
                       !AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "26.10.1") && !AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 6700 XT", "26.11.1") &&
-                      !AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 7800 XT", "25.1.1"), "FSR 4.1 on RX 6000 needs AMD Software 26.10.1+");
+                      AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 7800 XT", "25.1.1") && !AmdGpu.Fsr41NeedsNewDriver("AMD Radeon RX 7800 XT", "26.10.1"), "FSR 4.1 on RX 6000 and RX 7000 needs AMD Software 26.10.1+");
                 check(AmdGpu.Generation("AMD Radeon RX 9070 XT") == 4 && AmdGpu.Generation("AMD Radeon RX 7900 XTX") == 3 && AmdGpu.Generation("AMD Radeon RX 7600M XT") == 3 &&
                       AmdGpu.Generation("AMD Radeon RX 6700 XT") == 2 && AmdGpu.Generation("AMD Radeon RX 5700 XT") == 1 && AmdGpu.Generation("Radeon RX 580 Series") == 0 &&
                       AmdGpu.Generation("AMD Radeon 780M Graphics") == 3 && AmdGpu.Generation("AMD Radeon(TM) 680M") == 2 && AmdGpu.Generation("AMD Radeon 8060S Graphics") == 3, "AMD generation by name");

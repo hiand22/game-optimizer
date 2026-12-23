@@ -98,7 +98,7 @@ namespace VrOptimizer
             }
         }
 
-        // FSR 4.1 — апскейлер на нейросети. Есть у RX 9000, RX 7000 (с июля 2026), RX 6000 (с AMD Software 26.10.1, октябрь 2026)
+        // FSR 4.1 — апскейлер на нейросети. Есть у RX 9000, RX 7000 и RX 6000 (на RX 6000 и RX 7000 нужен AMD Software 26.10.1, как на странице AMD)
         // и встроенной графики Ryzen AI 9 (880M/890M) и Ryzen AI Max (8050S/8060S). У RX 5000 и старше — нет (только FSR 3.1).
         public static bool Fsr41(string name)
         {
@@ -108,10 +108,10 @@ namespace VrOptimizer
             return Regex.IsMatch(name, @"Radeon\s*(?:\(TM\)\s*)?(8[89]0M|80[56]0S)\b", RegexOptions.IgnoreCase);
         }
 
-        // RX 6000 получила FSR 4.1 только с AMD Software 26.10.1
+        // RX 6000 и RX 7000: FSR 4.1 — с AMD Software 26.10.1 (как написано на странице AMD)
         public static bool Fsr41NeedsNewDriver(string name, string softwareVersion)
         {
-            if (!Regex.IsMatch(name ?? "", @"RX\s*6\d{3}", RegexOptions.IgnoreCase) || string.IsNullOrEmpty(softwareVersion)) return false;
+            if (!Regex.IsMatch(name ?? "", @"RX\s*[67]\d{3}", RegexOptions.IgnoreCase) || string.IsNullOrEmpty(softwareVersion)) return false;
             var m = Regex.Match(softwareVersion, @"(\d+)\.(\d+)(?:\.(\d+))?");   // «26.10.1», «26.10.1 WHQL», «Adrenalin 26.10»
             if (!m.Success) return false;
             int a = int.Parse(m.Groups[1].Value), b = int.Parse(m.Groups[2].Value), c = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0;
@@ -217,7 +217,7 @@ namespace VrOptimizer
             {
                 Log.Ok("FSR 4.1 — апскейлер на нейросети: картинка заметно чище, чем у FSR 3. Работает на RX 9000, RX 7000, RX 6000 и встроенной графике Ryzen AI. В играх с FSR 3.1 включается в AMD Software для этой игры.");
                 if (Fsr41NeedsNewDriver(Name, SoftwareVersion()))
-                    Log.Warn("Для FSR 4.1 на RX 6000 нужен AMD Software 26.10.1 или новее — обнови драйвер.");
+                    Log.Warn("Для FSR 4.1 на RX 6000 и RX 7000 нужен AMD Software 26.10.1 или новее — обнови драйвер.");
             }
             else Log.Dim("FSR 4.1 (апскейлер на нейросети) есть у RX 6000 и новее и у встроенной графики Ryzen AI — у этой видеокарты его нет.");
             Log.Ok("FSR 3 / 3.1 — в настройках игры: «Качество» даёт больше FPS почти без потери картинки, Frame Generation — ещё больше, если FPS ниже 60.");

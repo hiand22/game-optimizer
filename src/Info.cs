@@ -402,6 +402,15 @@ namespace VrOptimizer
             return null;
         }
 
+        // Проверка: настройка выключена (значение 0) и от сети, и от батареи
+        public static bool TweakOff(string sub, string setting)
+        {
+            string o = Util.Run("powercfg.exe", "/query SCHEME_CURRENT " + sub + " " + setting);
+            var m = Regex.Matches(o, "0x([0-9a-fA-F]{8})");
+            if (m.Count < 2) return false;
+            return Convert.ToInt32(m[m.Count - 2].Groups[1].Value, 16) == 0 && Convert.ToInt32(m[m.Count - 1].Groups[1].Value, 16) == 0;
+        }
+
         // Все схемы питания: GUID и название. Через WMI — названия по-русски/по-украински читаются без искажений;
         // нет WMI — из «powercfg /list».
         public static List<KeyValuePair<string, string>> AllPlans()

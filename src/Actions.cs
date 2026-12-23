@@ -17,6 +17,16 @@ namespace VrOptimizer
             catch (Exception ex) { Log.Bad(okText.TrimEnd('.') + " — не получилось: " + ex.Message); }
         }
 
+        // Записать значение и сразу перечитать: «готово» пишем, только когда значение реально сохранилось
+        static void WriteChecked(Action write, Func<bool> check, string okText, string badText)
+        {
+            try { write(); }
+            catch (Exception ex) { Log.Bad(badText + " " + ex.Message); return; }
+            bool ok;
+            try { ok = check(); } catch { ok = false; }
+            if (ok) Log.Ok(okText); else Log.Warn(badText);
+        }
+
         public static void Optimize(bool power, bool gameMode, bool dvr, bool gpu, bool hags = false)
         {
             var b = Backup.Load();
@@ -30,10 +40,15 @@ namespace VrOptimizer
                 try { ok = Power.Enable(b, laptop); } catch { ok = false; }
                 if (ok)
                 {
-                    Log.Ok("Схема питания «Игровой оптимизатор» включена — максимальная производительность.");
-                    Log.Ok("USB без экономии энергии — кабель Link не будет «засыпать».");
-                    Log.Ok("Wi-Fi адаптер работает на полную мощность.");
-                    Log.Ok("PCI Express без энергосбережения — меньше задержек.");
+                    Log.Ok("Схема «Игровой оптимизатор» включена и активна.");
+                    // каждую настройку перечитываем из схемы: «выключена» пишем, только если Windows её действительно выключила
+                    string[] good = { "USB: экономия энергии выключена — проверено.", "Wi-Fi: энергосбережение адаптера выключено — проверено.", "PCI Express: экономия энергии выключена — проверено." };
+                    string[] bad = { "USB: экономия энергии не выключилась — Windows не дала записать.", "Wi-Fi: энергосбережение не выключилось — Windows не дала записать.", "PCI Express: экономия энергии не выключилась — Windows не дала записать." };
+                    for (int i = 0; i < Power.Tweaks.Length && i < good.Length; i++)
+                    {
+                        if (Power.TweakOff(Power.Tweaks[i][0], Power.Tweaks[i][1])) Log.Ok(good[i]);
+                        else Log.Warn(bad[i]);
+                    }
                     if (laptop) Log.Tip("Ноутбук: играй с подключённой зарядкой, иначе Windows всё равно снизит мощность.");
                 }
                 else if (!Util.IsAdmin())
@@ -48,34 +63,45 @@ namespace VrOptimizer
             }
 
             if (gameMode)
-                Step("Игровой режим Windows включён.", delegate {
+                WriteChecked(delegate {
                     b.SetReg(@"HKCU:\Software\Microsoft\GameBar", "AutoGameModeEnabled", 1, RegistryValueKind.DWord, "gamemode", "");
                     b.SetReg(@"HKCU:\Software\Microsoft\GameBar", "AllowAutoGameMode", 1, RegistryValueKind.DWord, "gamemode", "");
-                });
+                }, () => Reg.GetInt(@"HKCU:\Software\Microsoft\GameBar", "AutoGameModeEnabled") == 1,
+                "Игровой режим Windows включён — проверено.", "Игровой режим Windows не включился: Windows не сохранила значение.");
 
             if (dvr)
-                Step("Запись игр Xbox Game Bar выключена.", delegate {
+                WriteChecked(delegate {
                     b.SetReg(@"HKCU:\System\GameConfigStore", "GameDVR_Enabled", 0, RegistryValueKind.DWord, "dvr", "");
                     b.SetReg(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", 0, RegistryValueKind.DWord, "dvr", "");
-                });
+                }, () => Reg.GetInt(@"HKCU:\System\GameConfigStore", "GameDVR_Enabled") == 0 && Reg.GetInt(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled") == 0,
+                "Запись Xbox Game Bar выключена — проверено.", "Запись Xbox Game Bar не выключилась: значение не сохранилось.");
 
             if (hags)
-                Step("Аппаратное планирование видеокарты включено. Заработает после перезагрузки.", delegate {
+                WriteChecked(delegate {
                     b.SetReg(Info.GpuSchedKey, "HwSchMode", 2, RegistryValueKind.DWord, "hags", "");
-                });
+                }, () => Reg.GetInt(Info.GpuSchedKey, "HwSchMode") == 2,
+                "Аппаратное планирование записано. Вступит после перезагрузки — если видеокарта и драйвер его поддерживают.",
+                "Аппаратное планирование не записалось: значение не сохранилось.");
 
             if (gpu)
             {
                 try
                 {
                     var names = new List<string>();
+                    int total = 0, saved = 0;
                     foreach (var s in Info.GetVrSoftware())
                     {
-                        foreach (var exe in s.Exes) b.SetReg(Info.GpuPrefKey, exe, "GpuPreference=2;", RegistryValueKind.String, "gpu", "");
+                        foreach (var exe in s.Exes)
+                        {
+                            total++;
+                            b.SetReg(Info.GpuPrefKey, exe, "GpuPreference=2;", RegistryValueKind.String, "gpu", "");
+                            if ((Reg.Get(Info.GpuPrefKey, exe) as string) == "GpuPreference=2;") saved++;
+                        }
                         if (s.Exes.Count > 0) names.Add(s.Name);
                     }
                     if (names.Count > 0) Log.Ok("На мощной видеокарте теперь работают: " + string.Join(", ", names) + ".");
                     else Log.Dim("VR-программы не найдены — пункт про видеокарту пропущен.");
+                    if (saved < total) Log.Warn(Lang.F("Не все программы записались: {0} из {1}.", saved, total));
                 }
                 catch (Exception ex) { Log.Bad("Видеокарта для VR — не получилось: " + ex.Message); }
             }

@@ -36,7 +36,7 @@ namespace VrOptimizer
     static class Profiles
     {
         public static readonly Dictionary<string, string> KindNames = new Dictionary<string, string> {
-            { "quality", "Качество" }, { "balance", "Баланс" }, { "fps", "Максимум FPS" }, { "vr", "VR" }, { "off", "Выключен" }
+            { "quality", "Качество" }, { "balance", "Баланс" }, { "fps", "Высокий приоритет" }, { "vr", "VR" }, { "off", "Выключен" }
         };
 
         static readonly string[] NotGames = {
@@ -514,9 +514,12 @@ namespace VrOptimizer
                 case "fps":
                     return new[] {
                         "Пресет «Низкие» или «Средние»: тени, эффекты и постобработка — низко" + (level >= 2 ? ", текстуры — высокие (видеопамяти хватает)." : ", текстуры — средние."),
+                        "Где менять текстуры: в меню графики игры, пункт «Качество текстур» (в некоторых играх — «Текстуры»).",
                         GpuVendor.V("V-Sync — выкл. NVIDIA Reflex — «Вкл + ускорение» (если есть в игре). Сглаживание — минимальное.",
                                     "V-Sync — выкл. AMD Anti-Lag 2 — вкл (если есть в игре), иначе Radeon Anti-Lag в AMD Software. Сглаживание — минимальное."),
-                        level >= 2 ? Up("DLSS — «Качество» или выкл: FPS и так высокий, а без него меньше задержка.") : Up("DLSS — «Баланс» или «Производительность»: это главный источник FPS."),
+                        level >= 2 ? Up("DLSS — «Качество»: картинка почти та же, FPS выше.") : Up("DLSS — «Баланс» или «Производительность»: это главный источник FPS."),
+                        GpuVendor.V("Frame Generation добавляет задержку — включай его, только если FPS ниже 60 и Reflex включён.",
+                                    "Frame Generation добавляет задержку — включай его, только если FPS ниже 60 и Anti-Lag 2 включён."),
                         GpuVendor.V("Если монитор с G-SYNC — ограничь FPS чуть ниже его частоты (например 141 для 144 Гц).",
                                     "Если монитор с FreeSync — ограничь FPS чуть ниже его частоты (например 141 для 144 Гц).")
                     };
@@ -582,7 +585,8 @@ namespace VrOptimizer
             if (off.Count > 0) Log.Dim("Без профиля: " + string.Join(", ", off));
             Log.Head("Что программа делает сама, когда запускаешь игру");
             Log.Info("Работает, пока программа открыта (её можно свернуть) и включено «Автоматически при запуске игры».");
-            Log.Tip("Игре — повышенный приоритет («Максимум FPS» — высокий), схема питания — на максимум, для VR — высокий приоритет SteamVR / Quest Link.");
+            Log.Tip("Игре — высокий приоритет у «Высокого приоритета» и повышенный у остальных. Питание — на максимум, у «Баланса» — сбалансированное. Для VR — высокий приоритет SteamVR / Quest Link.");
+            Log.Tip("Это прибавит FPS, только если игру тормозит процессор или экономия энергии. Просадки из-за видеокарты, видеопамяти или перегрева профиль не лечит.");
             Log.Tip("После игры всё возвращается, а здесь появится сводка: сколько играл, максимальная температура и загрузка видеокарты и процессора.");
         }
 
@@ -601,10 +605,14 @@ namespace VrOptimizer
             foreach (var a in Advice(kind, tier != null ? tier.Level : 1)) sb.AppendLine("•  " + a);
             sb.AppendLine();
             if (eff == "off") sb.Append("Профиль выключен — при запуске этой игры программа ничего не меняет.");
-            else if (eff == "balance") sb.Append("Когда игра запущена (если включено «Автоматически при запуске игры»): игре — повышенный приоритет, схема питания — сбалансированная. После игры всё вернётся само.");
-            else sb.Append("Когда игра запущена (если включено «Автоматически при запуске игры»): " +
-                           (kind == "fps" ? "игре — высокий приоритет" : "игре — повышенный приоритет") + ", питание — на максимум" +
-                           (kind == "vr" ? ", VR-программам — высокий приоритет" : "") + ". После игры всё вернётся само.");
+            else if (eff == "balance") sb.Append("Когда игра запущена (если включено «Автоматически при запуске игры»): игре — повышенный приоритет, схема питания — сбалансированная. Экономит энергию, FPS может быть ниже, чем у «Высокого приоритета». После игры всё вернётся.");
+            else
+            {
+                if (eff == "fps") sb.AppendLine("Когда игра запущена (если включено «Автоматически при запуске игры»): игре — высокий приоритет, питание — на максимум.");
+                else if (eff == "vr") sb.AppendLine("Когда игра запущена (если включено «Автоматически при запуске игры»): игре — повышенный приоритет, питание — на максимум, VR-программам — высокий приоритет.");
+                else sb.AppendLine("Когда игра запущена (если включено «Автоматически при запуске игры»): игре — повышенный приоритет, питание — на максимум.");
+                sb.Append("Это прибавит FPS, только если игру тормозит процессор или экономия энергии. Просадки из-за видеокарты, видеопамяти или перегрева профиль не лечит. После игры всё вернётся.");
+            }
             return sb.ToString();
         }
 
@@ -632,6 +640,7 @@ namespace VrOptimizer
             public DateTime Start;
             public string PrevPlan, OurPlan;
             public HashSet<int> Pids = new HashSet<int>();
+            public Dictionary<int, ProcessPriorityClass> Saved = new Dictionary<int, ProcessPriorityClass>();   // прежний приоритет процессов, которые программа повысила
         }
 
         public static Action<string, string> Notify;   // (текст, вид) — окно программы показывает это в «Результате»
@@ -700,7 +709,7 @@ namespace VrOptimizer
             {
                 var mine = running.Where(kv => kv.Value == active.Game).Select(kv => kv.Key).ToList();
                 if (mine.Count == 0) EndSession();
-                else foreach (var pid in mine) if (active.Pids.Add(pid)) Boost(pid, active.Game.Effective);
+                else foreach (var pid in mine) if (active.Pids.Add(pid)) Boost(pid, active.Game.Effective, active);
             }
         }
 
@@ -731,17 +740,62 @@ namespace VrOptimizer
             catch { }
         }
 
-        static void Boost(int pid, string kind)
+        // Повышает приоритет процесса игры и запоминает прежний (вернём после игры).
+        // Ответ: "high" или "above" — повысили; "kept" — уже был выше обычного; "blocked" — не дали; "gone" — процесс уже закрыт
+        static string Boost(int pid, string kind, Session s)
         {
             try
             {
                 using (var p = Process.GetProcessById(pid))
                 {
-                    var want = kind == "fps" ? ProcessPriorityClass.High : ProcessPriorityClass.AboveNormal;
-                    if (p.PriorityClass == ProcessPriorityClass.Normal) p.PriorityClass = want;
+                    if (p.PriorityClass != ProcessPriorityClass.Normal) return "kept";
+                    bool high = kind == "fps";
+                    p.PriorityClass = high ? ProcessPriorityClass.High : ProcessPriorityClass.AboveNormal;
+                    if (s != null) s.Saved[pid] = ProcessPriorityClass.Normal;
+                    return high ? "high" : "above";
                 }
             }
-            catch { }   // некоторые игры с античитом не дают менять приоритет — это нормально
+            catch (ArgumentException) { return "gone"; }
+            catch { return "blocked"; }   // некоторые игры с античитом не дают менять приоритет — программа так и пишет
+        }
+
+        static string PrioText(string st)
+        {
+            switch (st)
+            {
+                case "high": return Lang.T("высокий");
+                case "above": return Lang.T("повышенный");
+                case "kept": return Lang.T("уже был выше обычного, не менял");
+                case "gone": return Lang.T("процесс уже закрылся");
+                default: return Lang.T("Windows или античит не дали поменять");
+            }
+        }
+
+        static string PlanText(string st)
+        {
+            switch (st)
+            {
+                case "max": return Lang.T("переключил на максимум");
+                case "balanced": return Lang.T("переключил на сбалансированную");
+                case "already": return Lang.T("уже такая, не менял");
+                default: return Lang.T("не удалось переключить");
+            }
+        }
+
+        // Возвращает прежний приоритет процессам, которые программа повысила; возвращает, сколько не вышло
+        static int RestorePriorities(Session s)
+        {
+            int failed = 0;
+            foreach (var kv in s.Saved)
+            {
+                try
+                {
+                    using (var p = Process.GetProcessById(kv.Key)) p.PriorityClass = kv.Value;
+                }
+                catch (ArgumentException) { }   // процесс уже закрыт — возвращать нечего
+                catch { failed++; }
+            }
+            return failed;
         }
 
         // Схема питания на время игры: «Баланс» — сбалансированная (без максимума); остальные — выбранная пользователем или максимальная
@@ -756,29 +810,43 @@ namespace VrOptimizer
         {
             var s = new Session { Game = g, Start = DateTime.Now };
             string kind = g.Effective;
-            foreach (var pid in pids) { s.Pids.Add(pid); Boost(pid, kind); }
+            var results = new List<string>();
+            foreach (var pid in pids) { s.Pids.Add(pid); results.Add(Boost(pid, kind, s)); }
+            string prio = results.Contains("high") ? "high" : results.Contains("above") ? "above" : results.Contains("blocked") ? "blocked" : results.Contains("kept") ? "kept" : "gone";
 
             // схема питания — на максимум на время игры
+            string plan = "failed";
             try
             {
                 s.PrevPlan = Power.ActiveGuid();
                 var b = Backup.Load();
                 string target = GamePlanFor(kind, b.PowerPlanNew);
-                if (s.PrevPlan != null && s.PrevPlan != target && Power.Exists(target))
+                if (s.PrevPlan == null || !Power.Exists(target)) plan = "failed";
+                else if (s.PrevPlan == target) plan = "already";
+                else
                 {
                     Util.Run("powercfg.exe", "/setactive " + target);
                     s.OurPlan = target;
                     restorePlan = s.PrevPlan;
                     SaveSettings();
+                    plan = kind == "balance" ? "balanced" : "max";
                 }
             }
-            catch { }
+            catch { plan = "failed"; }
 
             if (kind == "vr")
                 foreach (var n in Info.BoostNames)
                     foreach (var p in Process.GetProcessesByName(n))
                     {
-                        try { if (p.PriorityClass == ProcessPriorityClass.Normal) p.PriorityClass = ProcessPriorityClass.High; } catch { }
+                        try
+                        {
+                            if (p.PriorityClass == ProcessPriorityClass.Normal)
+                            {
+                                s.Saved[p.Id] = ProcessPriorityClass.Normal;   // запомнить, чтобы вернуть после игры
+                                p.PriorityClass = ProcessPriorityClass.High;
+                            }
+                        }
+                        catch { }
                         p.Dispose();
                     }
 
@@ -789,6 +857,13 @@ namespace VrOptimizer
             SysMonitor.StartStats();
             lock (sync) active = s;
             Say("Запущена игра «" + g.Name + "» — включён профиль «" + KindNames[kind] + "»" + (s.OurPlan != null ? (kind == "balance" ? ", схема питания — сбалансированная" : ", питание на максимуме") : "") + ".", "ok");
+            Say(Lang.F("Приоритет игры: {0}.", PrioText(prio)), prio == "blocked" ? "warn" : "info");
+            if (plan == "failed" || plan == "already") Say(Lang.F("Схема питания: {0}.", PlanText(plan)), plan == "failed" ? "warn" : "info");
+            if (kind != "balance")
+            {
+                try { if (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline) Say(Lang.T("Ноутбук работает от батареи — подключи зарядку, иначе видеокарта сильно режет мощность."), "warn"); }
+                catch { }
+            }
         }
 
         static void EndSession()
@@ -796,17 +871,26 @@ namespace VrOptimizer
             Session s;
             lock (sync) { s = active; active = null; }
             if (s == null) return;
+
+            // схему питания возвращаем, только если её никто не менял во время игры
+            string left = null;
             try
             {
-                if (s.OurPlan != null && Power.ActiveGuid() == s.OurPlan && Power.Exists(s.PrevPlan)) Util.Run("powercfg.exe", "/setactive " + s.PrevPlan);
+                if (s.OurPlan != null)
+                {
+                    if (Power.ActiveGuid() != s.OurPlan) left = "схему питания поменяли во время игры, её не трогал";
+                    else if (Power.Exists(s.PrevPlan)) Util.Run("powercfg.exe", "/setactive " + s.PrevPlan);
+                    else left = "не удалось вернуть схему питания";
+                }
             }
-            catch { }
+            catch { left = "не удалось вернуть схему питания"; }
             restorePlan = null;
             SaveSettings();
             var stats = SysMonitor.TakeStats();
             SysMonitor.Release();
             SysMonitor.Quiet = false;
             SetYield(false);
+            int notBack = RestorePriorities(s);   // приоритеты процессов — как были до игры
 
             // Отчёт об игре: цифры, выводы и советы; хранится в истории (последние 30 игр)
             Headset hs = null;
@@ -814,7 +898,11 @@ namespace VrOptimizer
             var report = GameReport.Build(s.Game.Name, s.Game.Effective, s.Start, DateTime.Now, stats, hs);
             GameHistory.Add(report);
             LastSession = report.Line + " · " + string.Format("закрыта в {0:HH:mm}", report.End);
-            Say("Игра «" + s.Game.Name + "» закрыта (" + report.Played + "). Всё вернул как было.", "head");
+            var problems = new List<string>();
+            if (left != null) problems.Add(Lang.T(left));
+            if (notBack > 0) problems.Add(Lang.F("приоритет не вернулся у {0} процесс(ов)", notBack));
+            if (problems.Count == 0) Say("Игра «" + s.Game.Name + "» закрыта (" + report.Played + "). Всё вернул как было.", "head");
+            else Say(Lang.F("Игра «{0}» закрыта ({1}). Вернул не всё: {2}.", s.Game.Name, report.Played, string.Join("; ", problems)), "head");
             Say(report.Line, "info");
             foreach (var n in report.Notes) Say(n[1], n[0]);
             var cb = ReportReady;

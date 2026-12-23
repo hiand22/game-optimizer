@@ -127,7 +127,7 @@ namespace VrOptimizer
                     string av = AmdGpu.SoftwareVersion();
                     if (av != null) Log.Ok("AMD Software " + av + " установлен.");
                     else if (!AmdGpu.SoftwareInstalled) Log.Warn("AMD Software (Adrenalin) не найден — без него нет Anti-Lag, FSR 4.1, Fluid Motion Frames и автоматического разгона. Скачай драйвер с сайта AMD.");
-                    if (av != null && AmdGpu.Fsr41NeedsNewDriver(AmdGpu.Name, av)) Log.Warn("Для FSR 4.1 на RX 6000 нужен AMD Software 26.10.1 или новее — обнови драйвер.");
+                    if (av != null && AmdGpu.Fsr41NeedsNewDriver(AmdGpu.Name, av)) Log.Warn("Для FSR 4.1 на RX 6000 и RX 7000 нужен AMD Software 26.10.1 или новее — обнови драйвер.");
                     Log.Tip("Раздел AMD подскажет, что включить в AMD Software для игр и VR, и какие технологии есть у " + AmdGpu.ShortName + ".");
                 }
 
