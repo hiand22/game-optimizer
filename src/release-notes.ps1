@@ -13,7 +13,7 @@ function New-ReleaseNotes([string]$version, [string]$whatsNew, [string]$repo, [s
     if (-not $whatsNewEn.Trim()) { throw 'Нет английского «What''s new» (whatsnew.en.txt) — он главный в описании выпуска.' }
     $curl = "``````bash`n" +
             "curl -LO https://github.com/$repo/releases/latest/download/game-optimizer-linux.sh`n" +
-            "sudo bash game-optimizer-linux.sh`n" +
+            "bash game-optimizer-linux.sh`n" +
             "```````n`n"
     $en = "## What's new in $version`n`n" + (Format-Items $whatsNewEn) + "`n`n" +
           "## Installing on Windows`n`n" +
