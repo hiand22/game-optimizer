@@ -12,11 +12,12 @@ namespace VrOptimizer
     {
         static string S(ManagementBaseObject o, string p) { return Util.S(Util.P(o, p)); }
 
-        // Сильная встроенная графика: Radeon 680M–890M и Ryzen AI Max (8050S/8060S), Intel Arc в процессорах Core Ultra
+        // Сильная встроенная графика: Radeon 680M–890M и Ryzen AI Max (8050S/8060S), Intel Arc в процессорах Core Ultra.
+        // Radeon 610M (Ryzen 7020 и 7045) — слабая: в ней всего два блока
         public static bool StrongIntegrated(string name)
         {
             name = name ?? "";
-            if (Regex.IsMatch(name, @"Radeon\s*(\(TM\)\s*)?([6-9]\d0M|80[0-9]0S)\b", RegexOptions.IgnoreCase)) return true;
+            if (Regex.IsMatch(name, @"Radeon\s*(\(TM\)\s*)?(6[2-9]0M|[7-9]\d0M|80[0-9]0S)\b", RegexOptions.IgnoreCase)) return true;
             return Regex.IsMatch(name, @"Intel.*Arc", RegexOptions.IgnoreCase);
         }
         static long L(ManagementBaseObject o, string p) { return Util.L(Util.P(o, p)); }
@@ -33,6 +34,8 @@ namespace VrOptimizer
             if (Regex.IsMatch(name, @"Pentium|Celeron|Core\(TM\)\s*2|Core\s*2\b|Atom", RegexOptions.IgnoreCase)) return true;
             var gen = Regex.Match(name, @"(\d{1,2})(st|nd|rd|th)\s+Gen", RegexOptions.IgnoreCase);
             if (gen.Success) return int.Parse(gen.Groups[1].Value) < 3;
+            // 1-е поколение Intel писала без дефиса: «Core(TM) i5 CPU 750 @ 2.67GHz», «Core(TM) i7 CPU Q 720 @ 1.60GHz»
+            if (Regex.IsMatch(name, @"i[3579]\s+CPU\s+([A-Z]{1,2}\s+)?\d{3}\b", RegexOptions.IgnoreCase)) return true;
             var model = Regex.Match(name, @"i[3579]-(\d{3,5})", RegexOptions.IgnoreCase);
             if (!model.Success) return false;
             string d = model.Groups[1].Value;
@@ -40,19 +43,29 @@ namespace VrOptimizer
             return d.Length == 3 || (d.Length == 4 && d[0] == '2');
         }
 
+        // Хватит ли процессора. Без ответа Windows (служба WMI отключена или сломана) ядер 0 — это «неизвестно», а не «мало»
+        internal static void CpuVerdict(string cpuName, long cores)
+        {
+            if (cores <= 0) { Log.Warn("Windows не сообщил, какой здесь процессор. Посмотри его в диспетчере задач, на вкладке «Производительность»."); return; }
+            if (cores < 4) Log.Bad("Меньше 4 ядер — для современных игр и VR этого мало, игры могут дёргаться.");
+            else if (cores < 6) Log.Warn("Процессор на минимуме для игр и VR — перед игрой обязательно закрывай лишние программы.");
+            else Log.Ok("Процессора для игр и VR хватает.");
+            if (IsBelowCpuMinimum(cpuName, cores)) Log.Warn("Процессор ниже минимума программы (Intel Core i5 3-го поколения) — в тяжёлых играх и VR ожидай просадки FPS.");
+            else if (IsIntelCpu(cpuName) && cpuName.IndexOf("Core", StringComparison.OrdinalIgnoreCase) >= 0) Log.Info("Процессор не ниже минимума программы (Intel Core i5 3-го поколения).");
+            else Log.Info("Минимум программы — Intel Core i5 3-го поколения (4 ядра). Свой процессор сравни с ним по скорости.");
+        }
+
         public static void Run()
         {
             Log.Reset();
-            var os = Util.Wmi("SELECT Caption, BuildNumber, FreePhysicalMemory FROM Win32_OperatingSystem").FirstOrDefault();
-            var cs = Util.Wmi("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem").FirstOrDefault();
+            var os = Util.Wmi("SELECT Caption, BuildNumber FROM Win32_OperatingSystem").FirstOrDefault();
             var cpu = Util.Wmi("SELECT Name, NumberOfCores, NumberOfLogicalProcessors, LoadPercentage FROM Win32_Processor").FirstOrDefault();
-            var bats = Util.Wmi("SELECT BatteryStatus FROM Win32_Battery");
-            bool laptop = bats.Count > 0;
+            bool laptop = Laptop.IsLaptop;   // батарею Windows показывает и на обычном ПК с бесперебойником
             var soft = Info.GetVrSoftware();
             var softNames = soft.Select(s => s.Name).ToList();
 
             Log.Head("Проверка компьютера для игр и VR");
-            Log.Dim(string.Format("{0}, сборка {1} — {2}", S(os, "Caption"), S(os, "BuildNumber"), laptop ? "ноутбук" : "компьютер"));
+            Log.Dim(S(os, "Caption") + ", " + Lang.F("сборка {0}", S(os, "BuildNumber")) + " — " + Lang.T(laptop ? "ноутбук" : "компьютер"));
 
             // --- Видеокарта
             Log.Head("Видеокарта — самое важное для игр и VR");
@@ -63,8 +76,7 @@ namespace VrOptimizer
             {
                 var parts = new List<string> { g.Name };
                 if (g.VramGB > 0) parts.Add(string.Format("{0:0.#} ГБ видеопамяти", g.VramGB));
-                if (!string.IsNullOrEmpty(g.Driver)) parts.Add("драйвер " + g.Driver);
-                if (g.DriverDate.HasValue) parts.Add("от " + g.DriverDate.Value.ToString("dd.MM.yyyy"));
+                if (!string.IsNullOrEmpty(g.Driver)) parts.Add(g.DriverDate.HasValue ? Lang.F("драйвер {0} от {1}", g.Driver, g.DriverDate.Value.ToString("dd.MM.yyyy")) : Lang.F("драйвер {0}", g.Driver));
                 Log.Info(string.Join("  ·  ", parts));
             }
             if (gpus.Count == 0)
@@ -111,7 +123,7 @@ namespace VrOptimizer
                         {
                             var c = Nv.Find(key);
                             int i = Nv.CurrentIndex(c, nv);
-                            return i >= 0 ? Nv.Short(c.Choices[i].Text) : "своё значение";
+                            return i >= 0 ? Nv.Short(Lang.T(c.Choices[i].Text)) : Lang.T("своё значение");
                         };
                         var power = Nv.Find("power");
                         if (Nv.CurrentIndex(power, nv) == 2) Log.Ok("NVIDIA: режим электропитания — максимальная производительность.");
@@ -134,7 +146,7 @@ namespace VrOptimizer
                 if (igpus.Count > 0)
                 {
                     var vrExes = soft.SelectMany(s => s.Exes).ToList();
-                    int onDgpu = vrExes.Count(e => (Reg.Get(Info.GpuPrefKey, e) as string) == "GpuPreference=2;");
+                    int onDgpu = vrExes.Count(GpuChoice.IsFast);
                     if (vrExes.Count > 0 && onDgpu < vrExes.Count)
                         Log.Warn("Две видеокарты (встроенная + мощная). VR-программы могут запускаться на слабой встроенной — включи это в разделе VR.");
                     else if (vrExes.Count > 0)
@@ -146,13 +158,8 @@ namespace VrOptimizer
             Log.Head("Процессор");
             long cores = L(cpu, "NumberOfCores");
             string cpuName = Regex.Replace(S(cpu, "Name"), @"\s+", " ").Trim();
-            Log.Info(Lang.F("{0} — ядер: {1}, потоков: {2}", cpuName, cores, L(cpu, "NumberOfLogicalProcessors")));
-            if (cores < 4) Log.Bad("Меньше 4 ядер — для современных игр и VR этого мало, игры могут дёргаться.");
-            else if (cores < 6) Log.Warn("Процессор на минимуме для игр и VR — перед игрой обязательно закрывай лишние программы.");
-            else Log.Ok("Процессора для игр и VR хватает.");
-            if (Checks.IsBelowCpuMinimum(cpuName, cores)) Log.Warn("Процессор ниже минимума программы (Intel Core i5 3-го поколения) — в тяжёлых играх и VR ожидай просадки FPS.");
-            else if (IsIntelCpu(cpuName)) Log.Info("Процессор не ниже минимума программы (Intel Core i5 3-го поколения).");
-            else Log.Info("Минимум программы — Intel Core i5 3-го поколения (4 ядра). Процессор AMD сравни по скорости.");
+            if (cores > 0) Log.Info(Lang.F("{0} — ядер: {1}, потоков: {2}", cpuName, cores, L(cpu, "NumberOfLogicalProcessors")));
+            CpuVerdict(cpuName, cores);
             object loadObj = Util.P(cpu, "LoadPercentage");
             if (loadObj != null)
             {
@@ -163,61 +170,33 @@ namespace VrOptimizer
 
             // --- Память
             Log.Head("Оперативная память");
-            double totalGb = Math.Round(L(cs, "TotalPhysicalMemory") / 1073741824.0, 1);
-            double freeGb = Math.Round(L(os, "FreePhysicalMemory") / 1048576.0, 1);
+            double totalGb = Info.TotalRamGB(), freeGb = Info.FreeRamGB();
             var sticks = Util.Wmi("SELECT ConfiguredClockSpeed FROM Win32_PhysicalMemory");
             long speed = sticks.Count > 0 ? sticks.Max(s => Util.L(Util.P(s, "ConfiguredClockSpeed"))) : 0;
-            string line = string.Format("Всего {0:0.#} ГБ, свободно сейчас {1:0.#} ГБ", totalGb, freeGb);
-            if (sticks.Count > 0) line += string.Format(", планок: {0}", sticks.Count);
-            if (speed > 0) line += string.Format(", частота {0} МГц", speed);
+            string line = Lang.F("Всего {0} ГБ", totalGb.ToString("0.#")) + ", " + Lang.F("свободно сейчас {0} ГБ", freeGb.ToString("0.#"));
+            if (sticks.Count > 0) line += ", " + Lang.F("планок: {0}", sticks.Count);
+            if (speed > 0) line += ", " + Lang.F("частота {0} МГц", speed);
             Log.Info(line);
             if (totalGb < 7.5) Log.Bad("Меньше 8 ГБ — для игр и VR очень мало, всё будет тормозить.");
-            else if (totalGb < 15) Log.Warn("8 ГБ — минимум. Перед игрой закрывай браузер и лишние программы.");
+            else if (totalGb < 15) Log.Warn("8 ГБ — минимум. Перед игрой закрывай браузер и лишние программы: «Профили игр» → «Подготовка к игре».");
             else Log.Ok("Памяти хватает.");
             if (freeGb < 3 && totalGb >= 7.5) Log.Warn("Сейчас свободно мало памяти — загляни в «Профили игр», блок «Подготовка к игре».");
             if (sticks.Count == 1) Log.Tip("Стоит одна планка памяти (одноканальный режим) — это может снижать FPS. Две одинаковые планки обычно быстрее.");
 
-            // --- Питание
-            Log.Head("Питание");
-            string planGuid, planName;
-            Power.GetActive(out planGuid, out planName);
-            var bk = Backup.Load();
-            string planLabel = string.IsNullOrEmpty(planName) ? planGuid : planName;
-            bool fast = planGuid == Power.Ultimate || planGuid == Power.High
-                        || (!string.IsNullOrEmpty(bk.PowerPlanNew) && planGuid == bk.PowerPlanNew)
-                        || Power.IsHigh(planGuid, planName);
-            if (fast) Log.Ok(Lang.F("Схема питания «{0}» — работает на максимум.", planLabel));
-            else
+            var boost = BoostState.Read(Backup.Load());
+            PowerSection(boost);
+            WindowsSection(boost);
+            Monitors(ScreenHz.All(), Laptop.OnBattery);
+            if (MemoryIntegrity.Running())
             {
-                string overlay = Reg.Get(@"HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes", "ActiveOverlayAcPowerScheme") as string;
-                if (string.Equals(overlay, "ded574b5-45a0-4f42-8737-46345c09c238", StringComparison.OrdinalIgnoreCase))
-                    Log.Tip(Lang.F("Схема питания «{0}» с режимом «Максимальная производительность» — неплохо, но «Ускорить для VR» ещё уберёт экономию энергии USB и Wi-Fi.", planLabel));
-                else
-                    Log.Warn(Lang.F("Схема питания «{0}» — Windows экономит энергию и может снижать частоты во время игры.", planLabel));
+                Log.Info("«Целостность памяти» включена: она защищает Windows от вредоносных драйверов. В играх это обычно минус несколько процентов FPS, на старых процессорах — больше. С октября 2026 года Windows может включить её сама при обновлении.");
+                Log.Tip("Если FPS хватает, оставь её включённой: это защита, и некоторые античиты могут её требовать. Где она: «Безопасность Windows» → «Безопасность устройства».");
             }
-            int? usb = Power.SettingAc(Power.Tweaks[0][0], Power.Tweaks[0][1]);
-            if (usb == 1) Log.Warn("Экономия энергии USB включена — кабель Link может отключаться или лагать.");
-            else if (usb == 0) Log.Ok("Экономия энергии USB выключена.");
-            if (laptop)
-            {
-                long st = Util.L(Util.P(bats[0], "BatteryStatus"));
-                if (new long[] { 2, 3, 6, 7, 8, 9 }.Contains(st)) Log.Ok("Ноутбук подключён к зарядке.");
-                else Log.Bad("Ноутбук работает от батареи — подключи зарядку, иначе видеокарта сильно режет мощность.");
-            }
-
-            // --- Настройки Windows
-            Log.Head("Настройки Windows");
-            if (Reg.GetInt(@"HKCU:\Software\Microsoft\GameBar", "AutoGameModeEnabled") == 0) Log.Warn("Игровой режим Windows выключен.");
-            else Log.Ok("Игровой режим Windows включён.");
-            int? dvr = Reg.GetInt(@"HKCU:\System\GameConfigStore", "GameDVR_Enabled");
-            int? cap = Reg.GetInt(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled");
-            if (dvr == 0 || cap == 0) Log.Ok("Запись игр Xbox Game Bar выключена.");
-            else Log.Warn("Запись игр Xbox Game Bar включена — немного нагружает систему во время игры.");
             try
             {
                 var c = new DriveInfo("C");
                 long freeC = c.AvailableFreeSpace / 1073741824L;
-                if (freeC < 15) Log.Warn(string.Format("На диске C: свободно всего {0} ГБ — Windows и игры могут подтормаживать. Освободи место.", freeC));
+                if (freeC < 15) Log.Warn(string.Format("На диске C: свободно всего {0} ГБ — Windows и игры могут подтормаживать. Освободи место: временные файлы можно удалить в разделе «Ускорение».", freeC));
                 else Log.Ok(string.Format("На диске C: свободно {0} ГБ.", freeC));
             }
             catch { }
@@ -253,6 +232,42 @@ namespace VrOptimizer
             }
         }
 
+        public static void PowerSection(BoostState s)
+        {
+            Log.Head("Питание");
+            if (s.PowerMax) Log.Ok(Lang.F("Схема питания «{0}» — работает на максимум.", s.Plan));
+            else if (s.BestMode)
+                Log.Tip(Lang.F("Схема питания «{0}» с режимом «Оптимальная производительность» — неплохо, но «Питание на максимум» в разделе «Ускорение» ещё уберёт экономию энергии USB и Wi-Fi.", s.Plan));
+            else if (s.Plan != null)
+                Log.Warn(Lang.F("Схема питания «{0}» — Windows экономит энергию и может снижать частоты во время игры. Включи «Питание на максимум» в разделе «Ускорение».", s.Plan));
+            int? usb = Power.SettingAc(Power.Tweaks[0][0], Power.Tweaks[0][1]);
+            if (usb == 1) Log.Warn("Экономия энергии USB включена — кабель Link может отключаться или лагать. Её выключает «Питание на максимум» в разделе «Ускорение».");
+            else if (usb == 0) Log.Ok("Экономия энергии USB выключена.");
+            if (!Laptop.IsLaptop || !Laptop.HasBattery) return;
+            if (Laptop.OnAc) Log.Ok("Ноутбук подключён к зарядке.");
+            else Log.Bad("Ноутбук работает от батареи — подключи зарядку, иначе видеокарта сильно режет мощность.");
+        }
+
+        public static void WindowsSection(BoostState s)
+        {
+            Log.Head("Настройки Windows");
+            if (s.GameMode) Log.Ok("Игровой режим Windows включён."); else Log.Warn("Игровой режим Windows выключен. Включи его в разделе «Ускорение».");
+            if (!s.Recording) Log.Ok("Запись игр Xbox Game Bar выключена.");
+            else if (s.Background) Log.Warn("Xbox Game Bar всё время записывает игру в фоне — это нагружает видеокарту. Не нужно — выключи в разделе «Ускорение».");
+            else Log.Ok("Xbox Game Bar записывает игру только по кнопке: в фоне записи нет.");
+        }
+
+        // Монитор на 144 Гц часто так и остаётся на 60. От батареи низкая частота — нормально: ноутбук бережёт заряд
+        public static void Monitors(IEnumerable<MonitorRate> all, bool onBattery)
+        {
+            foreach (var m in all)
+            {
+                if (onBattery || !m.Low) { Log.Ok(Lang.F("Монитор {0}×{1}: {2} Гц.", m.Width, m.Height, m.Now)); continue; }
+                string t = Lang.F("Монитор {0}×{1} работает на {2} Гц, а умеет {3} Гц. Включи: «Параметры» → «Система» → «Дисплей» → «Расширенные настройки дисплея» → «Выберите частоту обновления».", m.Width, m.Height, m.Now, m.Max);
+                if (m.Now < 100) Log.Warn(t); else Log.Tip(t);
+            }
+        }
+
         // Проверка для раздела «VR»
         public static void RunVr()
         {
@@ -270,7 +285,7 @@ namespace VrOptimizer
             if (gpus.Any(g => g.Integrated) && gpus.Any(g => !g.Integrated && !g.Basic))
             {
                 var vrExes = soft.SelectMany(s => s.Exes).ToList();
-                int onDgpu = vrExes.Count(e => (Reg.Get(Info.GpuPrefKey, e) as string) == "GpuPreference=2;");
+                int onDgpu = vrExes.Count(GpuChoice.IsFast);
                 if (vrExes.Count > 0 && onDgpu < vrExes.Count) Log.Warn("Две видеокарты: VR-программы могут запускаться на слабой встроенной — нажми «VR-программы на мощную видеокарту» выше.");
                 else if (vrExes.Count > 0) Log.Ok("VR-программы привязаны к мощной видеокарте.");
             }
@@ -366,7 +381,7 @@ namespace VrOptimizer
             {
                 string band = Info.WifiBand();
                 string speed = Info.SpeedText(wifi[0].Bps);
-                string txt = band != null ? Lang.F("ПК подключён по Wi-Fi ({0}, {1})", speed, band) : Lang.F("ПК подключён по Wi-Fi ({0})", speed);
+                string txt = band != null ? Lang.F("ПК подключён по Wi-Fi ({0}, {1})", speed, Lang.T(band)) : Lang.F("ПК подключён по Wi-Fi ({0})", speed);
                 Log.Info(txt);
                 if (band != null && band.StartsWith("2")) Log.Bad("ПК на Wi-Fi 2,4 ГГц — для беспроводного VR это слишком медленно.");
                 Log.Tip("Для Air Link и Virtual Desktop лучше подключить ПК к роутеру кабелем, а шлем — по Wi-Fi на 5 или 6 ГГц. Wi-Fi 7 — это стандарт, а не отдельный диапазон: он работает на тех же 2,4, 5 и 6 ГГц. Если играешь по кабелю Link, это неважно.");

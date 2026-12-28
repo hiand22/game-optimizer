@@ -27,15 +27,16 @@ namespace VrOptimizer
             if (ok) Log.Ok(okText); else Log.Warn(badText);
         }
 
-        public static void Optimize(bool power, bool gameMode, bool dvr, bool gpu, bool hags = false)
+        public static void Optimize(bool power, bool gameMode, bool dvr, bool gpu, bool hags = false, bool windowed = false)
         {
             var b = Backup.Load();
-            b.WarnDamaged(Log.Warn);
             Log.Head("Ускорение ПК");
+            if (!b.Ready(Log.Warn)) return;
+            var begin = Log.Begin();
 
             if (power)
             {
-                bool laptop = Util.Wmi("SELECT BatteryStatus FROM Win32_Battery").Count > 0;
+                bool laptop = Laptop.IsLaptop;   // батарею Windows показывает и на обычном ПК с бесперебойником
                 bool ok = false;
                 try { ok = Power.Enable(b, laptop); } catch { ok = false; }
                 if (ok)
@@ -44,21 +45,25 @@ namespace VrOptimizer
                     // каждую настройку перечитываем из схемы: «выключена» пишем, только если Windows её действительно выключила
                     string[] good = { "USB: экономия энергии выключена — проверено.", "Wi-Fi: энергосбережение адаптера выключено — проверено.", "PCI Express: экономия энергии выключена — проверено." };
                     string[] bad = { "USB: экономия энергии не выключилась — Windows не дала записать.", "Wi-Fi: энергосбережение не выключилось — Windows не дала записать.", "PCI Express: экономия энергии не выключилась — Windows не дала записать." };
+                    string[] none = { "USB: такой настройки питания на этом компьютере нет.", "Wi-Fi: такой настройки питания на этом компьютере нет.", "PCI Express: такой настройки питания на этом компьютере нет." };
                     for (int i = 0; i < Power.Tweaks.Length && i < good.Length; i++)
                     {
-                        if (Power.TweakOff(Power.Tweaks[i][0], Power.Tweaks[i][1])) Log.Ok(good[i]);
+                        bool? off = Power.TweakOff(Power.Tweaks[i][0], Power.Tweaks[i][1]);
+                        if (off == null) Log.Dim(none[i]);
+                        else if (off.Value) Log.Ok(good[i]);
                         else Log.Warn(bad[i]);
                     }
                     if (laptop) Log.Tip("Ноутбук: играй с подключённой зарядкой, иначе Windows всё равно снизит мощность.");
                 }
-                else if (!Util.IsAdmin())
+                else if (!BoostState.Device.Admin)
                 {
                     Log.Bad("Не получилось включить схему питания: нужны права администратора. Закрой программу, запусти снова и нажми «Да» в окне Windows.");
                 }
                 else
                 {
-                    Log.Warn("Windows не дал создать схему питания (так бывает на некоторых ноутбуках). Открываю настройки — выбери «Режим питания: Максимальная производительность».");
-                    try { Process.Start("ms-settings:powersleep"); } catch { }
+                    Log.Warn(string.IsNullOrEmpty(b.PowerPlanNew) ? "Windows не дал создать схему питания (так бывает на некоторых ноутбуках). Открываю настройки — выбери «Режим питания: Оптимальная производительность»."
+                                                                  : "Схема питания создана, но Windows её не включила. Открываю настройки — выбери «Режим питания: Оптимальная производительность».");
+                    BoostState.Device.OpenPowerSettings();
                 }
             }
 
@@ -76,12 +81,29 @@ namespace VrOptimizer
                 }, () => Reg.GetInt(@"HKCU:\System\GameConfigStore", "GameDVR_Enabled") == 0 && Reg.GetInt(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled") == 0,
                 "Запись Xbox Game Bar выключена — проверено.", "Запись Xbox Game Bar не выключилась: значение не сохранилось.");
 
+            if (windowed)
+            {
+                if (WindowedGames.On) Log.Ok("Оптимизация для игр в оконном режиме уже включена.");
+                else
+                    WriteChecked(delegate { WindowedGames.Enable(b); }, () => WindowedGames.On,
+                        "Оптимизация для игр в оконном режиме включена — проверено. Подействует после перезапуска игры.",
+                        "Оптимизация для игр в оконном режиме не включилась: Windows не сохранила значение.");
+            }
+
             if (hags)
-                WriteChecked(delegate {
-                    b.SetReg(Info.GpuSchedKey, "HwSchMode", 2, RegistryValueKind.DWord, "hags", "");
-                }, () => Reg.GetInt(Info.GpuSchedKey, "HwSchMode") == 2,
-                "Аппаратное планирование записано. Вступит после перезагрузки — если видеокарта и драйвер его поддерживают.",
-                "Аппаратное планирование не записалось: значение не сохранилось.");
+            {
+                // менять нечего: драйвер уже держит его включённым (и в реестре не записано «выключить») или вообще не умеет
+                var gs = BoostState.Device.Scheduler();
+                if (gs == GpuScheduler.State.On && BoostState.Device.Int(Info.GpuSchedKey, "HwSchMode") != 1) Log.Ok("Аппаратное планирование видеокарты уже включено.");
+                else if (gs == GpuScheduler.State.None) Log.Warn("Аппаратное планирование не включить: видеокарта или её драйвер этого не умеют.");
+                else
+                    WriteChecked(delegate {
+                        b.SetReg(Info.GpuSchedKey, "HwSchMode", 2, RegistryValueKind.DWord, "hags", "");
+                    }, () => Reg.GetInt(Info.GpuSchedKey, "HwSchMode") == 2,
+                    gs == GpuScheduler.State.Unknown ? "Аппаратное планирование записано. Вступит после перезагрузки — если видеокарта и драйвер его поддерживают."
+                                                     : "Аппаратное планирование записано. Включится после перезагрузки.",
+                    "Аппаратное планирование не записалось: значение не сохранилось.");
+            }
 
             if (gpu)
             {
@@ -91,23 +113,20 @@ namespace VrOptimizer
                     int total = 0, saved = 0;
                     foreach (var s in Info.GetVrSoftware())
                     {
-                        foreach (var exe in s.Exes)
-                        {
-                            total++;
-                            b.SetReg(Info.GpuPrefKey, exe, "GpuPreference=2;", RegistryValueKind.String, "gpu", "");
-                            if ((Reg.Get(Info.GpuPrefKey, exe) as string) == "GpuPreference=2;") saved++;
-                        }
-                        if (s.Exes.Count > 0) names.Add(s.Name);
+                        int good = s.Exes.Count(exe => GpuChoice.UseFast(b, exe, "gpu"));
+                        total += s.Exes.Count;
+                        saved += good;
+                        if (good > 0) names.Add(s.Name);
                     }
                     if (names.Count > 0) Log.Ok("На мощной видеокарте теперь работают: " + string.Join(", ", names) + ".");
-                    else Log.Dim("VR-программы не найдены — пункт про видеокарту пропущен.");
+                    else if (total == 0) Log.Dim("VR-программы не найдены — пункт про видеокарту пропущен.");
                     if (saved < total) Log.Warn(Lang.F("Не все программы записались: {0} из {1}.", saved, total));
                 }
                 catch (Exception ex) { Log.Bad("Видеокарта для VR — не получилось: " + ex.Message); }
             }
 
             b.Save();
-            Log.Head("Готово!");
+            if (!Log.Finish(begin)) return;
             Log.Tip("Перезапусти игры и VR-программы, чтобы всё подхватилось (а лучше перезагрузи компьютер).");
             Log.Tip("Перед игрой загляни в «Профили игр» — блок «Подготовка к игре» закроет лишнее и освободит память.");
             Log.Tip("Отменить всё можно в «Настройках» → «Вернуть как было».");
@@ -118,30 +137,35 @@ namespace VrOptimizer
         {
             Log.Head("Игры на мощной видеокарте");
             var b = Backup.Load();
+            if (!b.Ready(Log.Warn)) return;
             var names = new List<string>();
-            int files = 0;
+            int files = 0, total = 0, saved = 0;
+            Func<List<string>, string, bool> use = delegate(List<string> exes, string group)
+            {
+                int good = exes.Count(exe => GpuChoice.UseFast(b, exe, group));
+                total += exes.Count;
+                saved += good;
+                return good > 0;
+            };
             foreach (var g in games ?? new List<GameInfo>())
             {
                 try
                 {
                     var exes = Laptop.GameExes(g.Dir);
-                    foreach (var exe in exes) b.SetReg(Info.GpuPrefKey, exe, "GpuPreference=2;", RegistryValueKind.String, "gpugames", "");
-                    if (exes.Count > 0) { names.Add(g.Name); files += exes.Count; }
+                    if (use(exes, "gpugames")) { names.Add(g.Name); files += exes.Count; }
                 }
                 catch (Exception ex) { Log.Warn(g.Name + ": не получилось — " + ex.Message); }
             }
             try
             {
-                foreach (var s in Info.GetVrSoftware())
-                {
-                    foreach (var exe in s.Exes) b.SetReg(Info.GpuPrefKey, exe, "GpuPreference=2;", RegistryValueKind.String, "gpu", "");
-                    if (s.Exes.Count > 0) names.Add(s.Name);
-                }
+                foreach (var s in Info.GetVrSoftware()) if (use(s.Exes, "gpu")) names.Add(s.Name);
             }
             catch (Exception ex) { Log.Warn("VR-программы: не получилось — " + ex.Message); }
             b.Save();
-            if (names.Count == 0) { Log.Dim("Игры не найдены — менять нечего. Нажми «Найти игры заново» в «Профилях игр»."); return; }
-            Log.Ok("На мощной видеокарте теперь запускаются: " + string.Join(", ", names) + ".");
+            if (total == 0) { Log.Dim("Игры не найдены — менять нечего. Нажми «Найти игры заново» в «Профилях игр»."); return; }
+            if (names.Count > 0) Log.Ok("На мощной видеокарте теперь запускаются: " + string.Join(", ", names) + ".");
+            if (saved < total) Log.Warn(Lang.F("Не все программы записались: {0} из {1}.", saved, total));
+            if (saved == 0) return;
             Log.Dim("Файлов игр: " + files + ". Это то же, что «Параметры → Дисплей → Графика → Высокая производительность».");
             Log.Tip("Перезапусти игры, чтобы это подхватилось. Вернуть можно в «Настройках» → «Вернуть как было».");
         }
@@ -150,7 +174,7 @@ namespace VrOptimizer
         {
             Log.Head("Возврат настроек");
             var b = Backup.Load();
-            b.WarnDamaged(Log.Warn);
+            if (!b.Ready(Log.Warn)) return;
             if (groups == null || groups.Count == 0)
             {
                 groups = b.Groups();
@@ -166,17 +190,23 @@ namespace VrOptimizer
             foreach (var g in groups) titles[g] = b.GroupTitle(g);
             var failedGroups = new List<string>();
 
-            // Разгон и охлаждение (свой файл tuning.json)
+            // Разгон и охлаждение, режим ноутбука (свои файлы: tuning.json и laptop.json)
+            Action<string, string> tuneSay = delegate(string t, string k)
+            {
+                if (k == "note") Log.Info(t);
+                if (k != "warn" && k != "bad") return;
+                Log.Warn(t);
+                if (!failedGroups.Contains("tune")) failedGroups.Add("tune");
+            };
+            Action<Action> tune = delegate(Action a)
+            {
+                try { a(); }
+                catch (Exception ex) { Log.Bad("Разгон и охлаждение — не получилось: " + ex.Message); if (!failedGroups.Contains("tune")) failedGroups.Add("tune"); }
+            };
             if (groups.Contains("tune"))
             {
-                try
-                {
-                    var warn = new List<string>();
-                    Tuning.ResetAll(false, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); });
-                    foreach (var w in warn) Log.Warn(w);
-                    if (warn.Count > 0) failedGroups.Add("tune");
-                }
-                catch (Exception ex) { Log.Bad("Разгон и охлаждение — не получилось: " + ex.Message); failedGroups.Add("tune"); }
+                tune(delegate { Tuning.ResetAll(false, tuneSay); });
+                tune(delegate { Laptop.RestoreFirmware(tuneSay); });
             }
 
             // Настройки SteamVR (свой файл steamvr-backup.json)
@@ -195,13 +225,21 @@ namespace VrOptimizer
             {
                 try
                 {
-                    Power.Restore(b);
-                    b.PowerPlanNew = null;
-                    b.PowerPlanOld = null;
-                    Log.Ok("Схема питания возвращена, схема «Игровой оптимизатор» удалена.");
+                    string said;
+                    if (Power.Restore(b, out said))
+                    {
+                        b.PowerPlanNew = null;
+                        b.PowerPlanOld = null;
+                        Log.Ok(said);
+                    }
+                    else { Log.Warn(said); failedGroups.Add("power"); }   // запись остаётся: кнопку можно нажать ещё раз
+                    if (b.PowerPlansRemoved.Count > 0) Log.Warn(Lang.F("Лишние копии схем питания, которые программа удалила, назад не вернуть: {0}.", string.Join(", ", b.PowerPlansRemoved)));
                 }
                 catch (Exception ex) { Log.Bad("Схема питания — не получилось: " + ex.Message); failedGroups.Add("power"); }
             }
+
+            // Режим питания Windows у ноутбука — после схемы питания: он действует поверх «Сбалансированной»
+            if (groups.Contains("tune")) tune(delegate { Laptop.RestoreWindowsMode(tuneSay); });
 
             // Реестр
             var keep = new List<RegEntry>();
@@ -253,27 +291,26 @@ namespace VrOptimizer
                 }
             }
 
+            // удалённое приложение Copilot само не вернётся: «как было» про него писать нельзя, для него — подсказка ниже
+            bool copilotGone = groups.Contains("copilot") && b.CopilotRemoved;
             foreach (var g in groups)
-                if (g != "power" && !failedGroups.Contains(g)) Log.Ok(titles[g] + " — как было.");
+                if (g != "power" && !(g == "copilot" && copilotGone) && !failedGroups.Contains(g)) Log.Ok(titles[g] + " — как было.");
 
-            if (groups.Contains("copilot") && b.CopilotRemoved)
+            if (copilotGone)
             {
                 b.CopilotRemoved = false;
                 Log.Tip("Приложение Copilot было удалено — открываю Microsoft Store, оттуда его можно поставить обратно.");
                 try { Process.Start("ms-windows-store://search/?query=Microsoft%20Copilot"); } catch { }
             }
 
-            if (b.IsEmpty)
-            {
-                b.DeleteFile();
-                Log.Ok("Всё вернулось как было до оптимизации.");
-            }
-            else
-            {
-                b.Save();
-                var left = b.Groups().Select(g => b.GroupTitle(g)).ToList();
-                if (left.Count > 0) Log.Tip("Оставлено ускоренным: " + string.Join("; ", left) + ".");
-            }
+            // Что осталось: разгон, режим ноутбука и SteamVR лежат в своих файлах. Про то, что не вернулось, уже сказано выше
+            var left = b.Groups();
+            if (Tuning.FileHasChanges()) left.Add("tune");
+            if (SteamVrSettings.HasBackup) left.Add("steamvr");
+            left = left.Where(g => !failedGroups.Contains(g)).Select(g => Lang.T(b.GroupTitle(g))).ToList();
+            if (b.IsEmpty) b.DeleteFile(); else b.Save();
+            if (left.Count > 0) Log.Tip("Оставлено ускоренным: " + string.Join("; ", left) + ".");
+            else if (failedGroups.Count == 0) Log.Ok("Всё вернулось как было до оптимизации.");
         }
 
         public static void GamePrep(List<AppUsage> apps)
@@ -297,23 +334,25 @@ namespace VrOptimizer
                 }
             }
 
+            var sys = Profiles.Computer;
             var boosted = new List<string>();
+            var refused = new List<string>();
             foreach (var n in Info.BoostNames)
-            {
-                foreach (var p in Process.GetProcessesByName(n))
+                foreach (int pid in sys.ByName(n))
                 {
                     try
                     {
-                        if (p.PriorityClass != ProcessPriorityClass.High && p.PriorityClass != ProcessPriorityClass.RealTime)
-                            p.PriorityClass = ProcessPriorityClass.High;
+                        long start;
+                        var now = sys.Read(pid, out start);
+                        if (now != ProcessPriorityClass.High && now != ProcessPriorityClass.RealTime) sys.SetPriority(pid, ProcessPriorityClass.High);
                         if (!boosted.Contains(n)) boosted.Add(n);
                     }
-                    catch { }
-                    finally { p.Dispose(); }
+                    catch (System.ComponentModel.Win32Exception) { if (!refused.Contains(n)) refused.Add(n); }
+                    catch { }   // программа как раз закрылась
                 }
-            }
             if (boosted.Count > 0) Log.Ok("Высокий приоритет у VR: " + string.Join(", ", boosted));
-            else Log.Tip("VR-программы не запущены — для обычных игр это не нужно. Для VR: раздел «VR» → «Высокий приоритет для VR», когда VR уже запущен.");
+            if (refused.Count > 0) Log.Warn(Lang.F("Windows не дала поднять приоритет: {0}.", string.Join(", ", refused)) + (BoostState.Device.Admin ? "" : " " + Lang.T("Запусти программу с правами администратора и попробуй ещё раз.")));
+            else if (boosted.Count == 0) Log.Tip("VR-программы не запущены — для обычных игр это не нужно. Для VR: раздел «VR» → «Высокий приоритет для VR», когда VR уже запущен.");
 
             if (Util.Running("wallpaper32", "wallpaper64")) Log.Tip("Wallpaper Engine всё ещё работает — поставь его на паузу.");
 
@@ -403,7 +442,7 @@ namespace VrOptimizer
             var items = new List<MemItem>();
 
             if (!CopilotBlocked())
-                items.Add(new MemItem { Kind = "copilot", Group = "copilot", Name = "copilot", Rec = true, Title = "Microsoft Copilot — удалить и запретить", Procs = new[] { "Copilot", "M365Copilot" } });
+                items.Add(new MemItem { Kind = "copilot", Group = "copilot", Name = "copilot", Rec = true, Title = "Microsoft Copilot — удалить", Procs = new[] { "Copilot" } });
 
             // Автозагрузка (как вкладка «Автозагрузка» в Диспетчере задач)
             try
@@ -496,7 +535,10 @@ namespace VrOptimizer
             return items.OrderByDescending(i => i.Rec).ThenByDescending(i => i.MB).ToList();
         }
 
-        public static void DisableCopilot(Backup b)
+        // Удаляет приложение Copilot и прячет его кнопку. Запрет в реестре действует только на прежнюю панель Copilot, встроенную
+        // в Windows: новое приложение он не касается, и Windows может поставить его снова — это и пишем.
+        // true — приложения больше нет (или не было)
+        public static bool DisableCopilot(Backup b)
         {
             string t = Backup.Titles["copilot"];
             b.SetReg(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowCopilotButton", 0, RegistryValueKind.DWord, "copilot", t);
@@ -513,16 +555,17 @@ namespace VrOptimizer
             var pkgs = CopilotPackages();
             if (pkgs.Count == 0)
             {
-                Log.Ok(blocked ? "Приложения Copilot нет. Поставлен запрет, чтобы Windows его не включала, кнопка Copilot спрятана."
+                Log.Ok(blocked ? "Приложения Copilot нет. Прежняя панель Copilot запрещена, кнопка Copilot спрятана."
                                : "Приложения Copilot нет, кнопка Copilot спрятана.");
-                return;
+                return true;
             }
-            foreach (var p in Process.GetProcessesByName("Copilot").Concat(Process.GetProcessesByName("M365Copilot")))
+            foreach (var p in Process.GetProcessesByName("Copilot"))   // Microsoft 365 Copilot — другое приложение (бывший Office), его не удаляем и не закрываем
             {
                 // сначала по-хорошему (как по крестику), жёстко — только если не закрылась
                 try { if (!p.CloseMainWindow() || !p.WaitForExit(3000)) p.Kill(); } catch { }
                 p.Dispose();
             }
+            bool all = true;
             foreach (var full in pkgs)
             {
                 string o = Util.PowerShell("try { Remove-AppxPackage -Package '" + full.Replace("'", "''") + "' -ErrorAction Stop; 'OK' } catch { 'ERR: ' + $_.Exception.Message }").Trim();
@@ -532,9 +575,14 @@ namespace VrOptimizer
                     b.Save();
                     Log.Ok("Удалено приложение: " + full);
                 }
-                else Log.Bad("Не получилось удалить " + full + ": " + o);
+                else { all = false; Log.Bad("Не получилось удалить " + full + ": " + o); }
             }
-            Log.Ok("Copilot выключен и запрещён.");
+            if (all)
+            {
+                Log.Ok(blocked ? "Прежняя панель Copilot запрещена, кнопка Copilot спрятана." : "Кнопка Copilot спрятана.");
+                Log.Tip("Windows может поставить приложение Copilot снова, например при обновлении. Тогда просто удали его здесь ещё раз.");
+            }
+            return all;
         }
 
         // true — служба остановлена (сейчас или уже была остановлена). Раньше ошибка глоталась, и программа писала «остановлена»
@@ -577,10 +625,12 @@ namespace VrOptimizer
         public static void Free(List<MemItem> items)
         {
             var b = Backup.Load();
-            b.WarnDamaged(Log.Warn);
             Log.Head("Освобождение памяти");
-            bool admin = Util.IsAdmin();
+            if (!b.Ready(Log.Warn)) return;
+            var begin = Log.Begin();
+            bool admin = BoostState.Device.Admin;
             double total = 0;
+            var done = new List<string>();   // какие виды пунктов получились
             foreach (var it in items)
             {
                 if (it.Kind == "svc" && !admin)
@@ -588,12 +638,13 @@ namespace VrOptimizer
                     Log.Bad(it.Title + ": нужны права администратора — перезапусти программу и нажми «Да».");
                     continue;
                 }
+                bool ok = true;
                 try
                 {
                     switch (it.Kind)
                     {
                         case "copilot":
-                            DisableCopilot(b);
+                            ok = DisableCopilot(b);
                             break;
                         case "run":
                             {
@@ -618,22 +669,32 @@ namespace VrOptimizer
                                     Util.Run("sc.exe", "config \"" + s + "\" start= demand");
                                     if (!StopService(s)) allStopped = false;
                                 }
+                                ok = allStopped;
                                 if (allStopped) Log.Ok(it.Title + " — остановлена, больше не запускается сама");
-                                else Log.Warn(Lang.F("{0}: остановить сейчас не получилось. Перезагрузи компьютер — служба не запустится сама, если настройка запуска сохранилась.", it.Title));
+                                else Log.Warn(Lang.F("{0}: остановить сейчас не получилось. Перезагрузи компьютер — служба не запустится сама, если настройка запуска сохранилась.", Lang.T(it.Title)));
                                 break;
                             }
                     }
+                    if (!ok) continue;
                     total += it.MB;
+                    done.Add(it.Kind);
                 }
                 catch (Exception ex) { Log.Bad(it.Title + ": не получилось — " + ex.Message); }
             }
             b.Save();
+            Log.Finish(begin);
+            Freed(done, total);
+        }
 
-            Log.Head("Готово!");
-            if (total > 0) Log.Ok("Это примерно " + Util.FormatSize(total) + " оперативной памяти.");
-            Log.Tip("Службы уже остановлены. Программы из автозагрузки перестанут запускаться со следующего включения — перезагрузи компьютер, чтобы освободить всё.");
-            Log.Tip("Сами программы не удалены — их можно открывать как обычно.");
-            Log.Tip("Вернуть любой пункт можно кнопкой «Вернуть как было».");
+        // Что сказать в конце: только про то, что правда сделано
+        internal static void Freed(List<string> done, double mb)
+        {
+            bool later = done.Contains("run") || done.Contains("store"), services = done.Contains("svc");
+            if (mb > 0) Log.Ok("Это примерно " + Util.FormatSize(mb) + " оперативной памяти.");
+            if (services) Log.Tip("Службы уже остановлены.");
+            if (later) Log.Tip("Программы из автозагрузки перестанут запускаться со следующего включения — перезагрузи компьютер, чтобы освободить всё.");
+            if (later || services) Log.Tip("Сами программы не удалены — их можно открывать как обычно.");
+            if (done.Count > 0) Log.Tip("Вернуть любой пункт можно кнопкой «Вернуть как было».");
         }
     }
 }

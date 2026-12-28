@@ -8,6 +8,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -24,7 +25,8 @@ namespace VrOptimizer
 
         public static string TestRoot;   // самопроверка: всё (ярлыки, запись в реестре) — в отдельное тестовое место
 
-        public static string UninstallKey { get { return TestRoot == null ? RealKey : RealKey + "-SelfTest"; } }
+        // У каждой самопроверки своя запись: несколько проверок могут идти одновременно
+        public static string UninstallKey { get { return TestRoot == null ? RealKey : RealKey + "-SelfTest-" + Process.GetCurrentProcess().Id; } }
         public const string FolderName = "GameOptimizer";   // папка в Program Files: английское название, как у программы
         public static string DefaultDir
         {
@@ -112,11 +114,11 @@ namespace VrOptimizer
             return MoveInstall(Updater.Dir, to ?? DefaultDir);
         }
 
-        // Переезд копии из from в to: все файлы и папки программы (models, pawnio), ярлыки и запись в «Установленных приложениях»
+        // Переезд копии из from в to: программа и модели человека, ярлыки и запись в «Установленных приложениях»
         public static string MoveInstall(string from, string to)
         {
             Directory.CreateDirectory(to);
-            CopyTree(from, to);
+            CopyTree(from, to, Belongings(from));
             string newExe = Path.Combine(to, Updater.ExeName), oldExe = Path.Combine(from, Updater.ExeName);
             File.Copy(Application.ExecutablePath, newExe, true);   // exe — тот, что сейчас запущен
             RepointShortcuts(oldExe, newExe, to);
@@ -152,7 +154,7 @@ namespace VrOptimizer
             {
                 k.SetValue("DisplayName", AppName);
                 k.SetValue("DisplayVersion", BuildInfo.Version);
-                k.SetValue("Publisher", Owner);
+                k.SetValue("Publisher", BuildInfo.Company);
                 k.SetValue("DisplayIcon", exe + ",0");
                 k.SetValue("InstallLocation", dir);
                 k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
@@ -183,21 +185,25 @@ namespace VrOptimizer
             return rel.IndexOf('\\') < 0 && rel.StartsWith("GameOptimizer", StringComparison.OrdinalIgnoreCase) && rel.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
         }
 
-        // Копирует все файлы и папки программы из from в to. true — всё скопировалось без ошибок
-        public static bool CopyTree(string from, string to)
+        // Что из папки from переезжает вместе с программой (пути от неё); null — всё: старая папка в Program Files целиком своя.
+        // Из любой другой папки берём только модели, которые программа показывает: её часто запускают прямо из «Загрузок»
+        // или с рабочего стола, и остальные файлы там чужие. Свои остальные файлы программа достаёт из себя сама
+        static List<string> Belongings(string from) { return IsLegacyPfDir(from) ? null : ModelFiles.FilesOf(from); }
+
+        // Копирует файлы программы из from в to: only — пути от from, null — вся папка. true — всё скопировалось без ошибок
+        public static bool CopyTree(string from, string to, List<string> only = null)
         {
             if (!Directory.Exists(from)) return true;
             bool ok = true;
             string root = Path.GetFullPath(from).TrimEnd('\\');
-            foreach (var f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+            foreach (var rel in only ?? Directory.GetFiles(root, "*", SearchOption.AllDirectories).Select(f => f.Substring(root.Length + 1)).ToList())
             {
-                string rel = Path.GetFullPath(f).Substring(root.Length + 1);
                 if (IsOldExe(rel)) continue;
                 try
                 {
                     string dst = Path.Combine(to, rel);
                     Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                    File.Copy(f, dst, true);
+                    File.Copy(Path.Combine(root, rel), dst, true);
                 }
                 catch { ok = false; }
             }
@@ -254,11 +260,22 @@ namespace VrOptimizer
             get { return Path.Combine(TestRoot != null ? Path.Combine(TestRoot, "start") : Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); }
         }
 
-        static string Owner { get { var r = BuildInfo.UpdateRepo ?? ""; int i = r.IndexOf('/'); return i > 0 ? r.Substring(0, i) : AppName; } }
-
         public static string InstalledVersion()
         {
             try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey)) return k == null ? null : k.GetValue("DisplayVersion") as string; }
+            catch { return null; }
+        }
+
+        // Версия самого установленного файла. Номер в «Установленных приложениях» отстаёт, если программу заменили, а открыть ещё не успели
+        public static string InstalledFileVersion()
+        {
+            try
+            {
+                string exe = Path.Combine(InstalledDir() ?? "", Updater.ExeName);
+                string pv = File.Exists(exe) ? FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "" : "";
+                int plus = pv.IndexOf('+');
+                return plus > 0 ? pv.Substring(0, plus) : null;
+            }
             catch { return null; }
         }
 
@@ -284,7 +301,7 @@ namespace VrOptimizer
                 Com(sc, "TargetPath", BindingFlags.SetProperty, target);
                 Com(sc, "WorkingDirectory", BindingFlags.SetProperty, dir);
                 Com(sc, "IconLocation", BindingFlags.SetProperty, target + ",0");
-                Com(sc, "Description", BindingFlags.SetProperty, "Игровой оптимизатор: ускорение ПК для игр и VR");
+                Com(sc, "Description", BindingFlags.SetProperty, Lang.T("Игровой оптимизатор: ускорение ПК для игр и VR"));
                 Com(sc, "Save", BindingFlags.InvokeMethod);
                 Marshal.ReleaseComObject(sc);
             }
@@ -307,71 +324,75 @@ namespace VrOptimizer
         }
 
         // ---------- установка
-        // Причина, почему PawnIO не поставился (null — всё хорошо или не ставили). Программа от этого не падает.
-        public static string LastPawnIoError;
-
-        public static string Run(string dir, bool desktop, Action<string, double> progress, bool pawnIo = false)
+        // Шаги по порядку. Старая копия и драйвер — только если до них дойдёт дело
+        public static string[] Steps(string oldDir, string dir, bool driver)
         {
-            LastPawnIoError = null;
-            progress("Подготовка…", 0.05);
-            string oldDir = InstalledDir();
+            var l = new List<string> { "Копирую программу", "Создаю ярлыки", "Добавляю в «Установленные приложения»" };
+            if (oldDir != null && !SameDir(oldDir, dir)) l.Add("Убираю старую копию");
+            if (driver) l.Add("Ставлю драйвер PawnIO");
+            return l.ToArray();
+        }
+
+        // Ставит программу в dir. step — какой по счёту шаг из Steps начался (-1 — текущий закончился с ошибкой), say — подробность шага.
+        // Возвращает, почему не поставился драйвер PawnIO (null — всё хорошо или его не просили): программа работает и без него
+        public static string Run(string dir, bool desktop, bool driver, Action<int> step, Action<string> say)
+        {
+            int n = 0;
+            string oldDir = InstalledDir(), exe = Path.Combine(dir, Updater.ExeName);
+            if (oldDir != null && SameDir(oldDir, dir)) oldDir = null;   // ставим на то же место
+            step(n++);
             Directory.CreateDirectory(dir);
-            string exe = Path.Combine(dir, Updater.ExeName);
+            PutProgram(exe);
+            // прежняя копия лежала в другой папке: забираем из неё модели человека
+            if (oldDir != null) CopyTree(oldDir, dir, Belongings(oldDir));
 
-            // Если установленная программа сейчас открыта — её файл переименовываем (Windows это разрешает),
-            // при следующем запуске она сама удалит старую копию
-            if (File.Exists(exe))
-            {
-                try { File.Delete(exe); }
-                catch
-                {
-                    int n = 1;
-                    string old;
-                    do { old = Path.Combine(dir, n == 1 ? "GameOptimizer.old.exe" : "GameOptimizer.old" + n + ".exe"); n++; } while (File.Exists(old));
-                    File.Move(exe, old);
-                }
-            }
-
-            progress("Копирую программу…", 0.25);
-            using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream(Updater.ExeName))
-            {
-                if (res == null) throw new InvalidOperationException("внутри установщика нет программы — скачай установщик заново");
-                using (var f = File.Create(exe)) res.CopyTo(f);
-            }
-
-            // старая копия в Program Files с русским названием: переносим её папки (models, pawnio); саму старую папку уберёт программа при запуске
-            if (oldDir != null && IsLegacyPfDir(oldDir) && !SameDir(oldDir, dir)) CopyTree(oldDir, dir);
-            progress("Создаю ярлыки…", 0.6);
+            step(n++);
             CreateShortcut(StartLnk, exe, dir);
             if (desktop) CreateShortcut(DesktopLnk, exe, dir);
 
-            progress("Добавляю в «Установленные приложения»…", 0.8);
+            step(n++);
             Register(dir, exe);
 
-            // Переезд из старой папки: ярлыки на панели задач — на новое место, старую копию — удалить (если не открыта)
-            if (oldDir != null && !SameDir(oldDir, dir))
+            // Переезд из старой папки: ярлыки на панели задач — на новое место, старую копию — убрать
+            if (oldDir != null)
             {
-                progress("Убираю старую копию…", 0.9);
+                step(n++);
                 RepointShortcuts(Path.Combine(oldDir, Updater.ExeName), exe, dir);
-                if (IsUserLocation(oldDir))
-                    try
-                    {
-                        foreach (var f in Directory.GetFiles(oldDir, "GameOptimizer*.exe")) { try { File.Delete(f); } catch { } }
-                        if (!Directory.EnumerateFileSystemEntries(oldDir).Any()) Directory.Delete(oldDir);
-                    }
-                    catch { }
+                try { if (Directory.Exists(oldDir)) DeleteOwnFiles(oldDir, false); } catch { }
             }
-            if (pawnIo)
-            {
-                progress("Ставлю драйвер PawnIO для температуры процессора…", 0.93);
-                LastPawnIoError = PawnIoInstaller.Install(dir, s => progress(s, 0.95));
-            }
-            progress("Готово!", 1);
-            return exe;
+            if (!driver) return null;
+            step(n++);
+            string why = PawnIoInstaller.Install(say);
+            if (why != null) step(-1);
+            return why;
         }
 
-        // После автообновления — обновить номер версии в «Установленных приложениях»
-        public static void SyncRegisteredVersion()
+        // Новый файл сначала целиком ложится рядом и только потом меняется местами с прежним. Кончится место на диске или файл не даст
+        // записать антивирус — прежняя программа останется цела, а открытая увидит обновление, когда файл уже готов
+        static void PutProgram(string exe)
+        {
+            string fresh = Path.Combine(Path.GetDirectoryName(exe), "GameOptimizer.new.exe");
+            try
+            {
+                using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream(Updater.ExeName))
+                {
+                    if (res == null) throw new InvalidOperationException("внутри установщика нет программы — скачай установщик заново");
+                    using (var f = File.Create(fresh)) { res.CopyTo(f); f.Flush(true); }
+                }
+                string aside = Updater.Swap(fresh, exe);
+                if (aside != null) try { File.Delete(aside); } catch { }   // программа открыта: она уберёт этот файл сама, когда её запустят снова
+            }
+            catch
+            {
+                try { File.Delete(fresh); } catch { }
+                throw;
+            }
+        }
+
+        // После автообновления — обновить номер версии и издателя в «Установленных приложениях»
+        public static void SyncRegisteredVersion() { SyncRegisteredVersion(Updater.Dir); }
+
+        internal static void SyncRegisteredVersion(string dir)
         {
             try
             {
@@ -380,9 +401,10 @@ namespace VrOptimizer
                     if (k == null) return;
                     var loc = k.GetValue("InstallLocation") as string;
                     if (string.IsNullOrEmpty(loc)) return;
-                    if (!string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), Path.GetFullPath(Updater.Dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
-                    if ((k.GetValue("DisplayVersion") as string) == BuildInfo.Version) return;
+                    if (!string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+                    if ((k.GetValue("DisplayVersion") as string) == BuildInfo.Version && (k.GetValue("Publisher") as string) == BuildInfo.Company) return;
                     k.SetValue("DisplayVersion", BuildInfo.Version);
+                    k.SetValue("Publisher", BuildInfo.Company);
                     k.SetValue("EstimatedSize", (int)(new FileInfo(Application.ExecutablePath).Length / 1024), RegistryValueKind.DWord);
                 }
             }
@@ -392,43 +414,77 @@ namespace VrOptimizer
         // ---------- удаление (запускается из «Установленных приложений»: GameOptimizer.exe --uninstall)
         public static void UninstallInteractive()
         {
-            // Окно показывает, что будет удалено и что останется; галочка — оставить историю игр и отчёты
-            bool keepHistory;
-            using (var form = new UninstallForm(Path.GetDirectoryName(Application.ExecutablePath)))
-            {
-                if (form.ShowDialog() != DialogResult.OK) return;
-                keepHistory = form.KeepHistory;
-            }
-            string note = UninstallCore(Application.ExecutablePath, true, keepHistory);
-            MessageBox.Show(Lang.T("«Игровой оптимизатор» удалён.") + Lang.T(note), Lang.T(AppName), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            string exe = Application.ExecutablePath, dir = Path.GetDirectoryName(exe);
+            using (var form = new UninstallForm(UninstallForm.Gone(dir), UninstallForm.Kept(dir), Program.OtherInstanceRunning,
+                                                delegate(bool keepHistory, Action<int> step) { return UninstallCore(exe, true, keepHistory, step); }))
+                Application.Run(form);
         }
 
-        // Возвращает примечание для человека (пусто — всё хорошо)
-        public static string UninstallCore(string exe, bool restoreSettings, bool keepHistory = false)
+        // Что сказать, если вернулось не всё (пусто — всё хорошо)
+        public static string NotRestored(bool settings, bool tuning)
         {
+            string note = settings ? "Часть настроек вернуть не удалось. Их можно вернуть вручную — список в файле backup.json в папке %LOCALAPPDATA%\\VR-Optimizer."
+                        : tuning ? "Разгон и охлаждение вернуть не удалось. Разгон, мощность и вентиляторы сбросит перезагрузка." : "";
+            return note.Length > 0 && !Util.IsAdmin() ? note + "\nДля этого нужны права администратора." : note;
+        }
+
+        // Файлы, которые программа сама кладёт в свою папку. В models — модели, которые положил человек: их не трогаем
+        static readonly string[] OwnFiles = { @"presentmon\PresentMon.exe", @"presentmon\LICENSE.txt", @"presentmon\THIRD_PARTY.txt", @"pawnio\IntelMSR.bin", @"pawnio\AMDFamily17.bin", @"pawnio\COPYING.txt" };
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool MoveFileEx(string from, string to, int flags);
+        const int AtReboot = 4;   // MOVEFILE_DELAY_UNTIL_REBOOT
+
+        // Программа и её прежние файлы после обновлений. Установщик, который мог лежать рядом, — не она
+        static bool IsProgramExe(string file) { return Regex.IsMatch(Path.GetFileName(file), @"^GameOptimizer(\.old\d*|\.new)?\.exe$", RegexOptions.IgnoreCase); }
+
+        // Удаляет из папки программы всё своё; папки — только если они остались пустыми.
+        // evenOpen — и файл, который сейчас занят открытой программой; false — оставить его, как есть
+        public static void DeleteOwnFiles(string dir, bool evenOpen = true)
+        {
+            foreach (var f in OwnFiles.Select(x => Path.Combine(dir, x)).Concat(Directory.GetFiles(dir, "GameOptimizer*.exe").Where(IsProgramExe)))
+            {
+                try { File.Delete(f); continue; } catch { }
+                if (!evenOpen) continue;
+                // Свой файл программа удалить не может, пока работает, а убрать из папки — может: с новым именем он уходит
+                // во временную папку, и Windows удалит его при перезагрузке. На другом диске остаётся на месте, тоже до перезагрузки
+                if (!File.Exists(f)) continue;
+                foreach (var place in new[] { Path.GetTempPath(), dir })
+                {
+                    string away = Path.Combine(place, "GameOptimizer-removed-" + Guid.NewGuid().ToString("N") + ".exe");
+                    if (!string.Equals(Path.GetPathRoot(Path.GetFullPath(f)), Path.GetPathRoot(Path.GetFullPath(away)), StringComparison.OrdinalIgnoreCase)) continue;
+                    try { File.Move(f, away); } catch { continue; }
+                    MoveFileEx(away, null, AtReboot);
+                    if (place == dir) MoveFileEx(dir, null, AtReboot);   // папку — только если к тому времени она пустая
+                    break;
+                }
+            }
+            foreach (var d in OwnFiles.Select(x => Path.Combine(dir, Path.GetDirectoryName(x))).Distinct().Concat(new[] { dir }))
+                try { if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d); } catch { }
+        }
+
+        // Возвращает примечание для человека (пусто — всё хорошо).
+        // step — какой шаг начался: 0 — настройки, 1 — ярлыки и автозапуск, 2 — файлы; -1 — текущий закончился с ошибкой
+        public static string UninstallCore(string exe, bool restoreSettings, bool keepHistory = false, Action<int> step = null)
+        {
+            if (step == null) step = delegate { };
             string note = "";
             string dir = Path.GetDirectoryName(exe);
+            step(0);
             Profiles.Shutdown();
 
-            if (restoreSettings && !Backup.Load().IsEmpty)
+            if (restoreSettings && (!Backup.Load().IsEmpty || Tuning.FileHasChanges() || SteamVrSettings.HasBackup))   // разгон, режим ноутбука и SteamVR лежат в своих файлах
             {
                 var old = Log.Sink;
                 Log.Sink = null;
                 try { Actions.Restore(null); } catch { }
                 Log.Sink = old;
-                if (!Backup.Load().IsEmpty) note = "\n\nЧасть настроек вернуть не удалось (нужны права администратора). Их можно вернуть вручную — список в файле backup.json в папке %LOCALAPPDATA%\\VR-Optimizer.";
+                note = NotRestored(!Backup.Load().IsEmpty, Tuning.FileHasChanges());
             }
-            try { Autostart.Disable(); } catch { }   // запуск вместе с Windows — убрать
-            if (restoreSettings)
-            {
-                Laptop.Uninstall();   // ASUS: батарея снова заряжается до 100 %
-                if (!keepHistory)
-                {
-                    try { File.Delete(GameHistory.FilePath); } catch { }
-                    try { File.Delete(Path.Combine(Backup.DirPath, "profiles.json")); } catch { }
-                    try { if (Backup.Load().IsEmpty && Directory.Exists(Backup.DirPath) && !Directory.EnumerateFileSystemEntries(Backup.DirPath).Any()) Directory.Delete(Backup.DirPath); } catch { }
-                }
-            }
+            if (restoreSettings) { Laptop.Uninstall(); Tuning.Uninstall(); }   // ASUS: батарея снова заряжается до 100 %; свои настройки «Вручную» больше не нужны
+            if (note.Length > 0) step(-1);
+
+            step(1);
+            if (TestRoot == null) try { Autostart.Disable(); } catch { }   // запуск вместе с Windows — убрать (самопроверка настоящий не трогает)
 
             // Ярлыки — только наши (те, что ведут на эту программу)
             foreach (var lnk in new[] { DesktopLnk, StartLnk })
@@ -437,257 +493,223 @@ namespace VrOptimizer
             }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
 
-            // Файлы: только GameOptimizer*.exe, а папку — только если она осталась пустой
-            if (string.Equals(Path.GetFullPath(exe), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase))
+            step(2);
+            if (restoreSettings)
             {
-                // удаляем сами себя: после выхода программы
-                string cmd = "/c ping 127.0.0.1 -n 3 > nul & del /f /q \"" + Path.Combine(dir, "GameOptimizer*.exe") + "\" & rmdir \"" + dir + "\"";
-                var psi = new ProcessStartInfo(Util.SysPath("cmd.exe"), cmd) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory };
-                Process.Start(psi);
+                if (!keepHistory)
+                {
+                    try { File.Delete(GameHistory.FilePath); } catch { }
+                    try { File.Delete(Path.Combine(Backup.DirPath, "profiles.json")); } catch { }
+                }
+                if (note.Length == 0) try { File.Delete(ErrorLog.FilePath); } catch { }   // вернулось не всё — журнал ещё пригодится
+                try { if (Directory.Exists(Backup.DirPath) && !Directory.EnumerateFileSystemEntries(Backup.DirPath).Any()) Directory.Delete(Backup.DirPath); } catch { }
+                AppSettings.DeleteAll();
             }
-            else
-            {
-                foreach (var f in Directory.GetFiles(dir, "GameOptimizer*.exe")) { try { File.Delete(f); } catch { } }
-                try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
-            }
+            DeleteOwnFiles(dir);
             return note;
         }
     }
 
-    // Окно установщика (GameOptimizer-Setup.exe)
-    class SetupForm : Form
+    // Что выбрал человек в окне установки
+    class SetupChoice { public string Dir; public bool Desktop, Launch, Driver; }
+
+    // Окно установщика (GameOptimizer-Setup.exe) в стиле Windows 11: настройки, политика конфиденциальности, ход установки и итог.
+    // Само оно ничего не ставит и не запускает: что стоит на компьютере и что делать, ему передают снаружи
+    class SetupForm : FlowForm
     {
-        string dir;
-        readonly TextLabel pathLabel, statusLabel, noteLabel;
-        readonly ToggleSwitch tgDesktop, tgLaunch, tgPawnIo;
-        readonly CheckBox chkPrivacy;   // политика конфиденциальности: без галочки «Установить» недоступна
-        readonly ProgressLine progress;
-        readonly RoundButton btnMain, btnCancel, btnChange;
-        string installedExe;
-        bool done, busy, appRunning, moving;
+        readonly SetupView view;
+        readonly SetupState state;
+        readonly Func<SetupChoice, Action<int>, Action<string>, string> install;
+        readonly Action<string> launch;
+        readonly System.Windows.Forms.Timer leave = new System.Windows.Forms.Timer { Interval = StayMs };
+        SetupChoice choice;
+        Outcome outcome;
 
-        public SetupForm()
+        // install — установка: что выбрано, какой шаг начался, подробность шага; возвращает, почему не поставился драйвер (null — всё хорошо),
+        // а если не получилось совсем — бросает исключение. launch — открыть установленную программу
+        public SetupForm(SetupState state, Func<SetupChoice, Action<int>, Action<string>, string> install, Action<string> launch)
+            : this(new SetupView(state), state, install, launch) { }
+
+        SetupForm(SetupView view, SetupState state, Func<SetupChoice, Action<int>, Action<string>, string> install, Action<string> launch)
+            : base("Установка: Игровой оптимизатор", view, 800)
         {
-            Text = Lang.T("Установка: " + Install.AppName);
-            AutoScaleMode = AutoScaleMode.None;
-            StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
-            ClientSize = new Size(Ui.Px(600), Ui.Px(520));
-            Icon appIcon = null;
-            try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); Icon = appIcon; } catch { }
-            Load += delegate { Native.DarkTitle(Handle); };
+            this.view = view;
+            this.state = state;
+            this.install = install;
+            this.launch = launch;
+            Buttons(state.Button, "Отмена");
+            ok.Click += delegate { First(); };
+            cancel.Click += delegate { Second(); };
+            view.Change.Click += delegate { ChooseFolder(); };
+            view.Read.Click += delegate { ShowPolicy(); };
+            view.Agree.CheckedChanged += delegate { if (view.Agree.Checked) Hint(null); };
+            leave.Tick += delegate { leave.Stop(); Open(); };
+        }
 
-            string reg = Install.InstalledDir();
-            moving = reg != null && (Install.IsUserLocation(reg) || Install.IsLegacyPfDir(reg));   // старая установка в папке пользователя или с русским названием — переезжаем в GameOptimizer
-            dir = reg != null && !moving ? reg : Install.DefaultDir;
-            int pad = Ui.Px(28), w = ClientSize.Width - pad * 2;
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) leave.Dispose();
+            base.Dispose(disposing);
+        }
 
-            if (appIcon != null)
-                Controls.Add(new PictureBox { Image = new Icon(appIcon, Ui.Px(48), Ui.Px(48)).ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(pad, Ui.Px(26), Ui.Px(52), Ui.Px(52)) });
-            Controls.Add(new Label { Text = Lang.T(Install.AppName), Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(pad + Ui.Px(66), Ui.Px(24)), BackColor = Theme.Bg });
-            Controls.Add(new Label { Text = Lang.T("Версия " + BuildInfo.Version + " · установка"), Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(pad + Ui.Px(68), Ui.Px(62)), BackColor = Theme.Bg });
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ok.Focus();
+        }
 
-            var desc = new TextLabel
-            {
-                Text = "Ускорение ПК для игр и VR: проверка компьютера, мониторинг, профили игр, настройки NVIDIA и разгон. Всё, что программа меняет, можно вернуть.",
-                Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, MaximumSize = new Size(w, 0), Location = new Point(pad, Ui.Px(100)), BackColor = Theme.Bg
-            };
-            Controls.Add(desc);
+        // ---------- кнопки: что они делают, зависит от страницы
+        void First()
+        {
+            if (busy) return;
+            if (view.Now == SetupView.Page.Policy) { view.Agree.Checked = true; ShowSettings(); }
+            else if (view.Now == SetupView.Page.Ask || outcome == Outcome.Failed) Start();
+            else Open();
+        }
 
-            string installed = Install.InstalledVersion();
-            appRunning = Process.GetProcessesByName("GameOptimizer").Length > 0;
-            string note = installed != null ? "Уже установлена версия " + installed + " — установщик заменит её на " + BuildInfo.Version + ". Настройки сохранятся." : "";
-            if (moving && Install.IsLegacyPfDir(reg)) note += " Папка программы станет GameOptimizer — ярлыки обновятся сами, настройки сохранятся.";
-            else if (moving) note += " Программа переедет в Program Files — там её файл нельзя подменить без прав администратора. Ярлыки обновятся сами.";
-            if (appRunning) note = (note + (moving ? " Программа сейчас открыта — после установки закрой её и открой снова из меню «Пуск»."
-                                                   : " Программа сейчас открыта — после установки она сама предложит перезапуститься в новую версию.")).Trim();
-            noteLabel = new TextLabel
-            {
-                Text = note,
-                Font = Theme.Small, ForeColor = Theme.Accent, AutoSize = true, MaximumSize = new Size(w, 0), Location = new Point(pad, Ui.Px(152)), BackColor = Theme.Bg
-            };
-            Controls.Add(noteLabel);
+        void Second()
+        {
+            if (busy) return;
+            if (view.Now == SetupView.Page.Policy || (view.Now == SetupView.Page.Work && outcome == Outcome.Failed)) ShowSettings(); else Close();
+        }
 
-            // папка установки
-            var folder = new Card { Bounds = new Rectangle(pad, Ui.Px(178), w, Ui.Px(74)) };
-            folder.Controls.Add(new Label { Text = Lang.T("Папка установки"), Font = Theme.Body, ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(18), Ui.Px(14)), BackColor = Theme.Card });
-            pathLabel = new TextLabel { Text = dir, Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, Bounds = new Rectangle(Ui.Px(18), Ui.Px(40), w - Ui.Px(170), Ui.Px(20)), BackColor = Theme.Card };
-            folder.Controls.Add(pathLabel);
-            btnChange = new RoundButton { Accent = false, Text = "Изменить…", Bounds = new Rectangle(w - Ui.Px(140), Ui.Px(20), Ui.Px(122), Ui.Px(34)) };
-            btnChange.Click += delegate { ChooseFolder(); };
-            folder.Controls.Add(btnChange);
-            Controls.Add(folder);
+        void ShowPolicy()
+        {
+            view.Go(SetupView.Page.Policy);
+            Buttons(view.Agree.Checked ? null : "Принимаю", "Назад");
+        }
 
-            tgDesktop = new ToggleSwitch { Checked = true };
-            tgLaunch = new ToggleSwitch { Checked = true };
-            tgPawnIo = new ToggleSwitch { Checked = false };   // по умолчанию не ставим: это драйвер ядра
-            var stack = new StackPanel { Bounds = new Rectangle(pad, Ui.Px(260), w, Ui.Px(150)) };
-            stack.Controls.Add(new SettingRow(Glyph.Display, "Ярлык на рабочем столе", "Ярлык в меню «Пуск» создаётся всегда", tgDesktop));
-            stack.Controls.Add(new SettingRow(Glyph.Power, "Запустить после установки", "Программа попросит права администратора — они нужны для её настроек", tgLaunch));
-            // PawnIO нужен только для температуры процессора Intel: на других процессорах пункт не показываем
-            if (Checks.IsIntelCpu(CpuInfo.Name))
-                stack.Controls.Add(new SettingRow(Glyph.Chart, "Температура процессора Intel",
-                    "Ставит драйвер PawnIO и модуль с официальных страниц GitHub; файлы проверяются по контрольной сумме. Нужен интернет. Без галочки не ставится.", tgPawnIo));
-            stack.Height = stack.Measure(w);
-            Controls.Add(stack);
-
-            // конфиденциальность: текст целиком здесь же; установить можно, только отметив, что прочитал(а)
-            int py = stack.Bottom + Ui.Px(12);
-            Controls.Add(new Label { Text = Lang.T("Конфиденциальность"), Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = true, Location = new Point(pad, py), BackColor = Theme.Bg });
-            var pcard = new Card { Bounds = new Rectangle(pad, py + Ui.Px(28), w, Ui.Px(150)), Padding = new Padding(Ui.Px(14), Ui.Px(10), Ui.Px(4), Ui.Px(10)) };
-            pcard.Controls.Add(new ScrollText(Privacy.Text, Theme.Small, Theme.TextSecondary, Theme.Card) { Dock = DockStyle.Fill });
-            Controls.Add(pcard);
-            chkPrivacy = new CheckBox
-            {
-                Text = Lang.T("Я прочитал(а) политику конфиденциальности и согласен(на) с ней"), Checked = Privacy.Accepted,
-                ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = true, Font = Theme.Body, Location = new Point(pad, pcard.Bottom + Ui.Px(10))
-            };
-            Controls.Add(chkPrivacy);
-            int shift = chkPrivacy.Bottom + Ui.Px(14) - Ui.Px(424);   // всё ниже (полоска, статус, кнопки) — под галочку
-
-            progress = new ProgressLine { Bounds = new Rectangle(pad, Ui.Px(424), w, Ui.Px(4)), Visible = false };
-            Controls.Add(progress);
-            statusLabel = new TextLabel { Text = "", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, Bounds = new Rectangle(pad, Ui.Px(438), w, Ui.Px(20)), BackColor = Theme.Bg };
-            Controls.Add(statusLabel);
-
-            btnCancel = new RoundButton { Accent = false, Text = "Отмена", Bounds = new Rectangle(ClientSize.Width - pad - Ui.Px(120), Ui.Px(466), Ui.Px(120), Ui.Px(36)) };
-            btnMain = new RoundButton { Accent = true, Text = installed != null ? "Обновить" : "Установить", Bounds = new Rectangle(ClientSize.Width - pad - Ui.Px(120) - Ui.Px(8) - Ui.Px(170), Ui.Px(466), Ui.Px(170), Ui.Px(36)) };
-            btnCancel.Click += delegate { if (!busy) Close(); };
-            btnMain.Click += delegate { if (done) LaunchAndClose(); else StartInstall(); };
-            Controls.Add(btnMain);
-            Controls.Add(btnCancel);
-            AcceptButton = btnMain;
-            if (shift > 0)
-            {
-                foreach (var c in new Control[] { progress, statusLabel, btnMain, btnCancel }) c.Top += shift;
-                ClientSize = new Size(ClientSize.Width, ClientSize.Height + shift);
-            }
-            btnMain.Enabled = chkPrivacy.Checked;
-            chkPrivacy.CheckedChanged += delegate { if (!busy && !done) btnMain.Enabled = chkPrivacy.Checked; };
-
-            // длинная надпись (например, про переезд) — сдвигаем всё ниже и растягиваем окно, чтобы ничего не наезжало
-            int noteH = string.IsNullOrEmpty(note) ? 0 : noteLabel.GetPreferredSize(new Size(w, 0)).Height;
-            int extra = Math.Max(0, noteLabel.Top + noteH + Ui.Px(10) - Ui.Px(178));
-            if (extra > 0)
-            {
-                foreach (Control c in Controls) if (c.Top >= Ui.Px(178)) c.Top += extra;
-                ClientSize = new Size(ClientSize.Width, ClientSize.Height + extra);
-            }
-            // невысокий экран ноутбука: окно должно влезть целиком — уменьшаем окошко с текстом (прокрутка в нём есть)
-            int over = Height - Screen.PrimaryScreen.WorkingArea.Height + Ui.Px(20);
-            if (over > 0)
-            {
-                int cut = Math.Min(over, pcard.Height - Ui.Px(64));
-                pcard.Height -= cut;
-                foreach (Control c in Controls) if (c.Top > pcard.Top) c.Top -= cut;
-                ClientSize = new Size(ClientSize.Width, ClientSize.Height - cut);
-            }
+        void ShowSettings()
+        {
+            view.Go(SetupView.Page.Ask);
+            Buttons(state.Button, "Отмена");
+            ok.Focus();
         }
 
         void ChooseFolder()
         {
-            using (var fb = new FolderBrowserDialog { Description = "Куда установить «" + Install.AppName + "»?", SelectedPath = Path.GetDirectoryName(dir) })
+            string p = FolderPicker.Pick(this, Lang.F("Куда установить «{0}»?", Lang.T(Install.AppName)), Path.GetDirectoryName(state.Dir));
+            if (p != null) TakeFolder(p);
+        }
+
+        internal void TakeFolder(string p)
+        {
+            // папка программы всегда GameOptimizer: с русским названием программа после установки просила бы переехать
+            if (!string.Equals(Path.GetFileName(p.TrimEnd('\\')), Install.FolderName, StringComparison.OrdinalIgnoreCase)) p = Path.Combine(p, Install.FolderName);
+            state.Dir = p;
+            view.ShowFolder(p);
+            // программа работает с правами администратора, поэтому её файл не должен лежать там, где его может подменить любая другая
+            string near = p;
+            while (near != null && !Directory.Exists(near)) near = Path.GetDirectoryName(near);
+            Hint(near != null && Install.UsersCanWrite(near) ? "В этой папке программу может подменить любая другая. Надёжнее оставить Program Files." : null);
+        }
+
+        void Start()
+        {
+            if (!view.Agree.Checked) { view.Alarm(); Hint("Сначала прими политику конфиденциальности."); view.Agree.Focus(); return; }
+            choice = new SetupChoice { Dir = state.Dir, Desktop = view.Desktop.Checked, Launch = !state.AppOpen && view.Launch.Checked, Driver = state.Driver && view.Driver.Checked };
+            view.ShowWork(Install.Steps(state.OldDir, choice.Dir, choice.Driver));
+            Work(delegate(Action<int> step)
             {
-                if (fb.ShowDialog(this) != DialogResult.OK) return;
-                string p = fb.SelectedPath;
-                if (!p.TrimEnd('\\').EndsWith(Install.AppName, StringComparison.OrdinalIgnoreCase)) p = Path.Combine(p, Install.AppName);
-                dir = p;
-                pathLabel.Text = dir;
-                pathLabel.Invalidate();
+                try { string why = install(choice, step, Say); return new KeyValuePair<Outcome, string>(why == null ? Outcome.Good : Outcome.Partly, why); }
+                catch (Exception ex) { return new KeyValuePair<Outcome, string>(Outcome.Failed, ex.Message); }
+            }, r => Finish(r.Key, r.Value));
+        }
+
+        void Say(string text) { Post(delegate { view.StepStatus(text); }); }
+
+        void Finish(Outcome o, string why)
+        {
+            outcome = o;
+            if (o == Outcome.Failed)
+            {
+                view.Finish(o, "Не получилось установить", choice.Dir, why);
+                Buttons("Ещё раз", "Назад");
             }
-        }
-
-        void SetStatus(string text, double value)
-        {
-            if (InvokeRequired) { try { BeginInvoke(new Action<string, double>(SetStatus), text, value); } catch { } return; }
-            statusLabel.Text = text;
-            statusLabel.Invalidate();
-            progress.Value = value;
-        }
-
-        void StartInstall()
-        {
-            if (!chkPrivacy.Checked) return;
-            Privacy.Accept();
-            busy = true;
-            btnMain.Enabled = btnCancel.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = tgPawnIo.Enabled = chkPrivacy.Enabled = false;
-            progress.Visible = true;
-            bool desktop = tgDesktop.Checked;
-            bool pawnIo = tgPawnIo.Checked;
-            string target = dir;
-            var t = new Thread(delegate ()
+            else
             {
-                try
+                bool open = choice.Launch && o == Outcome.Good;   // драйвер не поставился — окно остаётся: иначе причину не успеть прочитать
+                view.Finish(o, "Готово!", state.AppOpen ? AfterOpen() : open ? "Открываю программу…" : "Программа есть в меню «Пуск».",
+                    why == null ? null : Lang.F("PawnIO не поставился: {0}. Температура процессора пока не будет показываться.", Lang.T(why)));
+                Buttons(state.AppOpen ? null : "Запустить", "Закрыть");
+                if (open) { HideButtons(); leave.Start(); }
+            }
+            (ok.Visible ? ok : cancel).Focus();
+        }
+
+        // Вторую копию не запускаем. Открытая программа сама предложит перезапуститься, если рядом с ней лёг более новый файл
+        string AfterOpen()
+        {
+            return state.Update && Install.SameDir(state.OldDir, choice.Dir) && !Install.UsersCanWrite(choice.Dir)
+                ? Lang.T("В открытой программе слева появится сообщение о новой версии — нажми в нём «Обновить сейчас».")
+                : Lang.T("Закрой открытую программу и открой её снова из меню «Пуск».");
+        }
+
+        void Open()
+        {
+            launch(Path.Combine(choice.Dir, Updater.ExeName));
+            Close();
+        }
+
+        // ---------- для проверки: ничего не ставят
+        const string SampleError = "внутри установщика нет программы — скачай установщик заново", SampleWhy = "установка PawnIO заняла слишком долго";
+
+        public static SetupForm Preview(string kind)
+        {
+            var s = new SetupState { Dir = Install.DefaultDir, Driver = true };
+            if (kind != "fresh") { s.Old = kind == "same" ? BuildInfo.Version : kind == "older" ? "9.9.9" : "1.8.40"; s.OldDir = s.Dir; s.Accepted = true; }
+            if (kind == "open") s.AppOpen = true;
+            if (kind == "move") { s.OldDir = Install.LegacyDir; s.Moving = s.AppOpen = true; }
+            return new SetupForm(s, delegate(SetupChoice c, Action<int> step, Action<string> say)
+            {
+                int all = Install.Steps(s.OldDir, c.Dir, c.Driver).Length;
+                for (int i = 0; i < all; i++)
                 {
-                    string exe = Install.Run(target, desktop, SetStatus, pawnIo);
-                    BeginInvoke(new Action(delegate { Finished(exe, null); }));
+                    step(i);
+                    if (c.Driver && i == all - 1) say("Скачиваю PawnIO…");
+                    Thread.Sleep(600);
+                    if (kind == "error" && i == 1) throw new IOException(SampleError);
                 }
-                catch (Exception ex) { BeginInvoke(new Action(delegate { Finished(null, ex.Message); })); }
-            });
-            t.IsBackground = true;
-            t.Start();
+                if (kind != "driver") return null;
+                step(-1);
+                return SampleWhy;
+            }, delegate { });
         }
 
-        void Finished(string exe, string error)
+        // Кадры окна: появление, политика и возврат, установка и итог
+        public static void SaveFrames(string dir, string kind)
         {
-            busy = false;
-            btnCancel.Enabled = true;
-            if (error != null)
+            using (var f = Preview(kind))
             {
-                SetStatus("Не получилось установить: " + error, 0);
-                statusLabel.ForeColor = Ui.Hex("#FF99A4");
-                btnMain.Enabled = btnChange.Enabled = tgDesktop.Enabled = tgLaunch.Enabled = tgPawnIo.Enabled = chkPrivacy.Enabled = true;
-                return;
+                bool policy = kind == "fresh", error = kind == "error", driver = kind == "driver";
+                string[] names = null;
+                if (kind == "folder") { f.SaveFrames(dir, 2400, t => { if (t == 1400) f.TakeFolder(Path.GetTempPath()); }); return; }
+                f.view.Driver.Checked = driver;
+                f.SaveFrames(dir, policy ? 9600 : 6400, delegate(int t)
+                {
+                    if (policy)
+                    {
+                        if (t == 1400) f.First();   // без галочки: строка загорается, установка не начинается
+                        if (t == 2400) f.ShowPolicy();
+                        if (t == 3200 || t == 3600) f.view.Wheel(-240);
+                        if (t == 4400) f.First();
+                        t -= 3200;
+                    }
+                    if (t == 2000)
+                    {
+                        f.choice = new SetupChoice { Dir = f.state.Dir, Launch = policy, Driver = driver };
+                        names = Install.Steps(f.state.OldDir, f.choice.Dir, driver);
+                        f.view.ShowWork(names);
+                        f.BeginWork();
+                    }
+                    if (names == null) return;
+                    int step = (t - 2000) / 600;
+                    if (t >= 2000 && (t - 2000) % 600 == 0 && step < names.Length && !(error && step > 1)) f.view.StepBegan(step);
+                    if (driver && t == 2000 + 600 * (names.Length - 1) + 40) f.view.StepStatus("Скачиваю PawnIO…");
+                    if (driver && t == 2000 + 600 * names.Length - 40) f.view.StepBegan(-1);
+                    if (t == 2000 + 600 * (error ? 2 : names.Length)) { f.EndWork(); f.Finish(error ? Outcome.Failed : driver ? Outcome.Partly : Outcome.Good, error ? SampleError : driver ? SampleWhy : null); f.leave.Stop(); }
+                });
             }
-            installedExe = exe;
-            done = true;
-            statusLabel.ForeColor = Ui.Hex("#6CCB5F");
-            if (appRunning)
-            {
-                // вторую копию не запускаем: открытая программа сама предложит перезапуститься
-                SetStatus(moving ? "Готово! Закрой открытую программу и открой её снова из меню «Пуск» — теперь она в Program Files."
-                                 : "Готово! В открытой программе слева появится «Вышла новая версия» — нажми «Обновить сейчас».", 1);
-                btnMain.Visible = false;
-                btnCancel.Text = "Закрыть";
-                btnCancel.Invalidate();
-                return;
-            }
-            SetStatus("Готово! «" + Install.AppName + "» установлен. Его можно найти в меню «Пуск».", 1);
-            if (Install.LastPawnIoError != null)   // программа установилась, а драйвер температуры — нет: сказать честно
-                SetStatus(Lang.F("Программа установлена, но PawnIO не поставился: {0}. Температура процессора пока не будет показываться.", Install.LastPawnIoError), 1);
-            if (tgLaunch.Checked) { LaunchAndClose(); return; }
-            btnMain.Text = "Запустить";
-            btnMain.Enabled = true;
-            btnCancel.Text = "Закрыть";
-            btnMain.Invalidate(); btnCancel.Invalidate();
-        }
-
-        void LaunchAndClose()
-        {
-            try { Process.Start(new ProcessStartInfo(installedExe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(installedExe) }); } catch { }
-            Close();
-        }
-
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            if (busy) e.Cancel = true;
-            base.OnFormClosing(e);
-        }
-
-        public void Snap(string file)
-        {
-            StartPosition = FormStartPosition.Manual;
-            Location = new Point(-30000, -30000);
-            Show();
-            Application.DoEvents();
-            using (var bmp = new Bitmap(Width, Height))
-            {
-                DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
-                bmp.Save(file, ImageFormat.Png);
-            }
-            Close();
         }
     }
 
@@ -706,6 +728,8 @@ namespace VrOptimizer
             Ui.InitScale();
             Theme.Init();
 
+            Theme.SetAccent(Theme.BrandAccent);   // переключатели и кнопки — цвета значка
+
             // Самопроверка: установить в тестовую папку, проверить, удалить (настоящие ярлыки и реестр не трогаются)
             if (args.Length >= 3 && args[0] == "--selftest")
             {
@@ -713,8 +737,9 @@ namespace VrOptimizer
                 try
                 {
                     Install.TestRoot = args[1];
-                    string dir = Path.Combine(args[1], "app");
-                    string exe = Install.Run(dir, true, delegate(string s, double v) { log.AppendLine("  progress " + v.ToString("0.00") + " " + s); });
+                    string dir = Path.Combine(args[1], "app"), exe = Path.Combine(dir, Updater.ExeName);
+                    var names = Install.Steps(null, dir, false);
+                    Install.Run(dir, true, false, i => log.AppendLine("  step " + i + " " + names[i]), null);
                     log.AppendLine("installed exe: " + File.Exists(exe) + " size=" + new FileInfo(exe).Length + " version=" + FileVersionInfo.GetVersionInfo(exe).ProductVersion);
                     log.AppendLine("start shortcut -> " + Install.ShortcutTarget(Install.StartLnk));
                     log.AppendLine("desktop shortcut -> " + Install.ShortcutTarget(Install.DesktopLnk));
@@ -722,35 +747,59 @@ namespace VrOptimizer
                         log.AppendLine("registry: " + (k == null ? "MISSING" : string.Join(" | ", k.GetValueNames().Select(n => n + "=" + k.GetValue(n)))));
                     log.AppendLine("installed version (read back): " + Install.InstalledVersion());
                     // повторная установка поверх (обновление)
-                    Install.Run(dir, false, delegate { });
-                    log.AppendLine("reinstall ok: " + File.Exists(exe));
+                    Install.Run(dir, false, false, delegate { }, null);
+                    log.AppendLine("reinstall ok: " + File.Exists(exe) + " files=" + string.Join(",", Directory.GetFiles(dir).Select(Path.GetFileName)));
+                    // новый файл не записать — прежняя программа остаётся
+                    string blocked = Path.Combine(dir, "GameOptimizer.new.exe"), why = "no error";
+                    long size = new FileInfo(exe).Length;
+                    Directory.CreateDirectory(blocked);
+                    try { Install.Run(dir, false, false, delegate { }, null); } catch (Exception ex) { why = ex.GetType().Name; }
+                    Directory.Delete(blocked);
+                    log.AppendLine("failed copy: " + why + ", old program kept=" + (File.Exists(exe) && new FileInfo(exe).Length == size));
+                    // установка в другую папку: программа переезжает, старая копия уходит
+                    string moved = Path.Combine(args[1], "moved");
+                    names = Install.Steps(dir, moved, false);
+                    int last = -1;
+                    Install.Run(moved, false, false, i => last = i, null);
+                    log.AppendLine("move ok: " + (File.Exists(Path.Combine(moved, Updater.ExeName)) && !Directory.Exists(dir) && last == names.Length - 1) + " shortcut -> " + Install.ShortcutTarget(Install.StartLnk));
+                    exe = Path.Combine(moved, Updater.ExeName);
                     Install.UninstallCore(exe, false);
-                    log.AppendLine("after uninstall: exe=" + File.Exists(exe) + " dir=" + Directory.Exists(dir) + " startLnk=" + File.Exists(Install.StartLnk) + " desktopLnk=" + File.Exists(Install.DesktopLnk));
+                    log.AppendLine("after uninstall: exe=" + File.Exists(exe) + " dir=" + Directory.Exists(moved) + " startLnk=" + File.Exists(Install.StartLnk) + " desktopLnk=" + File.Exists(Install.DesktopLnk));
                     using (var k = Registry.CurrentUser.OpenSubKey(Install.UninstallKey)) log.AppendLine("registry after uninstall: " + (k == null ? "removed" : "STILL THERE"));
                 }
                 catch (Exception ex) { log.AppendLine("EXCEPTION " + ex); }
                 File.WriteAllText(args[2], log.ToString(), new UTF8Encoding(true));
                 return 0;
             }
-            if (args.Length >= 2 && args[0] == "--screenshot")
+            // Для проверки вида, ничего не ставят: показать окно (--preview [состояние]) или сохранить его кадрами (--shot папка [состояние])
+            if (args.Length >= 1 && args[0] == "--preview")
             {
-                using (var f = new SetupForm()) f.Snap(args[1]);
+                using (var f = SetupForm.Preview(args.Length > 1 && !args[1].StartsWith("--") ? args[1] : "fresh")) Application.Run(f);
+                return 0;
+            }
+            if (args.Length >= 3 && args[0] == "--shot")
+            {
+                SetupForm.SaveFrames(args[1], args[2]);
                 return 0;
             }
 
             // Ставим в Program Files — нужны права администратора
-            if (!Util.IsAdmin())
+            while (!Util.IsAdmin())
             {
-                try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" }); }
-                catch
-                {
-                    MessageBox.Show(Lang.T("Без прав администратора установить нельзя: программа ставится в Program Files, чтобы её файл нельзя было подменить.\n\nЗапусти установщик ещё раз и нажми «Да»."),
-                        "Установка: " + Install.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                return 0;
+                try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" }); return 0; }
+                catch { }
+                using (var d = new ButtonsDialog("Установка: Игровой оптимизатор", "Без прав администратора установить нельзя: программа ставится в Program Files, чтобы её файл нельзя было подменить.\n\nНажми «Ещё раз» и разреши изменения.", new[] { "Ещё раз" }, 0) { StartPosition = FormStartPosition.CenterScreen, ShowInTaskbar = true })
+                    if (d.ShowDialog() != DialogResult.OK) return 0;
             }
 
-            using (var f = new SetupForm()) Application.Run(f);
+            using (var f = new SetupForm(SetupState.Now(), delegate(SetupChoice c, Action<int> step, Action<string> say)
+            {
+                Privacy.Accept();
+                return Install.Run(c.Dir, c.Desktop, c.Driver, step, say);
+            }, delegate(string exe)
+            {
+                try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) }); } catch { }
+            })) Application.Run(f);
             return 0;
         }
     }

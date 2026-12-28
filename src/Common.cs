@@ -19,15 +19,32 @@ namespace VrOptimizer
     static class Log
     {
         public static Action<string, string> Sink;   // текст, вид: info / ok / warn / bad / tip / dim / head
+        // Свой вывод для фонового потока (проверка компьютера): его строки не попадают в окно из чужого потока
+        // и не путаются с выводом кнопок, которые нажали в это время
+        [ThreadStatic] public static Action<string, string> ThreadSink;
         public static int WarnCount, BadCount;
+        // То же, но только строки своего потока: проверка компьютера идёт в фоне и пишет свои в то же время
+        [ThreadStatic] static int good, wrong;
 
         public static void Reset() { WarnCount = 0; BadCount = 0; }
+
+        // Действие началось и закончилось. «Готово!» — только если всё получилось. false — ничего не сделано
+        public static int[] Begin() { return new[] { good, wrong }; }
+        public static bool Finish(int[] begin)
+        {
+            bool any = good > begin[0], all = wrong == begin[1];
+            Head(any ? (all ? "Готово!" : "Готово, но не всё получилось") : all ? "Менять нечего" : "Не получилось");
+            return any;
+        }
 
         public static void Line(string text, string kind)
         {
             if (kind == "warn") WarnCount++;
             if (kind == "bad") BadCount++;
-            if (Sink != null) Sink(text ?? "", kind ?? "info");
+            if (kind == "ok") good++;
+            if (kind == "warn" || kind == "bad") wrong++;
+            var sink = ThreadSink ?? Sink;
+            if (sink != null) sink(text ?? "", kind ?? "info");
         }
         public static void Info(string t) { Line(t, "info"); }
         public static void Ok(string t) { Line(t, "ok"); }
@@ -145,8 +162,8 @@ namespace VrOptimizer
 
         public static string FormatSize(double mb)
         {
-            if (mb >= 1024) return string.Format("{0:N1} ГБ", mb / 1024);
-            return string.Format("{0:N0} МБ", mb);
+            if (mb >= 1024) return Lang.F("{0} ГБ", (mb / 1024).ToString("N1"));
+            return Lang.F("{0} МБ", mb.ToString("N0"));
         }
 
         public static List<ManagementBaseObject> Wmi(string scope, string query)
@@ -203,7 +220,9 @@ namespace VrOptimizer
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
-        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        // Pack = 4: время в этой структуре — пары по 4 байта. Без него поля сдвигались, вместо числа ссылок читалась часть
+        // номера файла, и обычный файл перед каждой записью удалялся как подменённый
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 4)]
         struct BY_HANDLE_FILE_INFORMATION
         {
             public uint Attributes; public long Created, Accessed, Written;
@@ -214,32 +233,82 @@ namespace VrOptimizer
         // а папка настроек доступна обычным программам — нельзя дать ей писать «сквозь» ссылку в системные файлы)
         public static bool SafeToWrite(string path)
         {
-            try
-            {
-                string dir = Path.GetDirectoryName(path);
-                if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return false;
-                if (!File.Exists(path)) return true;
-                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) { File.Delete(path); return true; }
-                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    BY_HANDLE_FILE_INFORMATION fi;
-                    if (GetFileInformationByHandle(fs.SafeFileHandle, out fi) && fi.Links > 1) { fs.Dispose(); File.Delete(path); }
-                }
-                return true;
-            }
+            try { return NotLink(path); }
             catch { return false; }
         }
 
-        // Записать файл целиком и надёжно: сначала во временный, потом заменить (сбой посередине не испортит старый)
+        static bool NotLink(string path)
+        {
+            string dir = Path.GetDirectoryName(path);
+            if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return false;
+            if (!File.Exists(path)) return true;
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) { File.Delete(path); return true; }
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                BY_HANDLE_FILE_INFORMATION fi;
+                if (GetFileInformationByHandle(fs.SafeFileHandle, out fi) && fi.Links > 1) { fs.Dispose(); File.Delete(path); }
+            }
+            return true;
+        }
+
+        // Файлы настроек читают и пишут и окно, и фоновые потоки: по одному, чтобы не мешать друг другу. Файл, занятый
+        // другой программой (антивирус, резервное копирование), обычно отпускают за доли секунды — ждём до полусекунды
+        static readonly object fileGate = new object();
+        public static int BusyTries = 10;   // по 50 мс
+        static string stuck;                // файл, которого только что не дождались: следующие десять секунд пробуем по разу, иначе окно подвисало бы
+        static int stuckAt;
+
+        static void Patiently(string path, Action job)
+        {
+            lock (fileGate)
+                for (int i = path == stuck && unchecked(Environment.TickCount - stuckAt) < 10000 ? BusyTries : 0; ; i++)
+                {
+                    Exception busy;
+                    try { job(); if (path == stuck) stuck = null; return; }
+                    catch (IOException ex) { busy = ex; }
+                    catch (UnauthorizedAccessException ex) { busy = ex; }
+                    if (i >= BusyTries) { stuck = path; stuckAt = Environment.TickCount; throw new IOException(busy.Message, busy); }
+                    System.Threading.Thread.Sleep(50);
+                }
+        }
+
+        // Текст файла настроек; null — файла нет. Не прочитался и после ожидания — исключение: «не прочитался» не значит «пустой»
+        public static string ReadAllTextSafe(string path)
+        {
+            string text = null;
+            Patiently(path, delegate
+            {
+                if (!File.Exists(path)) return;
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(fs, Encoding.UTF8)) text = r.ReadToEnd();
+            });
+            return text;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool MoveFileEx(string from, string to, int flags);
+
+        // Записать файл целиком и надёжно: сначала во временный, потом заменить одним переименованием. Сбой посередине не испортит
+        // старый, и никто не застанет момент, когда файла нет (File.Replace на миг его убирает)
         public static void WriteAllTextSafe(string path, string text)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            if (!SafeToWrite(path)) throw new IOException("папка настроек подменена ссылкой — запись отменена");
-            string tmp = path + ".tmp";
-            if (File.Exists(tmp)) File.Delete(tmp);
-            File.WriteAllText(tmp, text, new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(tmp, path, null);
-            else File.Move(tmp, path);
+            bool link = false;
+            Patiently(path, delegate
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                link = !NotLink(path);
+                if (link) return;
+                string tmp = path + ".tmp";
+                if (File.Exists(tmp)) File.Delete(tmp);
+                using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    var data = new UTF8Encoding(false).GetBytes(text);
+                    fs.Write(data, 0, data.Length);
+                    fs.Flush(true);   // на диск, а не в кэш: иначе после зависания или обрыва питания файл окажется пустым
+                }
+                if (!MoveFileEx(tmp, path, 1 | 8)) throw new IOException(new System.ComponentModel.Win32Exception().Message);   // заменить старый, дождаться записи
+            });
+            if (link) throw new IOException("папка настроек подменена ссылкой — запись отменена");
         }
 
         // Пауза, во время которой окно продолжает отвечать
@@ -344,11 +413,31 @@ namespace VrOptimizer
         public bool CopilotRemoved;
         public bool Damaged;                  // файл был повреждён: старая копия сохранена рядом (см. DamagedCopy)
         public static string DamagedCopy;     // где лежит повреждённая копия
+        public bool Unread;                   // файл есть, но прочитать или отложить его не вышло: писать поверх него нельзя
         public List<RegEntry> Registry = new List<RegEntry>();
         public List<NvEntry> Nvidia = new List<NvEntry>();
         public List<string> PowerPlansRemoved = new List<string>();   // лишние копии схемы питания, которые удалили (для журнала)
 
         public static string OverrideDir;   // для самопроверки
+
+        // Проверочный запуск (самопроверка, снимки окна) работает с копией настроек во временной папке: настоящие файлы
+        // он не меняет и не удаляет. Если программу запустили из приложения-контейнера (MSIX), обычное сохранение удаляет
+        // настоящий файл, а новый кладёт в скрытую папку контейнера: так терялись выбор профилей и копия для «Вернуть как было»
+        public static void UseCopyForTest()
+        {
+            string real = DirPath;
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "game-optimizer-test-settings-" + System.Diagnostics.Process.GetCurrentProcess().Id);
+            try
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                Directory.CreateDirectory(dir);
+                if (Directory.Exists(real))
+                    foreach (var f in Directory.GetFiles(real)) File.Copy(f, System.IO.Path.Combine(dir, System.IO.Path.GetFileName(f)), true);
+            }
+            catch { }
+            OverrideDir = dir;
+            AppDomain.CurrentDomain.ProcessExit += delegate { try { Directory.Delete(dir, true); } catch { } };
+        }
 
         public static string DirPath
         {
@@ -365,6 +454,7 @@ namespace VrOptimizer
             { "gamemode",   "Игровой режим Windows" },
             { "dvr",        "Запись игр Xbox Game Bar" },
             { "hags",       "Аппаратное планирование видеокарты" },
+            { WindowedGames.Group, "Оптимизация для игр в оконном режиме" },
             { "gpu",        "Выбор видеокарты для VR-программ" },
             { "gpugames",   "Игры на мощной видеокарте (ноутбук)" },
             { "copilot",    "Запрет Microsoft Copilot" },
@@ -418,10 +508,13 @@ namespace VrOptimizer
         public static Backup Load()
         {
             var b = new Backup();
-            if (!File.Exists(FilePath)) return b;
+            string text;
+            try { text = Util.ReadAllTextSafe(FilePath); }
+            catch (Exception ex) { b.Unread = true; ErrorLog.Write("копия прежних настроек", ex); return b; }
+            if (text == null) return b;
             try
             {
-                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath, Encoding.UTF8));
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
                 if (d == null) return b;
                 b.PowerPlanOld = Util.Guid(Str(d, "PowerPlanOld"));   // только настоящий GUID схемы питания
                 b.PowerPlanNew = Util.Guid(Str(d, "PowerPlanNew"));
@@ -445,28 +538,38 @@ namespace VrOptimizer
                     });
                 }
             }
-            catch { b.Damaged = true; KeepDamaged(); }
+            catch { b.Damaged = true; b.Unread = !KeepDamaged(); }
             return b;
         }
 
         // Повреждённую копию не затираем: переносим рядом (backup.json.broken), иначе следующее сохранение
-        // запишет поверх неё новые значения, и прежние значения из реестра уже не вернуть
-        static void KeepDamaged()
+        // запишет поверх неё новые значения, и прежние значения из реестра уже не вернуть. false — отложить не вышло
+        static bool KeepDamaged()
         {
             try
             {
                 byte[] cur = File.ReadAllBytes(FilePath);
                 string copy = FilePath + ".broken";
-                if (File.Exists(copy) && File.ReadAllBytes(copy).SequenceEqual(cur)) { DamagedCopy = copy; return; }
+                if (File.Exists(copy) && File.ReadAllBytes(copy).SequenceEqual(cur)) { DamagedCopy = copy; return true; }
                 if (File.Exists(copy)) copy += "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
                 File.WriteAllBytes(copy, cur);
                 DamagedCopy = copy;
+                return true;
             }
-            catch { }
+            catch { return false; }
+        }
+
+        public const string UnreadText = "Не получилось прочитать файл с копией прежних настроек (backup.json): возможно, он занят другой программой. Ничего не меняю, чтобы прежние значения не потерялись. Попробуй ещё раз.";
+
+        // Можно ли менять настройки. false — копия не прочиталась; что сказать человеку, уже сказано
+        public bool Ready(Action<string> warn)
+        {
+            if (Unread) warn(Lang.T(UnreadText)); else WarnDamaged(warn);
+            return !Unread;
         }
 
         // Что сказать человеку, если копия была повреждена (вызывается в начале «Ускорение», «Вернуть», «Освободить»)
-        public void WarnDamaged(Action<string> warn)
+        void WarnDamaged(Action<string> warn)
         {
             if (!Damaged || warn == null) return;
             warn(Lang.T("Файл с копией прежних настроек (backup.json) повреждён — «Вернуть как было» может вернуть не всё.") +
@@ -482,7 +585,7 @@ namespace VrOptimizer
 
         public void Save()
         {
-            Directory.CreateDirectory(DirPath);
+            if (Unread) throw new IOException(Lang.T(UnreadText));
             var regs = new List<object>();
             foreach (var r in Registry)
             {
@@ -507,7 +610,7 @@ namespace VrOptimizer
 
         public bool IsEmpty
         {
-            get { return string.IsNullOrEmpty(PowerPlanNew) && Registry.Count == 0 && Nvidia.Count == 0 && !CopilotRemoved; }
+            get { return !Unread && string.IsNullOrEmpty(PowerPlanNew) && Registry.Count == 0 && Nvidia.Count == 0 && !CopilotRemoved; }
         }
 
         public void DeleteFile()
@@ -608,10 +711,13 @@ namespace VrOptimizer
                 }
                 catch { }
                 Registry.Add(e);
-                Save();
+                try { Save(); } catch { Registry.Remove(e); throw; }   // прежнее значение не записалось — настройку не меняем
             }
             Reg.Set(path, name, value, kind);
         }
+
+        // Раздел реестра для самопроверки. У каждого запуска он свой, поэтому проверки на разных языках можно вести одновременно
+        public static readonly string TestKey = @"HKCU:\Software\VR-Optimizer-SelfTest-" + System.Diagnostics.Process.GetCurrentProcess().Id;
 
         const string StorePrefix = @"HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\";
         const string SvcPrefix = @"HKLM:\SYSTEM\CurrentControlSet\Services\";
@@ -620,9 +726,11 @@ namespace VrOptimizer
         {
             string p = (e.Path ?? "").TrimEnd('\\');
             if (p.Contains("..")) return false;
-            if (OverrideDir != null && p.Equals(@"HKCU:\Software\VR-Optimizer-SelfTest", StringComparison.OrdinalIgnoreCase)) return true;   // самопроверка
+            if (OverrideDir != null && p.Equals(TestKey, StringComparison.OrdinalIgnoreCase)) return true;   // самопроверка
             if (InputTweaks.IsOwnValue(p, e.Name)) return true;   // «Клавиатура и мышь для игр»: только свои значения
             if (p.Equals(Info.GpuSchedKey, StringComparison.OrdinalIgnoreCase)) return e.Name == "HwSchMode";   // аппаратное планирование: одно значение
+            if (WindowedGames.IsOwn(p, e.Name)) return WindowedGames.GoodValue(e);
+            if (GpuChoice.IsOwn(p, e.Name)) return GpuChoice.GoodValue(e);
             if (p.Equals(OpenXr.KeyPath, StringComparison.OrdinalIgnoreCase))   // только на настоящий файл OpenXR из известных мест
                 return e.Name == "ActiveRuntime" && (!e.Existed || OpenXr.IsKnownRuntime(e.Value as string));
             if (p.StartsWith(StorePrefix, StringComparison.OrdinalIgnoreCase)) return e.Name == "State";
@@ -644,8 +752,6 @@ namespace VrOptimizer
                 return name == "AutoGameModeEnabled" || name == "AllowAutoGameMode";
             if (p.Equals(@"HKCU:\System\GameConfigStore", StringComparison.OrdinalIgnoreCase)) return name == "GameDVR_Enabled";
             if (p.Equals(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR", StringComparison.OrdinalIgnoreCase)) return name == "AppCaptureEnabled";
-            if (p.Equals(@"HKCU:\Software\Microsoft\DirectX\UserGpuPreferences", StringComparison.OrdinalIgnoreCase))
-                return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && (e.Value == null || Convert.ToString(e.Value).StartsWith("GpuPreference=", StringComparison.Ordinal));
             if (p.Equals(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", StringComparison.OrdinalIgnoreCase))
                 return string.Equals(e.Kind, "Binary", StringComparison.OrdinalIgnoreCase) && name.Length > 0;   // отметка «выключено» — двоичное значение
             if (p.Equals(@"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", StringComparison.OrdinalIgnoreCase)) return name == "ShowCopilotButton";
@@ -658,6 +764,8 @@ namespace VrOptimizer
         public static void RestoreEntry(RegEntry e)
         {
             if (!IsAllowed(e)) throw new InvalidOperationException("этот раздел реестра программа не меняет — пропущено");
+            if (WindowedGames.IsOwn(e.Path, e.Name)) { WindowedGames.Restore(e); return; }   // только своя часть строки
+            if (GpuChoice.IsOwn(e.Path, e.Name)) { GpuChoice.Restore(e); return; }
             if (e.Existed)
             {
                 var kind = ParseKind(e.Kind);

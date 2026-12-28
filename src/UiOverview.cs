@@ -28,16 +28,21 @@ namespace VrOptimizer
         Control[] BuildOverview()
         {
             pcCard = new PcCard("Твой компьютер");
-            // системный блок в 3D справа от характеристик: тащи мышкой, чтобы повернуть. У ноутбука системного блока нет — не показываем
-            pcModel = new Model3DView { Mesh = Model3DFactory.Tower(), Visible = ThreeD.On && !Laptop.IsLaptop };
+            // справа от характеристик — системный блок или ноутбук в 3D: тащи мышкой, чтобы повернуть
+            pcModel = new Model3DView { Mesh = Model3DFactory.Computer(), Visible = ThreeD.On, Yaw = Laptop.IsLaptop ? -0.45 : -0.9, Pitch = Laptop.IsLaptop ? 0.35 : 0.2, Entrance = 0.8 };
             pcCard.Side = pcModel;
             pcCard.Controls.Add(pcModel);
             foreach (var k in new[] { "Компьютер", "Процессор", "Видеокарта", "Память", "Накопители", "Windows", "Время работы", "Класс ПК" }) pcCard.Add(k);
             batTile = Laptop.IsLaptop && Laptop.HasBattery;
             if (batTile) pcCard.Add("Батарея");
-            // три главных режима из «Разгона и охлаждения»; «Вручную» — там же
-            homeModeSeg = new Segmented(Tuning.ModeNames.Take(3).ToArray());
-            homeModeSeg.ItemClicked += delegate { OnModeClicked(homeModeSeg.Clicked); RefreshHomeMode(); };
+            // три главных режима: у ПК — из «Разгона и охлаждения», у ноутбука — его собственные; «Вручную» — там же
+            if (Laptop.IsLaptop) Laptop.Load();
+            homeModeSeg = new Segmented(Laptop.IsLaptop ? Laptop.ModeNames : Tuning.ModeNames.Take(3).ToArray());
+            homeModeSeg.ItemClicked += delegate
+            {
+                if (Laptop.IsLaptop) OnLaptopMode(homeModeSeg.Clicked); else OnModeClicked(homeModeSeg.Clicked);
+                RefreshHomeMode();
+            };
             buttons.Add(homeModeSeg);
             homeModeRow = new SettingRow(Glyph.Speed, "Режим работы", "", homeModeSeg);
             RefreshHomeMode();
@@ -47,10 +52,10 @@ namespace VrOptimizer
         void RefreshHomeMode()
         {
             if (homeModeSeg == null) return;
-            int i = Array.IndexOf(Tuning.Modes, Tuning.Mode);
-            homeModeSeg.Selected = i >= 0 && i < 3 ? i : -1;
-            string d = Tuning.Mode == "manual"
-                ? "Сейчас — свои настройки («Вручную» в «Разгоне и охлаждении»). Тихий — тише и холоднее, Турбо — больше FPS."
+            int i = Laptop.IsLaptop ? LaptopModeNow(false) : Array.IndexOf(Tuning.Modes, Tuning.Mode);
+            homeModeSeg.Selected = i < 3 ? i : -1;
+            string d = i == 3
+                ? (Laptop.IsLaptop ? "Сейчас — свои настройки («Вручную» в «Ноутбуке»)." : "Сейчас — свои настройки («Вручную» в «Разгоне и охлаждении»).") + " Тихий — тише и холоднее, Турбо — больше FPS."
                 : "Тихий — тише и холоднее, Баланс — как задумал производитель, Турбо — больше FPS в тяжёлых играх и VR.";
             if (homeModeRow.Description != d) { homeModeRow.Description = d; homeModeRow.Invalidate(); }
         }
@@ -87,6 +92,7 @@ namespace VrOptimizer
             if (pcInfo == null || pcCard == null) return;
             pcCard.Set("Компьютер", pcInfo.Platform); pcCard.Set("Процессор", pcInfo.Cpu); pcCard.Set("Видеокарта", pcInfo.Gpu);
             pcCard.Set("Память", pcInfo.Ram); pcCard.Set("Накопители", pcInfo.Storage); pcCard.Set("Windows", pcInfo.Windows);
+            if (vrScene != null) vrScene.SetPc(pcInfo);
         }
 
         // Процессы и службы считаем не чаще раза в 3 секунды

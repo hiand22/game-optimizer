@@ -266,7 +266,7 @@ namespace VrOptimizer
                 {
                     string wrapped = TextWrap.Wrap(l, Theme.Body, tw);
                     int lh = TextWrap.Measure(wrapped, Theme.Body).Height;
-                    TextRenderer.DrawText(g, "•", Theme.Body, new Rectangle(x, y, Ui.Px(18), lh), Theme.Accent, Theme.Card, TextFormatFlags.Left);
+                    TextRenderer.DrawText(g, "•", Theme.Body, new Rectangle(x, y, Ui.Px(18), lh), Theme.AccentInk, Theme.Card, TextFormatFlags.Left);
                     TextWrap.Draw(g, wrapped, Theme.Body, new Rectangle(x + Ui.Px(18), y, tw + Ui.Px(4), lh), Theme.TextSecondary, Theme.Card);
                     y += lh + Ui.Px(4);
                 }
@@ -291,7 +291,7 @@ namespace VrOptimizer
             if (newerVersion != null)
             {
                 status.Text = Lang.F("Доступна новая версия {0}", newerVersion);
-                status.ForeColor = Theme.Accent;
+                status.ForeColor = Theme.AccentInk;
                 if (onUpdate != null)
                 {
                     update = new RoundButton { Accent = true, Text = Lang.F("Обновить до {0}", newerVersion), Height = Ui.Px(34) };
@@ -512,18 +512,22 @@ namespace VrOptimizer
     static class Privacy
     {
         // Поменялся смысл текста — поднять номер: установщик снова попросит прочитать и отметить
-        public const string Version = "1";
+        // 2 — драйвер PawnIO и мод DLSS 5 скачиваются по выбору человека; что остаётся после удаления
+        public const string Version = "2";
 
         public static readonly string[] Lines = {
             "Программа не собирает данные о тебе: нет аккаунтов, рекламы и сбора статистики (телеметрии).",
             "Сведения о компьютере (железо, температуры, список игр, VR-шлем) программа читает и использует только на этом компьютере. Никуда они не отправляются.",
-            "В интернет программа ходит только на GitHub (github.com) — сайт, где она выложена: проверить, вышла ли новая версия, скачать её, показать новости и список игр с DLSS 5. Как любой сайт, GitHub видит адрес подключения (IP). Его правила — GitHub Privacy Statement.",
+            "В интернет программа ходит только на GitHub (github.com) — сайт, где она выложена: проверить, вышла ли новая версия, скачать её, показать новости и список игр с DLSS 5. Драйвер PawnIO и мод DLSS 5 она скачает оттуда же, но только если ты сам(а) это выберешь. Как любой сайт, GitHub видит адрес подключения (IP). Его правила — GitHub Privacy Statement.",
             "Настройки, копия прежних настроек для «Вернуть как было», отчёты после игр и журнал ошибок хранятся только на этом компьютере: в папке %LOCALAPPDATA%\\VR-Optimizer и в реестре (HKCU\\Software\\GameOptimizer).",
             "Отчёт разработчику уходит, только если ты сам(а) нажмёшь «Сообщить о проблеме». Перед отправкой программа показывает его целиком, имя пользователя и компьютера из него убраны. Отправляешь ты сам(а): через GitHub (сообщение увидят все) или файлом.",
-            "Ссылки (GitHub, сайт драйверов AMD, параметры Windows) открываются в браузере, только когда ты на них нажимаешь.",
-            "При удалении программа возвращает изменённые настройки и удаляет отчёты после игр и профили игр.",
+            "Ссылки (GitHub, сайты драйверов AMD и PawnIO, параметры Windows) открываются, только когда ты на них нажимаешь.",
+            "При удалении программа возвращает изменённые настройки и стирает свои данные: настройки, журнал ошибок, отчёты после игр и профили игр (отчёты и профили можно оставить). Записи датчиков и свои модели остаются, драйвер PawnIO удаляется отдельно. Если вернулось не всё, остаются копия прежних настроек и журнал ошибок.",
             "Вопросы — на GitHub, в разделе Issues."
         };
+
+        // Значки к тем же абзацам в установщике: щит, компьютер, глобус, папка, отправка, ссылка, корзина, вопрос
+        public static readonly string[] Icons = { "\uEA18", "\uE977", "\uE774", "\uE8B7", "\uE724", "\uE71B", "\uE74D", "\uE8BD" };
 
         public static string Text { get { return string.Join("\n\n", Lines.Select(l => Lang.T(l))); } }
         public static string PageUrl { get { return "https://github.com/" + Updater.Repo + "/blob/main/PRIVACY.md"; } }

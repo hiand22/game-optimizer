@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -66,13 +67,13 @@ namespace VrOptimizer
         }
 
         // Встроенная в процессор графика (а не отдельная видеокарта) — по названию:
-        // Intel UHD / Iris / «Arc Graphics» и Arc 1xxV в процессорах — встроенные, Arc A/B (A770, B580, Pro A60) — отдельные;
+        // Intel UHD / Iris / «Arc Graphics», Arc 1xxV и B370/B390 в процессорах — встроенные, остальные Arc A/B (A770, B580, Pro A60) — отдельные;
         // AMD «Radeon Graphics», 680M–890M, 8050S/8060S, Vega 3–11 (Ryzen 2000–5000) — встроенные, RX / Pro / FirePro — отдельные.
         public static bool IsIntegratedName(string name)
         {
             name = name ?? "";
             if (Regex.IsMatch(name, "Intel", RegexOptions.IgnoreCase))
-                return !Regex.IsMatch(name, @"Arc(\(TM\))?\s+(Pro\s+)?[AB]\d{2,3}", RegexOptions.IgnoreCase);
+                return !Regex.IsMatch(name, @"Arc(\(TM\))?\s+(Pro\s+)?(?!B3[79]0)[AB]\d{2,3}", RegexOptions.IgnoreCase);
             if (Regex.IsMatch(name, "Radeon", RegexOptions.IgnoreCase))
             {
                 if (Regex.IsMatch(name, @"Vega\s*\d{1,2}\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(name, @"Vega\s*(56|64)\b|Frontier|Radeon VII", RegexOptions.IgnoreCase)) return true;   // Ryzen с Vega 3–11
@@ -82,13 +83,32 @@ namespace VrOptimizer
             return false;
         }
 
+        // Виртуальные мониторы (Virtual Desktop, Parsec, RustDesk и т.п.) — не видеокарты
+        public static bool IsVirtualName(string name)
+        {
+            return Regex.IsMatch(name ?? "", "Virtual|Remote Display|Parsec|Mirage|Idd(Cx|Sample|Driver)|Indirect|SpaceDesk|Splashtop|DisplayLink|Sunshine|Meta Monitor|Oculus", RegexOptions.IgnoreCase);
+        }
+
+        // Запись драйвера в реестре: ключ, название карты и сколько у неё памяти
+        public class DriverRecord { public string Key, Name; public ulong Memory; }
+
+        // Память этой карты — из записи её драйвера. От прежней карты остаётся своя запись, иногда с тем же названием. Не нашли по ключу —
+        // берём самую большую с таким названием: запись без размера ничего не говорит
+        public static ulong MemoryOf(List<DriverRecord> records, string driverKey, string name)
+        {
+            var own = records.FirstOrDefault(r => r.Memory > 0 && string.Equals(r.Key, driverKey, StringComparison.OrdinalIgnoreCase));
+            return own != null ? own.Memory : records.Where(r => r.Name == name).Select(r => r.Memory).DefaultIfEmpty(0UL).Max();
+        }
+
+        const string DisplayClass = "{4d36e968-e325-11ce-bfc1-08002be10318}";
+
         public static List<GpuInfo> GetGpus()
         {
             // Настоящий объём видеопамяти — в реестре (WMI показывает не больше 4 ГБ)
-            var regInfo = new List<KeyValuePair<string, ulong>>();
+            var regInfo = new List<DriverRecord>();
             try
             {
-                using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\" + DisplayClass))
                 {
                     if (cls != null)
                     {
@@ -117,7 +137,7 @@ namespace VrOptimizer
                                         else if (v is long) mem = unchecked((ulong)(long)v);
                                         if (mem > 0) break;
                                     }
-                                    regInfo.Add(new KeyValuePair<string, ulong>(desc, mem));
+                                    regInfo.Add(new DriverRecord { Key = DisplayClass + "\\" + sn, Name = desc, Memory = mem });
                                 }
                             }
                             catch { }
@@ -128,18 +148,16 @@ namespace VrOptimizer
             catch { }
 
             var list = new List<GpuInfo>();
-            foreach (var c in Util.Wmi("SELECT Name, AdapterRAM, DriverVersion, DriverDate FROM Win32_VideoController"))
+            foreach (var c in Util.Wmi("SELECT Name, PNPDeviceID, AdapterRAM, DriverVersion, DriverDate FROM Win32_VideoController"))
             {
                 string name = Util.S(Util.P(c, "Name")).Trim();
-                if (name.Length == 0) continue;
-                // Виртуальные мониторы (Virtual Desktop, Parsec и т.п.) пропускаем
-                if (Regex.IsMatch(name, "Virtual|Remote Display|Parsec|Mirage|IddCx|Indirect|SpaceDesk|Splashtop|DisplayLink|Sunshine|Meta Monitor|Oculus", RegexOptions.IgnoreCase)) continue;
+                if (name.Length == 0 || IsVirtualName(name)) continue;
 
                 var g = new GpuInfo { Name = name };
                 g.Basic = IsBasicName(name);
                 g.Integrated = IsIntegratedName(name);
 
-                ulong mem = regInfo.Where(kv => kv.Key == name).Select(kv => kv.Value).FirstOrDefault();
+                ulong mem = MemoryOf(regInfo, Reg.Get(@"HKLM:\SYSTEM\CurrentControlSet\Enum\" + Util.S(Util.P(c, "PNPDeviceID")), "Driver") as string, name);
                 if (mem == 0) mem = (ulong)Util.L(Util.P(c, "AdapterRAM"));
                 g.VramGB = Math.Round(mem / 1073741824.0, 1);
 
@@ -174,21 +192,10 @@ namespace VrOptimizer
             var found = new List<VrApp>();
 
             // SteamVR (во всех библиотеках Steam)
-            string steam = Reg.Get(@"HKCU:\Software\Valve\Steam", "SteamPath") as string;
-            if (string.IsNullOrEmpty(steam)) steam = Reg.Get(@"HKLM:\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath") as string;
-            if (!string.IsNullOrEmpty(steam))
+            string steam = Vr.SteamPath();
+            if (steam != null)
             {
-                steam = steam.Replace('/', '\\');
-                var libs = new List<string> { steam };
-                string vdf = Path.Combine(steam, @"steamapps\libraryfolders.vdf");
-                try
-                {
-                    if (File.Exists(vdf))
-                        foreach (Match m in Regex.Matches(File.ReadAllText(vdf, Encoding.UTF8), "\"path\"\\s+\"([^\"]+)\""))
-                            libs.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
-                }
-                catch { }
-                foreach (var lib in libs)
+                foreach (var lib in Vr.SteamLibraries(steam))
                 {
                     string dir = Path.Combine(lib, @"steamapps\common\SteamVR");
                     if (Directory.Exists(dir))
@@ -300,13 +307,20 @@ namespace VrOptimizer
             return h;
         }
 
-        public static double FreeRamGB()
-        {
-            var os = Util.Wmi("SELECT FreePhysicalMemory FROM Win32_OperatingSystem").FirstOrDefault();
-            return Math.Round(Util.L(Util.P(os, "FreePhysicalMemory")) / 1048576.0, 1);
-        }
+        // Память спрашиваем у ядра Windows, а не через WMI: на компьютерах, где служба WMI отключена, выходило «0 ГБ»
+        [StructLayout(LayoutKind.Sequential)]
+        class MemoryStatus { public uint Size = 64, Load; public ulong Total, Free, PageTotal, PageFree, VirtualTotal, VirtualFree, Extended; }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus m);
 
-        // ---------- Сеть
+        static double RamGB(Func<MemoryStatus, ulong> part)
+        {
+            var m = new MemoryStatus();
+            return GlobalMemoryStatusEx(m) ? Math.Round(part(m) / 1073741824.0, 1) : double.NaN;
+        }
+        public static double TotalRamGB() { return RamGB(m => m.Total); }
+        public static double FreeRamGB() { return RamGB(m => m.Free); }
+
+        // ---------- Сеть. Самое быстрое подключение — первым: при двух кабелях все проверки говорят об одном и том же
         public static List<NetInfo> UpAdapters()
         {
             var list = new List<NetInfo>();
@@ -320,21 +334,23 @@ namespace VrOptimizer
                 if (bps <= 0) bps = Util.L(Util.P(a, "Speed"));
                 list.Add(new NetInfo { Name = Util.S(Util.P(a, "Name")), Ethernet = med == 14, Wifi = med == 9 || med == 1, Bps = bps });
             }
-            return list;
+            return list.OrderByDescending(x => x.Bps).ToList();
         }
 
         public static string SpeedText(double bps)
         {
-            if (bps >= 1e9) return string.Format("{0:0.#} Гбит/с", bps / 1e9);
-            return string.Format("{0:0} Мбит/с", bps / 1e6);
+            if (bps >= 1e9) return Lang.T(string.Format("{0:0.#} Гбит/с", bps / 1e9));
+            return Lang.T(string.Format("{0:0} Мбит/с", bps / 1e6));
         }
 
-        // Диапазон Wi-Fi: сначала Native Wi-Fi API (числа, язык Windows не важен), если не вышло — разбор текста netsh
+        // Диапазон Wi-Fi: сначала Native Wi-Fi API (числа, язык Windows не важен), если не вышло — разбор текста netsh.
+        // null — ПК не на Wi-Fi или диапазон узнать не удалось: это не значит, что он на кабеле
         public static string WifiBand()
         {
             string band = null;
-            try { band = WlanBand.Connected(); } catch { band = null; }
-            if (band != null) return band;
+            bool? connected = null;
+            try { band = WlanBand.Connected(out connected); } catch { band = null; }
+            if (band != null || connected == false) return band;
             string t = Util.Run("netsh.exe", "wlan show interfaces");
             var m = Regex.Match(t, @"(2[.,]4|5|6)\s*(GHz|ГГц)", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups[1].Value.Replace('.', ',') + " ГГц";
@@ -362,18 +378,16 @@ namespace VrOptimizer
             new[] { "501a4d13-42af-4429-9fd1-a8218c268e20", "ee12f906-d277-404b-b6da-e5fa1a576df5" }
         };
 
+        static string Cfg(string args) { return BoostState.Device.PowerCfg(args); }
+        public static bool Same(string a, string b) { return a != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
         public static void GetActive(out string guid, out string name)
         {
             guid = null; name = null;
-            foreach (var p in Util.Wmi(@"root\cimv2\power", "SELECT InstanceID, ElementName FROM Win32_PowerPlan WHERE IsActive = TRUE"))
-            {
-                guid = Util.Guid(Util.S(Util.P(p, "InstanceID")));
-                name = Util.S(Util.P(p, "ElementName"));
-                break;
-            }
+            foreach (var p in BoostState.Device.Plans(true)) { guid = p.Key; name = p.Value; break; }
             if (guid == null)
             {
-                string o = Util.Run("powercfg.exe", "/getactivescheme");
+                string o = Cfg("/getactivescheme");
                 guid = Util.Guid(o);
                 var m = Regex.Match(o, @"\(([^)]+)\)");
                 if (m.Success) name = m.Groups[1].Value;
@@ -390,24 +404,24 @@ namespace VrOptimizer
         public static bool Exists(string guid)
         {
             if (string.IsNullOrEmpty(guid)) return false;
-            return Util.Run("powercfg.exe", "/list").ToLowerInvariant().Contains(guid.ToLowerInvariant());
+            return Cfg("/list").ToLowerInvariant().Contains(guid.ToLowerInvariant());
         }
 
         // Текущее значение (от сети) настройки в активной схеме
         public static int? SettingAc(string sub, string setting)
         {
-            string o = Util.Run("powercfg.exe", "/query SCHEME_CURRENT " + sub + " " + setting);
+            string o = Cfg("/query SCHEME_CURRENT " + sub + " " + setting);
             var m = Regex.Matches(o, "0x([0-9a-fA-F]{8})");
             if (m.Count >= 2) return Convert.ToInt32(m[m.Count - 2].Groups[1].Value, 16);
             return null;
         }
 
-        // Проверка: настройка выключена (значение 0) и от сети, и от батареи
-        public static bool TweakOff(string sub, string setting)
+        // Проверка: настройка выключена (значение 0) и от сети, и от батареи. null — на этом компьютере такой настройки нет
+        public static bool? TweakOff(string sub, string setting)
         {
-            string o = Util.Run("powercfg.exe", "/query SCHEME_CURRENT " + sub + " " + setting);
+            string o = Cfg("/query SCHEME_CURRENT " + sub + " " + setting);
             var m = Regex.Matches(o, "0x([0-9a-fA-F]{8})");
-            if (m.Count < 2) return false;
+            if (m.Count < 2) return null;
             return Convert.ToInt32(m[m.Count - 2].Groups[1].Value, 16) == 0 && Convert.ToInt32(m[m.Count - 1].Groups[1].Value, 16) == 0;
         }
 
@@ -418,15 +432,11 @@ namespace VrOptimizer
             var r = new List<KeyValuePair<string, string>>();
             try
             {
-                foreach (var p in Util.Wmi(@"root\cimv2\power", "SELECT InstanceID, ElementName FROM Win32_PowerPlan"))
-                {
-                    string g = Util.Guid(Util.S(Util.P(p, "InstanceID")));
-                    if (g != null && !r.Any(x => x.Key == g)) r.Add(new KeyValuePair<string, string>(g, Util.S(Util.P(p, "ElementName"))));
-                }
+                r.AddRange(BoostState.Device.Plans(false));
             }
             catch { }
             if (r.Count == 0)
-                foreach (Match m in Regex.Matches(Util.Run("powercfg.exe", "/list"), @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+\(([^)\r\n]*)\)"))
+                foreach (Match m in Regex.Matches(Cfg("/list"), @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+\(([^)\r\n]*)\)"))
                 {
                     string g = m.Groups[1].Value.ToLowerInvariant();
                     if (!r.Any(x => x.Key == g)) r.Add(new KeyValuePair<string, string>(g, m.Groups[2].Value));
@@ -463,7 +473,7 @@ namespace VrOptimizer
             var kp = plans.First(p => p.Key == keep);
             if (kp.Value != PlanName)
             {
-                Util.Run("powercfg.exe", "/changename " + keep + " \"" + PlanName + "\" \"" + PlanDescription + "\"");
+                Cfg("/changename " + keep + " \"" + PlanName + "\" \"" + PlanDescription + "\"");
                 renamed = AllPlans().Any(p => p.Key == keep && p.Value == PlanName);
             }
             return renamed ? string.Format("Схема питания теперь называется «{0}».", PlanName) : null;
@@ -488,6 +498,7 @@ namespace VrOptimizer
         // Лишние копии, которые можно удалить с согласия пользователя
         public static List<KeyValuePair<string, string>> ExtraPlans(Backup b)
         {
+            if (b.Unread) return new List<KeyValuePair<string, string>>();   // какая схема наша, неизвестно — лишних не называем
             var plans = AllPlans().Where(p => IsOwnName(p.Value)).ToList();
             if (plans.Count < 2) return new List<KeyValuePair<string, string>>();
             string active = ActiveGuid();
@@ -500,7 +511,7 @@ namespace VrOptimizer
             int removed = 0;
             foreach (var p in ExtraPlans(b))
             {
-                Util.Run("powercfg.exe", "/delete " + p.Key);
+                Cfg("/delete " + p.Key);
                 if (!Exists(p.Key)) { removed++; b.PowerPlansRemoved.Add(p.Value); }
             }
             if (removed > 0) b.Save();
@@ -515,9 +526,10 @@ namespace VrOptimizer
             return IsOwnName(name) || Regex.IsMatch(name ?? "", "Ultimate|High perf|Максимальн|Высокая производ|Висока продуктив|Höchstleistung|Ultimative Leistung", RegexOptions.IgnoreCase);
         }
 
+        // Включает свою схему. Пока идёт игра с профилем, включена может быть схема профиля: прежней считаем ту, что выбрал сам человек
         public static bool Enable(Backup b, bool laptop)
         {
-            string active = ActiveGuid();
+            string now = ActiveGuid(), active = now == null ? null : BoostState.Device.UserPlan(now);
             string guid = null;
             var own = OwnPlans();
             if (!string.IsNullOrEmpty(b.PowerPlanNew) && Exists(b.PowerPlanNew))
@@ -535,11 +547,11 @@ namespace VrOptimizer
                 var templates = laptop ? new[] { High, Ultimate } : new[] { Ultimate, High };
                 foreach (var tpl in templates)
                 {
-                    string g = Util.Guid(Util.Run("powercfg.exe", "/duplicatescheme " + tpl));
+                    string g = Util.Guid(Cfg("/duplicatescheme " + tpl));
                     if (g != null && g != tpl && Exists(g)) { guid = g; break; }
                 }
                 if (guid == null) return false;
-                Util.Run("powercfg.exe", "/changename " + guid + " \"" + PlanName + "\" \"" + PlanDescription + "\"");
+                Cfg("/changename " + guid + " \"" + PlanName + "\" \"" + PlanDescription + "\"");
                 b.PowerPlanNew = guid;
             }
             if (string.IsNullOrEmpty(b.PowerPlanOld) && active != null && active != guid && !own.Contains(active)) b.PowerPlanOld = active;
@@ -547,25 +559,38 @@ namespace VrOptimizer
 
             foreach (var t in Tweaks)
             {
-                Util.Run("powercfg.exe", "/setacvalueindex " + guid + " " + t[0] + " " + t[1] + " 0");
-                Util.Run("powercfg.exe", "/setdcvalueindex " + guid + " " + t[0] + " " + t[1] + " 0");
+                Cfg("/setacvalueindex " + guid + " " + t[0] + " " + t[1] + " 0");
+                Cfg("/setdcvalueindex " + guid + " " + t[0] + " " + t[1] + " 0");
             }
-            Util.Run("powercfg.exe", "/setactive " + guid);
-            return ActiveGuid() == guid;
+            Cfg("/setactive " + guid);
+            if (!Same(ActiveGuid(), guid)) return false;
+            BoostState.Device.PlanTaken();   // человек выбрал её сам: после игры профиль её не поменяет
+            return true;
         }
 
-        public static void Restore(Backup b)
+        // Возвращает схему питания человека и удаляет свои. true — получилось всё; said — что написать
+        public static bool Restore(Backup b, out string said)
         {
             var own = OwnPlans();   // все свои схемы, включая лишние копии
             if (!string.IsNullOrEmpty(b.PowerPlanNew) && !own.Contains(b.PowerPlanNew.ToLowerInvariant())) own.Add(b.PowerPlanNew.ToLowerInvariant());
             string target = Balanced;
             if (!string.IsNullOrEmpty(b.PowerPlanOld) && !own.Contains(b.PowerPlanOld.ToLowerInvariant()) && Exists(b.PowerPlanOld)) target = b.PowerPlanOld;
-            string active = ActiveGuid();
-            // Если человек сам уже выбрал другую схему — её не трогаем
-            if (active == null || own.Contains(active.ToLowerInvariant())) Util.Run("powercfg.exe", "/setactive " + target);
-            string now = ActiveGuid();
+            string now = ActiveGuid(), mine = now == null ? null : BoostState.Device.UserPlan(now);
+            // Человек сам уже выбрал другую схему (может быть, перед игрой, которая сейчас идёт) — её и оставляем
+            bool chosen = mine != null && !own.Contains(mine.ToLowerInvariant());
+            if (chosen) target = mine;
+            if (!Same(now, target)) Cfg("/setactive " + target);
+            now = ActiveGuid();
+            bool back = Same(now, target);
+            if (back) BoostState.Device.PlanTaken();
             foreach (var g in own)
-                if (Exists(g) && !g.Equals(now, StringComparison.OrdinalIgnoreCase)) Util.Run("powercfg.exe", "/delete " + g);
+                if (now != null && Exists(g) && !Same(g, now)) Cfg("/delete " + g);
+            bool left = own.Any(Exists);
+            said = !back ? "Windows не вернула прежнюю схему питания. Попробуй ещё раз или выбери её сам: «Панель управления» → «Электропитание»."
+                 : left ? "Прежняя схема питания включена, но схему «Игровой оптимизатор» Windows удалить не дала."
+                 : chosen ? "Схема «Игровой оптимизатор» удалена. Включена другая схема питания — её не трогал."
+                 : "Схема питания возвращена, схема «Игровой оптимизатор» удалена.";
+            return back && !left;
         }
     }
 }

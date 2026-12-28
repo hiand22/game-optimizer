@@ -38,6 +38,9 @@ namespace VrOptimizer
 
         public int HeightFor(int width) { return HeadTop + HeadH + Ui.Px(4) + Math.Max(1, Math.Min(MaxRows, Rows.Count)) * RowH + Ui.Px(14); }
 
+        // Столбцы с цифрами: в узком окне уже, чтобы имени программы осталось хотя бы 170 точек
+        internal static int NumW(int width) { return Math.Max(Ui.Px(78), Math.Min(Ui.Px(108), (width - Ui.Px(36) - Ui.Px(170)) / 4)); }
+
         List<ProcRow> Sorted()
         {
             IEnumerable<ProcRow> q;
@@ -77,7 +80,7 @@ namespace VrOptimizer
             TextRenderer.DrawText(g, Lang.T("Процессы"), Theme.Semibold, new Point(pad + Ui.Px(34), Ui.Px(18)), Theme.TextSecondary, Theme.Card, TextWrap.Flags);
             TextRenderer.DrawText(g, Lang.T(Sub), Theme.Small, new Rectangle(pad, Ui.Px(46), Width - pad * 2, Ui.Px(18)), Theme.TextDim, Theme.Card, TextWrap.Flags | TextFormatFlags.EndEllipsis);
 
-            int numW = Ui.Px(108), nameW = Width - pad * 2 - numW * 4;
+            int numW = NumW(Width), nameW = Width - pad * 2 - numW * 4;
             int[] xs = { pad, pad + nameW, pad + nameW + numW, pad + nameW + numW * 2, pad + nameW + numW * 3 };
             int[] ws = { nameW, numW, numW, numW, numW };
             string[] tots = { "", Pct(TotCpu), Pct(TotMem), Pct(TotDisk), Pct(TotGpu) };
@@ -90,8 +93,8 @@ namespace VrOptimizer
                     int tx = xs[i] + Ui.Px(6), tw = ws[i] - Ui.Px(12);
                     if (tots[i].Length > 0)
                         TextRenderer.DrawText(g, tots[i], big, new Rectangle(tx, HeadTop, tw, Ui.Px(24)), Theme.Text, Theme.Card, align | TextWrap.Flags);
-                    TextRenderer.DrawText(g, Lang.T(Heads[i]) + (sel ? (i == 0 ? "  ▲" : "  ▼") : ""), Theme.Small, new Rectangle(tx, HeadTop + Ui.Px(25), tw, Ui.Px(18)),
-                        sel ? Theme.Accent : Theme.TextDim, Theme.Card, align | TextWrap.Flags);
+                    TextRenderer.DrawText(g, Lang.T(Heads[i]) + (sel ? (i == 0 ? "  ▲" : "  ▼") : ""), Theme.Small, new Rectangle(i == 0 ? tx : tx - Ui.Px(24), HeadTop + Ui.Px(25), i == 0 ? tw : tw + Ui.Px(24), Ui.Px(18)),
+                        sel ? Theme.BrandAccent : Theme.TextDim, Theme.Card, align | TextWrap.Flags);
                 }
             int y = HeadTop + HeadH + Ui.Px(2);
             using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255))) g.DrawLine(pen, pad, y - 1, Width - pad, y - 1);
@@ -104,7 +107,7 @@ namespace VrOptimizer
             {
                 bool game = GamePids.Count > 0 && row.Pids.Any(GamePids.Contains);
                 string name = row.Title + (row.Count > 1 ? "  (" + row.Count + ")" : "");
-                TextRenderer.DrawText(g, name, Theme.Small, new Rectangle(xs[0] + Ui.Px(6), y, ws[0] - Ui.Px(12), RowH), game ? Theme.Accent : Theme.Text, Theme.Card,
+                TextRenderer.DrawText(g, name, Theme.Small, new Rectangle(xs[0] + Ui.Px(6), y, ws[0] - Ui.Px(12), RowH), game ? Theme.BrandAccent : Theme.Text, Theme.Card,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextWrap.Flags);
                 Cell(g, xs[1], y, ws[1], row.Cpu / 50, row.Cpu < 0.05 ? "0%" : row.Cpu.ToString("0.0") + "%");
                 Cell(g, xs[2], y, ws[2], RamTotalMB > 0 ? row.MemMB / RamTotalMB * 5 : 0, Mem(row.MemMB));
@@ -119,7 +122,7 @@ namespace VrOptimizer
         {
             heat = Math.Max(0, Math.Min(1, heat));
             bool lit = heat > 0.01;
-            Color bg = lit ? Theme.Blend(Theme.Card, Theme.Accent, (float)(0.10 + 0.35 * heat)) : Theme.Card;
+            Color bg = lit ? Theme.Blend(Theme.Card, Theme.BrandAccent, (float)(0.10 + 0.35 * heat)) : Theme.Card;
             var r = new Rectangle(x + Ui.Px(2), y + Ui.Px(1), w - Ui.Px(4), RowH - Ui.Px(2));
             if (lit) using (var b = new SolidBrush(bg)) g.FillRectangle(b, r);
             TextRenderer.DrawText(g, Lang.T(text), Theme.Small, new Rectangle(r.X + Ui.Px(4), r.Y, r.Width - Ui.Px(8), r.Height), Theme.Text, bg,

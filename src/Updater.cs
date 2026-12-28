@@ -32,15 +32,22 @@ namespace VrOptimizer
         // hash — SHA-256 файла, signature — подпись в base64 (RSA, PKCS#1 v1.5)
         public static bool Verify(byte[] hash, string signature)
         {
-            if (!Required) return true;
-            if (hash == null || string.IsNullOrEmpty(signature)) return false;
+            if (!Required) return false;   // без ключа подпись не проверить, а непроверенному файлу не доверяем
+            return VerifyWithKey(BuildInfo.UpdateKey, hash, signature);
+        }
+
+        // Проверка подписи данным открытым ключом (XML). Программа проверяет вшитым ключом; самопроверка — своим,
+        // созданным на месте: так сам алгоритм проверяется без закрытого ключа разработчика
+        public static bool VerifyWithKey(string keyXml, byte[] hash, string signature)
+        {
+            if (string.IsNullOrEmpty(keyXml) || hash == null || string.IsNullOrEmpty(signature)) return false;
             try
             {
                 byte[] sig = Convert.FromBase64String(signature.Trim());
                 using (var rsa = new RSACryptoServiceProvider())
                 {
                     rsa.PersistKeyInCsp = false;
-                    rsa.FromXmlString(BuildInfo.UpdateKey);
+                    rsa.FromXmlString(keyXml);
                     if (rsa.KeySize < 2048) return false;
                     return rsa.VerifyHash(hash, CryptoConfig.MapNameToOID("SHA256"), sig);
                 }
@@ -128,12 +135,42 @@ namespace VrOptimizer
         }
 
         // Запустить новую версию (права администратора передаются без нового вопроса)
-        public static void StartNew(string extraArgs)
+        public static Process StartNew(string extraArgs)
         {
             var psi = new ProcessStartInfo(ExeOnDisk, "--elevated --wait-pid " + Process.GetCurrentProcess().Id + " " + extraArgs);
             psi.UseShellExecute = false;
             psi.WorkingDirectory = Dir;
-            Process.Start(psi);
+            return Process.Start(psi);
+        }
+
+        // Открыть новую версию и дождаться её окна: прежняя закрывается уже за ним, и пустого рабочего стола между ними не видно.
+        // Не открылась — прежний файл (aside, если его отодвинули) возвращается на место. Вызывать НЕ из потока окна
+        public static void OpenNew(string extraArgs, string aside) { OpenNew(() => StartNew(extraArgs), ExeOnDisk, aside, 8000); }
+
+        public static void OpenNew(Func<Process> start, string exe, string aside, int ms)
+        {
+            string why = null;
+            try { using (var p = start()) if (!WaitWindow(p, ms)) why = "новая версия закрылась сразу после запуска"; }
+            catch (Exception ex) { why = ex.Message; }
+            if (why == null) return;
+            if (aside != null)
+                try { File.Delete(exe); File.Move(aside, exe); }
+                catch (Exception ex) { ErrorLog.Write("возврат прежней версии", ex); }
+            throw new IOException(why);
+        }
+
+        // Ждать, пока программа покажет окно. false — она закрылась, так его и не показав; время вышло, а она работает — значит, окно ещё будет
+        public static bool WaitWindow(Process p, int ms)
+        {
+            for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < ms; Thread.Sleep(40))
+            {
+                p.Refresh();
+                if (p.HasExited) return false;
+                if (p.MainWindowHandle == IntPtr.Zero) continue;
+                Thread.Sleep(120);   // окну ещё нужно нарисоваться
+                return true;
+            }
+            return true;
         }
 
         static string[] OldFiles()
@@ -149,13 +186,17 @@ namespace VrOptimizer
             return list.ToArray();
         }
 
+        // Дождаться, пока закроется прежняя версия (0 — ждать некого)
+        public static void WaitExit(int pid)
+        {
+            if (pid <= 0) return;
+            try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(15000); } catch { }
+        }
+
         // Дождаться выхода старой версии и удалить её файлы
         public static void CleanupOld(int waitPid)
         {
-            if (waitPid > 0)
-            {
-                try { using (var p = Process.GetProcessById(waitPid)) p.WaitForExit(15000); } catch { }
-            }
+            WaitExit(waitPid);
             for (int attempt = 0; attempt < 10; attempt++)
             {
                 bool left = false;
@@ -170,19 +211,24 @@ namespace VrOptimizer
 
         public static int OldFilesLeft() { return OldFiles().Length; }
 
-        // Переименовать файл запущенной программы, чтобы на его место положить новую версию
-        static string MoveRunningAside()
+        // Положить готовый файл fresh на место программы exe. Прежний файл не удаляем, а переименовываем: у открытой программы удалить
+        // его Windows не даст, а если обмен сорвётся, он вернётся на место. Возвращает прежний файл с новым именем (null — его не было)
+        public static string Swap(string fresh, string exe)
         {
-            if (!File.Exists(ExeOnDisk)) return null;
-            int n = 1;
-            string target;
-            do
+            string aside = null, dir = Path.GetDirectoryName(exe);
+            if (File.Exists(exe))
             {
-                target = Path.Combine(Dir, n == 1 ? "GameOptimizer.old.exe" : "GameOptimizer.old" + n + ".exe");
-                n++;
-            } while (File.Exists(target));
-            File.Move(ExeOnDisk, target);
-            return target;
+                int n = 1;
+                do { aside = Path.Combine(dir, n == 1 ? "GameOptimizer.old.exe" : "GameOptimizer.old" + n + ".exe"); n++; } while (File.Exists(aside));
+                File.Move(exe, aside);
+            }
+            try { File.Move(fresh, exe); }
+            catch
+            {
+                if (aside != null && !File.Exists(exe)) File.Move(aside, exe);
+                throw;
+            }
+            return aside;
         }
 
         // ---------- обновление из интернета (GitHub)
@@ -271,21 +317,55 @@ namespace VrOptimizer
             catch (Exception ex) { error = ex.Message; return null; }
         }
 
-        // Скачать новую версию с прогрессом и поставить её на место текущей. Вызывать НЕ из потока окна.
-        public static void DownloadAndInstall(OnlineRelease rel, UpdateSplash splash)
+        // Скачать новую версию, проверить её и поставить на место текущей. Вызывать НЕ из потока окна.
+        // step — какой шаг начался: 0 — скачивание, 1 — проверка, 2 — обмен файлов; progress — сколько скачано; stop — передумали.
+        // Возвращает прежний файл программы: он отодвинут в сторону, и его ещё можно вернуть
+        public static string DownloadAndInstall(OnlineRelease rel, Action<int> step, Action<double, string> progress, CancellationToken stop)
+        {
+            string fresh = Path.Combine(Dir, "GameOptimizer.new.exe");
+            step(0);
+            Download(rel, fresh, progress, stop, delegate { step(1); });
+            step(2);
+            try { stop.ThrowIfCancellationRequested(); return Swap(fresh, ExeOnDisk); }
+            catch
+            {
+                try { File.Delete(fresh); } catch { }
+                throw;
+            }
+        }
+
+        // Скачать файл и проверить его: размер, контрольная сумма, подпись разработчика, версия внутри. downloaded — скачан, началась проверка.
+        // Что-то не так, связь оборвалась или передумали — файл удаляется: непроверенное рядом с программой не остаётся
+        public static void Download(OnlineRelease rel, string file, Action<double, string> progress, CancellationToken stop = default(CancellationToken), Action downloaded = null)
         {
             EnableTls();
-            string tmp = Path.Combine(Dir, "GameOptimizer.new.exe");
-            try { File.Delete(tmp); } catch { }
-            splash.SetStatus("Скачиваю версию " + rel.Version + "…");
+            try { File.Delete(file); } catch { }
+            try
+            {
+                byte[] hash = DownloadTo(rel, file, progress, stop);
+                stop.ThrowIfCancellationRequested();
+                if (downloaded != null) downloaded();
+                stop.ThrowIfCancellationRequested();   // «Отмену» могли нажать в последний миг, пока шаг ждал своей галочки
+                CheckFile(rel, file, hash);
+            }
+            catch
+            {
+                try { File.Delete(file); } catch { }
+                throw;
+            }
+        }
 
+        // Возвращает SHA-256 скачанного
+        static byte[] DownloadTo(OnlineRelease rel, string file, Action<double, string> progress, CancellationToken stop)
+        {
             var req = (HttpWebRequest)WebRequest.Create(rel.Url);
             req.UserAgent = "GameOptimizer-Updater";
             req.Timeout = 30000;
             req.ReadWriteTimeout = 30000;
+            using (stop.Register(req.Abort))   // передумали — не ждём ответа сервера
             using (var resp = req.GetResponse())
             using (var input = resp.GetResponseStream())
-            using (var output = File.Create(tmp))
+            using (var output = File.Create(file))
             using (var sha = SHA256.Create())
             {
                 long total = resp.ContentLength > 0 ? resp.ContentLength : rel.Size;
@@ -304,48 +384,30 @@ namespace VrOptimizer
                     {
                         lastReport = sw.ElapsedMilliseconds;
                         double speed = done / 1048576.0 / Math.Max(0.001, sw.Elapsed.TotalSeconds);
-                        splash.SetProgress(total > 0 ? (double)done / total : -1,
+                        progress(total > 0 ? (double)done / total : -1,
                             total > 0 ? string.Format("{0:N1} из {1:N1} МБ · {2:N1} МБ/с", done / 1048576.0, total / 1048576.0, speed)
                                       : string.Format("{0:N1} МБ · {1:N1} МБ/с", done / 1048576.0, speed));
                     }
                 }
                 sha.TransformFinalBlock(new byte[0], 0, 0);
-                splash.SetProgress(1, string.Format("{0:N1} МБ", done / 1048576.0));
+                progress(1, string.Format("{0:N1} МБ", done / 1048576.0));
                 if (total > 0 && done != total) throw new IOException("файл скачался не полностью");
-                if (rel.Sha256 == null) throw new IOException("нет контрольной суммы — обновление отменено");
-                {
-                    string got = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
-                    if (got != rel.Sha256) throw new IOException("файл повреждён (контрольная сумма не совпала) — обновление отменено");
-                }
-                // подпись разработчика: без неё файл не ставим (защита от подмены выпуска на GitHub)
-                if (!UpdateSignature.Verify(sha.Hash, rel.Signature))
-                {
-                    output.Close();
-                    try { File.Delete(tmp); } catch { }
-                    throw new IOException("подпись разработчика не совпала — это не официальная сборка, обновление отменено");
-                }
+                return sha.Hash;
             }
-            // внутри файла — именно та версия, что объявлена (а не старая подписанная сборка под новым номером)
-            {
-                string pv = "";
-                try { pv = FileVersionInfo.GetVersionInfo(tmp).ProductVersion ?? ""; } catch { }
-                int plus = pv.IndexOf('+');
-                if (plus <= 0 || Normalize(pv.Substring(0, plus)) != Normalize(rel.Version))
-                {
-                    try { File.Delete(tmp); } catch { }
-                    throw new IOException("внутри файла другая версия (" + (plus > 0 ? pv.Substring(0, plus) : "?") + ") — обновление отменено");
-                }
-            }
+        }
 
-            splash.SetStatus("Устанавливаю новую версию…");
-            string aside = MoveRunningAside();
-            try { File.Move(tmp, ExeOnDisk); }
-            catch
-            {
-                // не получилось — возвращаем прежнюю версию на место
-                if (aside != null && !File.Exists(ExeOnDisk)) File.Move(aside, ExeOnDisk);
-                throw;
-            }
+        static void CheckFile(OnlineRelease rel, string file, byte[] hash)
+        {
+            if (rel.Sha256 == null) throw new IOException("нет контрольной суммы — обновление отменено");
+            if (BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant() != rel.Sha256) throw new IOException("файл повреждён (контрольная сумма не совпала) — обновление отменено");
+            // подпись разработчика: без неё файл не ставим (защита от подмены выпуска на GitHub)
+            if (!UpdateSignature.Verify(hash, rel.Signature)) throw new IOException("подпись разработчика не совпала — это не официальная сборка, обновление отменено");
+            // внутри файла — именно та версия, что объявлена (а не старая подписанная сборка под новым номером)
+            string pv = "";
+            try { pv = FileVersionInfo.GetVersionInfo(file).ProductVersion ?? ""; } catch { }
+            int plus = pv.IndexOf('+');
+            if (plus <= 0 || Normalize(pv.Substring(0, plus)) != Normalize(rel.Version))
+                throw new IOException("внутри файла другая версия (" + (plus > 0 ? pv.Substring(0, plus) : "?") + ") — обновление отменено");
         }
     }
 
@@ -385,96 +447,9 @@ namespace VrOptimizer
             else bar = new RectangleF(0, 0, (float)(Width * Math.Max(0, Math.Min(1, value))), h);
             if (bar.Width > 1)
                 using (var p = Theme.Round(bar, h / 2))
-                using (var b = new SolidBrush(Theme.Accent)) g.FillPath(b, p);
+                using (var b = new SolidBrush(Theme.AccentInk)) g.FillPath(b, p);
         }
 
         protected override void Dispose(bool disposing) { if (disposing) anim.Dispose(); base.Dispose(disposing); }
-    }
-
-    // Окно «Идёт обновление. Пожалуйста, подождите»
-    class UpdateSplash : Form
-    {
-        readonly Label status, detail;
-        readonly ProgressLine progress;
-        readonly int waitPid;
-        readonly bool external;
-
-        // external = true — окном управляет вызывающий код (скачивание); иначе окно само ждёт старую версию и чистит файлы
-        public UpdateSplash(int waitPid, bool external = false, string version = null)
-        {
-            this.waitPid = waitPid;
-            this.external = external;
-            Text = Lang.T("Обновление: Игровой оптимизатор");
-            FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterScreen;
-            ShowInTaskbar = true;
-            TopMost = true;
-            AutoScaleMode = AutoScaleMode.None;
-            BackColor = Theme.Bg;
-            Size = new Size(Ui.Px(440), Ui.Px(184));
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-
-            var title = new Label { Text = Lang.T("Идёт обновление"), Font = new Font(Theme.FontTitle, 16f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(Ui.Px(28), Ui.Px(24)), BackColor = Theme.Bg };
-            var sub = new Label { Text = Lang.T("Игровой оптимизатор") + " " + (version ?? BuildInfo.Version) + " · " + Lang.T("пожалуйста, подождите"), Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, Location = new Point(Ui.Px(29), Ui.Px(62)), BackColor = Theme.Bg };
-            progress = new ProgressLine { Bounds = new Rectangle(Ui.Px(28), Ui.Px(104), Ui.Px(384), Ui.Px(4)) };
-            status = new Label { Text = Lang.T("Подготовка…"), Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(28), Ui.Px(124)), BackColor = Theme.Bg };
-            detail = new Label { Text = "", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, TextAlign = ContentAlignment.TopRight, Bounds = new Rectangle(Ui.Px(212), Ui.Px(124), Ui.Px(200), Ui.Px(20)), BackColor = Theme.Bg };
-            Controls.Add(title);
-            Controls.Add(sub);
-            Controls.Add(progress);
-            Controls.Add(status);
-            Controls.Add(detail);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255))) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        }
-
-        public void SetStatus(string text)
-        {
-            if (IsDisposed) return;
-            if (InvokeRequired) { try { BeginInvoke(new Action<string>(SetStatus), text); } catch { } return; }
-            status.Text = Lang.T(text);
-        }
-
-        // Доля 0..1 (или -1 — бегущая полоса) и подпись вида «12,3 из 40,0 МБ · 5,1 МБ/с»
-        public void SetProgress(double fraction, string text)
-        {
-            if (IsDisposed) return;
-            if (InvokeRequired) { try { BeginInvoke(new Action<double, string>(SetProgress), fraction, text); } catch { } return; }
-            progress.Value = fraction;
-            detail.Text = Lang.T(text ?? "");
-        }
-
-        public void CloseSafe()
-        {
-            try { if (!IsDisposed) BeginInvoke(new Action(Close)); } catch { }
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            if (external) return;
-            var t = new Thread(delegate ()
-            {
-                var sw = Stopwatch.StartNew();
-                SetStatus("Закрываю старую версию…");
-                if (waitPid > 0)
-                {
-                    try { using (var p = Process.GetProcessById(waitPid)) p.WaitForExit(15000); } catch { }
-                }
-                SetStatus("Удаляю старые файлы…");
-                Updater.CleanupOld(0);
-                SetStatus("Готово, запускаю новую версию…");
-                // чтобы окно не мелькнуло, показываем его хотя бы полторы секунды
-                int left = 1500 - (int)sw.ElapsedMilliseconds;
-                if (left > 0) Thread.Sleep(left);
-                CloseSafe();
-            });
-            t.IsBackground = true;
-            t.Start();
-        }
     }
 }

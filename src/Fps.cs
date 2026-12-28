@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 namespace VrOptimizer
@@ -11,7 +13,7 @@ namespace VrOptimizer
     // в игру он не заходит, ничего в ней не меняет и поверх неё ничего не рисует. Нужны права администратора.
     // PresentMon вшит в программу (ресурс PresentMon.exe, исходники — папка src\presentmon). Перед запуском сверяем SHA-256
     // и кладём его в папку presentmon рядом с программой — только если туда не могут писать все
-    // (то же правило, что у модуля PawnIO для температуры процессора Intel).
+    // (то же правило, что у модулей PawnIO для температуры процессора).
 
     // Итог замера за одну игру
     class FpsResult
@@ -39,7 +41,7 @@ namespace VrOptimizer
         public void Add(double ms)
         {
             if (double.IsNaN(ms) || ms <= 0) return;
-            if (ms > PauseMs) { pauses++; return; }
+            if (ms > PauseMs) { pauses++; window.Clear(); windowMs = 0; return; }   // после паузы живой FPS считаем заново
             frames++;
             sumMs += ms;
             hist[Math.Min((int)(ms * 10), Buckets - 1)]++;
@@ -78,6 +80,8 @@ namespace VrOptimizer
     static class FpsParse
     {
         public const string FrameColumn = "MsBetweenPresents";   // время между двумя Present() — это и есть время кадра
+        public const string ChainColumn = "SwapChainAddress";    // какое окно (swap chain) нарисовало кадр
+        public const string TimeColumn = "TimeInMs";             // когда: миллисекунды от начала замера
 
         // Номер колонки с таким именем в строке заголовка; -1, если строка — не заголовок
         public static int ColumnOf(string line, string name)
@@ -89,14 +93,165 @@ namespace VrOptimizer
             return -1;
         }
 
-        // Время кадра (мс) из строки данных. Строку с другим числом колонок пропускаем: так бывает, если имя процесса содержит запятую
-        public static bool FrameMs(string line, int col, int columns, out double ms)
+        // Значение колонки из строки данных; null — такой колонки нет или это не строка данных.
+        // PresentMon не берёт имя игры в кавычки. Запятая в имени («Rock, Paper.exe») сдвигает всё вправо, поэтому считаем колонки с конца
+        public static string Field(string line, int col, int columns)
         {
-            ms = double.NaN;
-            if (col < 0 || string.IsNullOrEmpty(line)) return false;
+            if (col < 0 || string.IsNullOrEmpty(line)) return null;
             string[] f = line.Split(',');
-            return f.Length == columns && col < f.Length &&
-                   double.TryParse(f[col], NumberStyles.Float, CultureInfo.InvariantCulture, out ms);
+            int shift = f.Length - columns;
+            return shift < 0 ? null : f[col == 0 ? 0 : col + shift];
+        }
+
+        // Число из колонки; false — колонки нет или там «NA»
+        public static bool Number(string line, int col, int columns, out double value)
+        {
+            value = double.NaN;
+            string s = Field(line, col, columns);
+            return s != null && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+    }
+
+    // Читает CSV от PresentMon строка за строкой: по заголовку находит колонки, дальше считает кадры.
+    // Одна игра может рисовать сразу в несколько окон: сама картинка, встроенный браузер, второй экран. Сложить их кадры —
+    // выйдет FPS больше настоящего. Поэтому считаем одно окно: то, где за последнюю секунду кадров было больше всего.
+    class FpsReader
+    {
+        readonly FpsStats stats;
+        readonly Dictionary<string, int> seen = new Dictionary<string, int>();   // кадры за текущую секунду, по окнам
+        int colMs = -1, colChain = -1, colTime = -1, columns;
+        string chain;        // чьи кадры считаем сейчас
+        long second = -1;    // какая секунда замера идёт
+
+        public FpsReader(FpsStats target) { stats = target; }
+
+        // true — это кадр, и он попал в счёт. clockMs — часы программы: на случай, если колонки времени нет
+        public bool Line(string line, double clockMs)
+        {
+            if (colMs < 0)
+            {
+                colMs = FpsParse.ColumnOf(line, FpsParse.FrameColumn);
+                if (colMs < 0) return false;
+                colChain = FpsParse.ColumnOf(line, FpsParse.ChainColumn);
+                colTime = FpsParse.ColumnOf(line, FpsParse.TimeColumn);
+                columns = line.Split(',').Length;
+                return false;
+            }
+            double ms, at;
+            if (!FpsParse.Number(line, colMs, columns, out ms)) return false;
+            if (!FpsParse.Number(line, colTime, columns, out at)) at = clockMs;
+            if (!Mine(FpsParse.Field(line, colChain, columns) ?? "", at)) return false;
+            stats.Add(ms);
+            return true;
+        }
+
+        bool Mine(string from, double atMs)
+        {
+            long now = (long)(atMs / 1000);
+            if (now > second)   // секунда кончилась: дальше — окно, где кадров было больше; поровну — прежнее
+            {
+                int most = 0;
+                if (chain != null) seen.TryGetValue(chain, out most);
+                foreach (var kv in seen) if (kv.Value > most) { most = kv.Value; chain = kv.Key; }
+                seen.Clear();
+                second = now;
+            }
+            if (chain == null) chain = from;
+            int n;
+            seen.TryGetValue(from, out n);
+            seen[from] = n + 1;
+            return from == chain;
+        }
+    }
+
+    // Процесс игры, у которого считали кадры. Их бывает два: сначала лаунчер, потом сама игра
+    class FpsTarget
+    {
+        public int Pid;
+        public long Memory;   // сколько памяти он занимал самое большее
+        public readonly FpsStats Stats = new FpsStats();
+    }
+
+    // Один запуск PresentMon и всё, что он прислал. Состояние у каждого запуска своё: запоздалая строка от закрытого PresentMon
+    // не попадёт в замер следующей игры
+    class FpsRun
+    {
+        public const int SilentMs = 3000;          // кадров нет дольше — показывать «сейчас» нечего
+        public const int NoFramesAfterMs = 30000;  // через столько без единого кадра говорим, почему их нет
+
+        public readonly FpsTarget Target;
+        public Process Proc;
+        public string Error;       // последняя строка «error: …» от PresentMon
+        public bool Exited;        // PresentMon закрылся
+        readonly FpsReader reader;
+        readonly long started;
+        long lastFrame = -1;       // когда пришёл последний кадр (часы программы, мс); -1 — ни одного
+
+        public FpsRun(FpsTarget target, long nowMs)
+        {
+            Target = target;
+            reader = new FpsReader(target.Stats);
+            started = nowMs;
+        }
+
+        public void Line(string line, long nowMs) { if (reader.Line(line, nowMs)) lastFrame = nowMs; }
+
+        bool Drawing(long nowMs) { return lastFrame >= 0 && nowMs - lastFrame <= SilentMs; }
+
+        // Живой FPS; NaN — кадров сейчас нет (загрузка, свёрнутое окно), последнее число уже неправда
+        public double Live(long nowMs) { return Drawing(nowMs) ? Target.Stats.Live : double.NaN; }
+
+        // Почему FPS сейчас не показываем; null — показываем
+        public string Note(long nowMs)
+        {
+            if (Drawing(nowMs)) return null;
+            if (Exited) return lastFrame >= 0 ? "PresentMon закрылся: дальше FPS не считаю." : FpsMeter.ExplainError(Error);
+            if (lastFrame >= 0) return "Игра сейчас не рисует: идёт загрузка или её окно свёрнуто.";
+            if (nowMs - started > NoFramesAfterMs) return "Кадров не видно: игра ещё грузится или рисует через API, который PresentMon не читает.";
+            return "Жду первые кадры игры…";
+        }
+    }
+
+    // Сессия трассировки Windows (ETW). Открывает её PresentMon, а закрывать лучше отсюда: тогда он дочитывает последние кадры
+    // и выходит сам. Если завершить PresentMon силой, его сессия остаётся работать в Windows
+    static class EtwSession
+    {
+        public const int NotFound = 4201;   // ERROR_WMI_INSTANCE_NOT_FOUND: такой сессии нет
+        const uint ControlStop = 1;         // EVENT_TRACE_CONTROL_STOP
+        const int NameBytes = 2048;         // место под имя сессии и имя файла: Windows записывает их следом за структурой
+
+        // EVENT_TRACE_PROPERTIES; первые шесть полей — вложенная WNODE_HEADER
+        [StructLayout(LayoutKind.Sequential)]
+        struct Properties
+        {
+            public uint WnodeSize, ProviderId;
+            public ulong HistoricalContext;
+            public long TimeStamp;
+            public Guid Guid;
+            public uint ClientContext, WnodeFlags;
+            public uint BufferSize, MinimumBuffers, MaximumBuffers, MaximumFileSize, LogFileMode, FlushTimer, EnableFlags;
+            public int AgeLimit;
+            public uint NumberOfBuffers, FreeBuffers, EventsLost, BuffersWritten, LogBuffersLost, RealTimeBuffersLost;
+            public IntPtr LoggerThreadId;
+            public uint LogFileNameOffset, LoggerNameOffset;
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern int ControlTraceW(ulong session, string name, IntPtr properties, uint code);
+
+        // Закрыть сессию по имени. Ответ Windows: 0 — закрыл, NotFound — её и не было, 5 — не хватает прав
+        public static int Stop(string name)
+        {
+            int size = Marshal.SizeOf(typeof(Properties));
+            IntPtr mem = Marshal.AllocHGlobal(size + 2 * NameBytes);
+            try
+            {
+                for (int i = 0; i < size + 2 * NameBytes; i++) Marshal.WriteByte(mem, i, 0);
+                var p = new Properties { WnodeSize = (uint)(size + 2 * NameBytes), LoggerNameOffset = (uint)size, LogFileNameOffset = (uint)(size + NameBytes) };
+                Marshal.StructureToPtr(p, mem, false);
+                return ControlTraceW(0, name, mem, ControlStop);
+            }
+            finally { Marshal.FreeHGlobal(mem); }
         }
     }
 
@@ -106,16 +261,15 @@ namespace VrOptimizer
         // SHA-256 файла PresentMon-2.6.1-x64.exe (релиз GameTechDev/PresentMon v2.6.1, подпись Intel Corporation). Другой файл не берём.
         public const string ExeSha256 = "809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A";
         const string Session = "GameOptimizerFps";   // имя ETW-сессии: своё, чтобы не мешать чужим замерам
-        const int NoFramesAfterMs = 30000;           // через столько без кадров говорим, почему их нет
 
-        static readonly object sync = new object();
-        static Process proc;              // PresentMon, которого запустила программа
-        static FpsStats stats;            // null — замера сейчас нет
-        static int colMs = -1, columns;   // колонка времени кадра и число колонок в заголовке CSV
-        static DateTime startedAt;
+        static readonly object gate = new object();   // начать, перейти на другой процесс и закончить — строго по очереди: таймер и окно работают в разных потоках
+        static readonly object sync = new object();   // числа замера: их пишет поток PresentMon, а читают датчики
+        static readonly Stopwatch clock = Stopwatch.StartNew();
+        static List<FpsTarget> targets;   // null — замера сейчас нет
+        static FpsRun run;                // PresentMon, который работает сейчас
+        static int candidate;             // процесс, который только что стал главным: ждём, что он останется им и в следующий раз
         static string blocked;            // почему не запустили (null — запустили)
-        static string lastError;          // последняя строка ошибки PresentMon
-        static bool exited;
+        static string lastError;          // последняя ошибка PresentMon за эту игру
 
         public static string ExePath { get { return Path.Combine(Updater.Dir, "presentmon", "PresentMon.exe"); } }
 
@@ -128,24 +282,55 @@ namespace VrOptimizer
             return null;
         }
 
-        // Начать замер для игры (pid — процесс, который рисует картинку). Возвращает причину, если замер не запущен; null — идёт
+        // Начать замер для игры (pid — процесс, который рисует картинку; 0 — его ещё не видно). Возвращает причину, если замер не запущен; null — идёт
         public static string Begin(int pid)
         {
-            End();
-            lock (sync) { stats = new FpsStats(); colMs = -1; columns = 0; startedAt = DateTime.Now; lastError = null; exited = false; }
-            bool admin = Util.IsAdmin();
-            bool writable = admin && Install.UsersCanWrite(Updater.Dir);
-            bool ready = admin && !writable && Prepare();
-            string why = Blocker(admin, writable, ready);
-            if (why == null) why = Launch(pid);
-            lock (sync) blocked = why;
-            return why;
+            lock (gate)
+            {
+                End();
+                bool admin = Util.IsAdmin();
+                bool writable = admin && Install.UsersCanWrite(Updater.Dir);
+                bool ready = admin && !writable && Prepare();
+                string why = Blocker(admin, writable, ready);
+                lock (sync) { targets = new List<FpsTarget>(); blocked = why; lastError = null; candidate = 0; }
+                return why ?? (pid > 0 ? Launch(pid) : null);
+            }
         }
 
-        // Запуск PresentMon: только главный процесс игры, кадры в stdout (CSV), без записи файлов на диск и без лишней трассировки
+        // Раз в несколько секунд, пока идёт игра: pid — её главный процесс сейчас. Лаунчер запустил саму игру — считаем кадры уже у неё.
+        // Переходим, когда новый процесс главный два раза подряд: заставка на пару секунд замер не собьёт
+        public static void Follow(int pid)
+        {
+            lock (gate)
+            {
+                FpsRun now;
+                bool closed;
+                lock (sync)
+                {
+                    if (targets == null || blocked != null || pid <= 0) return;
+                    now = run;
+                    closed = now != null && now.Exited;
+                }
+                if (now != null && now.Target.Pid == pid) { candidate = 0; Weigh(now.Target); return; }
+                if (now != null && !closed && MemoryOf(now.Target.Pid) >= 0 && candidate != pid) { candidate = pid; return; }
+                candidate = 0;
+                Stop();
+                Launch(pid);
+            }
+        }
+
+        // Запуск PresentMon: только один процесс игры, кадры в stdout (CSV), без записи файлов на диск и без лишней трассировки
         static string Launch(int pid)
         {
-            if (pid <= 0) return "Не нашёл процесс игры для замера.";
+            FpsRun r;
+            lock (sync)
+            {
+                var t = targets.FirstOrDefault(x => x.Pid == pid);   // вернулись к прежнему процессу — его кадры продолжаем, а не считаем заново
+                if (t == null) { t = new FpsTarget { Pid = pid }; targets.Add(t); }
+                r = new FpsRun(t, clock.ElapsedMilliseconds);
+            }
+            Weigh(r.Target);
+            string why;
             try
             {
                 var p = new Process();
@@ -156,56 +341,100 @@ namespace VrOptimizer
                     RedirectStandardOutput = true, RedirectStandardError = true
                 };
                 p.EnableRaisingEvents = true;
-                p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) OnLine(e.Data); };
-                p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) OnError(e.Data); };
-                p.Exited += delegate { lock (sync) exited = true; };
-                if (!p.Start()) return "PresentMon не запустился.";
-                lock (sync) proc = p;
-                p.BeginOutputReadLine();
-                p.BeginErrorReadLine();
-                return null;
+                p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) lock (sync) r.Line(e.Data, clock.ElapsedMilliseconds); };
+                p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) OnError(r, e.Data); };
+                p.Exited += delegate { lock (sync) r.Exited = true; };
+                if (p.Start())
+                {
+                    r.Proc = p;
+                    lock (sync) run = r;
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    return null;
+                }
+                why = "PresentMon не запустился.";
             }
-            catch (Exception ex) { return "PresentMon не запустился: " + ex.Message; }
+            catch (Exception ex) { why = "PresentMon не запустился: " + ex.Message; }
+            lock (sync) blocked = why;
+            return why;
         }
 
-        // Почему FPS сейчас не показываем: null — есть число или замера нет
-        public static string Note { get { lock (sync) return NoteLocked(); } }
-
-        static string NoteLocked()
+        // Закрыть PresentMon (только свой): закрываем его сессию в Windows — он дочитывает последние кадры и выходит сам
+        static void Stop()
         {
-            if (stats == null) return null;
-            if (blocked != null) return blocked;
-            if (stats.Frames > 0) return null;
-            if (exited) return ExplainError(lastError);
-            if ((DateTime.Now - startedAt).TotalMilliseconds > NoFramesAfterMs) return "Кадров не видно: игра ещё грузится или рисует через API, который PresentMon не читает.";
-            return "Жду первые кадры игры…";
+            FpsRun r;
+            lock (sync) r = run;
+            if (r == null) return;
+            var p = r.Proc;
+            try
+            {
+                if (!p.HasExited) EtwSession.Stop(Session);
+                if (!p.WaitForExit(3000))
+                {
+                    p.Kill();
+                    EtwSession.Stop(Session);   // раз не вышел сам — сессия могла остаться
+                }
+            }
+            catch { }
+            try { if (p.WaitForExit(3000)) p.WaitForExit(); } catch { }   // дождаться последних строк из stdout
+            try { p.Dispose(); } catch { }
+            lock (sync) { run = null; if (r.Error != null) lastError = r.Error; }
+        }
+
+        // Закончить замер и отдать итог; null — замера не было
+        public static FpsResult End()
+        {
+            lock (gate)
+            {
+                Stop();
+                lock (sync)
+                {
+                    if (targets == null) return null;
+                    var r = new FpsResult();
+                    var t = Pick(targets);
+                    if (t == null) r.Note = blocked ?? (lastError != null ? ExplainError(lastError) : "FPS не измерен: PresentMon не увидел ни одного кадра игры.");
+                    else { r.Avg = t.Stats.Average; r.Low1 = t.Stats.OnePercentLow; r.Frames = t.Stats.Frames; r.Pauses = t.Stats.Pauses; }
+                    targets = null; blocked = null;
+                    return r;
+                }
+            }
+        }
+
+        // Чей замер идёт в отчёт. Лаунчер тоже рисует кадры, но памяти занимает меньше, чем игра: берём самый тяжёлый процесс,
+        // у которого набралось хотя бы 100 кадров. Таких нет — тот, у кого кадров больше; null — кадров не было ни у кого
+        public static FpsTarget Pick(IEnumerable<FpsTarget> all)
+        {
+            var drew = all.Where(t => t.Stats.Frames > 0).ToList();
+            return drew.Where(t => t.Stats.Frames >= 100).OrderByDescending(t => t.Memory).FirstOrDefault()
+                   ?? drew.OrderByDescending(t => t.Stats.Frames).FirstOrDefault();
+        }
+
+        // Сколько памяти занимает процесс сейчас; -1 — он уже закрылся
+        static long MemoryOf(int pid)
+        {
+            try { using (var p = Process.GetProcessById(pid)) return p.WorkingSet64; }
+            catch { return -1; }
+        }
+
+        static void Weigh(FpsTarget t) { t.Memory = Math.Max(t.Memory, MemoryOf(t.Pid)); }
+
+        // Почему FPS сейчас не показываем: null — есть число или замера нет
+        public static string Note
+        {
+            get
+            {
+                lock (sync)
+                {
+                    if (targets == null) return null;
+                    return blocked ?? (run == null ? "Жду первые кадры игры…" : run.Note(clock.ElapsedMilliseconds));
+                }
+            }
         }
 
         // Живой FPS игры за последние две секунды; NaN — пока не известен
         public static double LiveFps()
         {
-            lock (sync) return stats != null && blocked == null ? stats.Live : double.NaN;
-        }
-
-        // Закончить замер: закрыть PresentMon (если он ещё работает, только его) и отдать итог; null — замера не было
-        public static FpsResult End()
-        {
-            Process p;
-            lock (sync) p = proc;
-            if (p != null)
-            {
-                try { if (!p.HasExited) p.Kill(); } catch { }
-                try { if (p.WaitForExit(3000)) p.WaitForExit(); } catch { }   // дождаться последних строк из stdout
-                try { p.Dispose(); } catch { }
-            }
-            lock (sync)
-            {
-                proc = null;
-                if (stats == null) return null;
-                var r = new FpsResult { Avg = stats.Average, Low1 = stats.OnePercentLow, Frames = stats.Frames, Pauses = stats.Pauses, Note = NoteLocked() };
-                stats = null; blocked = null;
-                return r;
-            }
+            lock (sync) return run != null ? run.Live(clock.ElapsedMilliseconds) : double.NaN;
         }
 
         // Кладёт PresentMon и его лицензии в папку presentmon рядом с программой, если их там нет или они другие. Затем сверяет хеш
@@ -252,28 +481,11 @@ namespace VrOptimizer
                 return string.Equals(BitConverter.ToString(sha.ComputeHash(data)).Replace("-", ""), sha256, StringComparison.OrdinalIgnoreCase);
         }
 
-        // Строка из stdout: до заголовка CSV ищем его, после — читаем время кадров
-        static void OnLine(string line)
-        {
-            lock (sync)
-            {
-                if (stats == null) return;
-                if (colMs < 0)
-                {
-                    int c = FpsParse.ColumnOf(line, FpsParse.FrameColumn);
-                    if (c >= 0) { colMs = c; columns = line.Split(',').Length; }
-                    return;
-                }
-                double ms;
-                if (FpsParse.FrameMs(line, colMs, columns, out ms)) stats.Add(ms);
-            }
-        }
-
         // Строка из stderr: запоминаем только «error: …» — по ней объясним, почему PresentMon не заработал (предупреждения и баннер пропускаем)
-        static void OnError(string line)
+        static void OnError(FpsRun r, string line)
         {
             string t = line.Trim();
-            if (t.StartsWith("error:", StringComparison.OrdinalIgnoreCase)) lock (sync) lastError = t.Substring(6).Trim();
+            if (t.StartsWith("error:", StringComparison.OrdinalIgnoreCase)) lock (sync) r.Error = t.Substring(6).Trim();
         }
 
         // Понятная причина по тексту ошибки PresentMon (без ошибки — PresentMon просто закрылся без кадров)

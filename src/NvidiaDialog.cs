@@ -20,7 +20,7 @@ namespace VrOptimizer
 
         public NvidiaDialog(Dictionary<uint, NvValue> state)
         {
-            Text = "NVIDIA: картинка и FPS";
+            Text = Lang.T("NVIDIA: картинка и FPS");
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false;
@@ -70,8 +70,8 @@ namespace VrOptimizer
 
             // Готовые профили
             var preset = NewCombo();
-            preset.Items.Add("— выбери, чтобы заполнить всё сразу —");
-            foreach (var n in Nv.PresetNames) preset.Items.Add(n);
+            preset.Items.Add(Lang.T("— выбери, чтобы заполнить всё сразу —"));
+            foreach (var n in Nv.PresetNames) preset.Items.Add(Lang.T(n));
             preset.SelectedIndex = 0;
             // Строка под списком: что важно знать о выбранном профиле (выгода и цена); для остальных профилей пуста
             var presetHint = Ui.NewLabel("", 10f, "#C5C5C5", false, 4, 790);
@@ -97,7 +97,7 @@ namespace VrOptimizer
                 if (c.Section != section)
                 {
                     section = c.Section;
-                    AddSpan(grid, Ui.NewLabel(section, 13f, ColorTranslator.ToHtml(Theme.Accent), true, 18));
+                    AddSpan(grid, Ui.NewLabel(section, 13f, ColorTranslator.ToHtml(Theme.AccentInk), true, 18));
                 }
 
                 var opts = new List<NvChoice>(c.Choices);
@@ -112,7 +112,7 @@ namespace VrOptimizer
 
                 var lbl = Ui.NewLabel(c.Title, 10.5f, "#F2F2F2", false, 10, 310);
                 var cb = NewCombo();
-                for (int i = 0; i < opts.Count; i++) cb.Items.Add(opts[i].Text + (i == cur ? "   ← сейчас" : ""));
+                for (int i = 0; i < opts.Count; i++) cb.Items.Add(Lang.T(opts[i].Text) + (i == cur ? "   " + Lang.T("← сейчас") : ""));
                 cb.SelectedIndex = cur;
                 cb.SelectedIndexChanged += delegate { UpdateChanged(); };
 
@@ -122,7 +122,7 @@ namespace VrOptimizer
                 q.Padding = new Padding(0);
                 q.TextAlign = ContentAlignment.MiddleCenter;
                 q.Margin = new Padding(Ui.Px(8), Ui.Px(6), 0, 0);
-                q.Click += delegate { MessageBox.Show(this, help, title, MessageBoxButtons.OK, MessageBoxIcon.Information); };
+                q.Click += delegate { MessageBox.Show(this, Lang.T(help), Lang.T(title), MessageBoxButtons.OK, MessageBoxIcon.Information); };
 
                 combos.Add(cb);
                 titles.Add(lbl);

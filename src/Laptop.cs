@@ -19,7 +19,7 @@ namespace VrOptimizer
 
         public static readonly string[] ModeKeys = { "quiet", "balance", "turbo" };
         public static readonly string[] ModeNames = { "Тихий", "Баланс", "Турбо" };
-        // «Вручную» — только на ASUS (как «Fans + Power» в G-Helper): свои обороты вентиляторов и лимит мощности
+        // «Вручную» — только на ASUS: свои настройки процессора поверх обычного режима, как свои режимы в G-Helper
         public static string[] ModeKeysFor { get { return ModeVia == "asus" ? new[] { "quiet", "balance", "turbo", "manual" } : ModeKeys; } }
         public static string[] ModeNamesFor { get { return ModeVia == "asus" ? new[] { "Тихий", "Баланс", "Турбо", "Вручную" } : ModeNames; } }
         public static readonly int[] Limits = { 60, 80, 100 };
@@ -28,12 +28,25 @@ namespace VrOptimizer
         public static string Mode;          // последний режим, выбранный в программе; null — не меняли
         public static int ChargeLimit;      // 0 — программа лимит не ставила
         public static bool Auto;            // от батареи — тихо и 60 Гц, от сети — как выбрано
+        // Что поменяло «Авто» и должно вернуть (0 и null — нечего). В файле, потому что программу могут закрыть раньше, чем ноутбук включат в сеть
+        static int autoHz;                  // частота экрана до него
+        static string autoMode;             // режим ноутбука до него (ModeKeysFor)
+        static string autoWindows;          // режим питания Windows от батареи до него (GUID)
+        // Файл прежней версии: она этого не записывала. От батареи у неё всегда стояли «Тихий» и 60 Гц, а от сети — выбранный режим и самая высокая частота
+        static bool autoOld;
+        // Каким всё было до программы — для «Вернуть как было». Запоминаем один раз, при первой удачной смене режима
+        public static bool FirmwareTouched;          // программа меняла режим прошивки (как Fn+F5 / Fn+Q)
+        public static int FirmwareBefore = -1;       // прежний режим: 1 — тихий, 2 — баланс, 3 — турбо; -1 — неизвестен (ASUS его не сообщает)
+        public static string WindowsBeforeAc, WindowsBeforeDc;   // прежний режим питания Windows (GUID) от сети и от батареи; null — не меняли
+
+        public static LaptopDevice Device = new LaptopDevice();   // самопроверка подставляет выдуманный ноутбук
 
         static bool detected, isLaptop;
         static string maker = "", model = "", vendor = "other";
         static readonly int[] PortableChassis = { 8, 9, 10, 11, 14, 30, 31, 32 };
 
-        public static bool IsLaptop { get { Detect(); return isLaptop; } }
+        public static bool IsLaptop { get { return Device.IsLaptop; } }
+        public static bool Portable { get { Detect(); return isLaptop; } }   // так считает само железо
         public static string Vendor { get { Detect(); return vendor; } }
         public static string Maker { get { Detect(); return maker; } }
         public static string Model { get { Detect(); return model; } }
@@ -158,7 +171,9 @@ namespace VrOptimizer
             }
         }
 
-        public static bool OnAc { get { return Pretend != null || SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline; } }
+        public static bool OnAc { get { return Pretend != null || Device.OnAc; } }
+        // Ноутбук без зарядки. Просто «питание от батареи» Windows показывает и на обычном ПК с бесперебойником
+        public static bool OnBattery { get { return IsLaptop && !OnAc; } }
 
         public static int BatteryPct
         {
@@ -185,9 +200,7 @@ namespace VrOptimizer
             get
             {
                 if (Pretend != null) return Pretend == "asus" || Pretend == "lenovo" ? Pretend : "windows";
-                if (Vendor == "asus" && AsusAcpi.ModeSupported) return "asus";
-                if (Vendor == "lenovo" && LenovoWmi.Supported) return "lenovo";
-                return "windows";
+                return Device.Via;
             }
         }
 
@@ -195,52 +208,127 @@ namespace VrOptimizer
 
         public static string ModeName(string key) { int i = Array.IndexOf(ModeKeysFor, key); return i < 0 ? key : ModeNamesFor[i]; }
 
-        // Текущий режим: у Lenovo читается из прошивки, у остальных — последний выбранный в программе
+        // Текущий режим (номер в ModeKeysFor): у Lenovo читается из прошивки, без прошивки — из Windows, у ASUS — тот, что включила программа.
+        // -1 — неизвестен
         public static int CurrentModeIndex()
         {
             if (Pretend == null && ModeVia == "lenovo")
             {
-                int v = LenovoWmi.Get();
-                if (v >= 1 && v <= 3) return v - 1;
+                int v = Device.Firmware();
+                if (v > 0) return v <= 3 ? v - 1 : -1;   // больше 3 — свой режим из программы Lenovo
             }
             if (Pretend == null && ModeVia == "windows")
             {
-                int w = WinPowerMode.Current();   // 0 — экономия, 1 — баланс, 2 — производительность; другая схема — ничего не подсвечиваем
+                int w = Device.WindowsModeNow();   // 0 — экономия, 1 — баланс, 2 — производительность; другая схема — ничего не подсвечиваем
                 return w >= 0 && w <= 2 ? w : -1;
             }
-            return Mode == null ? -1 : Array.IndexOf(ModeKeysFor, Mode);
+            string own = autoMode != null ? "quiet" : Mode ?? (FirmwareTouched ? "balance" : null);
+            return own == null ? -1 : Array.IndexOf(ModeKeysFor, own);
         }
+
+        // Какой режим прошивки работает под «Вручную»: выбранный до него; null — «Баланс»
+        public static string ManualBase;
+
+        // Режим прошивки: своего номера у «Вручную» в ней нет
+        static string Real(string key) { return key == "manual" ? ManualBase ?? "balance" : key; }
 
         // Включить режим ноутбука. Возвращает ошибку или null
         public static string ApplyMode(string key, bool remember)
         {
-            int i = Array.IndexOf(ModeKeysFor, key);
-            if (i < 0) return "неизвестный режим";
-            string err = null;
-            if (Pretend == null)
+            if (Array.IndexOf(ModeKeysFor, key) < 0) return "неизвестный режим";
+            if (Pretend != null) return null;   // в режиме имитации (--pretend-laptop) настоящее железо не трогаем и настройки не сохраняем
+            bool manual = key == "manual";
+            if (manual && remember && Mode != "manual") ManualBase = Mode;
+            string hw = Real(key);
+            string via = ModeVia;
+            if (via != "windows")
             {
-                switch (ModeVia)
-                {
-                    case "asus": err = AsusAcpi.SetMode(key); break;
-                    case "lenovo":
-                        if (key == "turbo" && !OnAc) return "Lenovo включает «Турбо» только от сети";
-                        err = LenovoWmi.Set(i + 1);
-                        break;
-                }
-                // режим Windows — вместе с режимом ноутбука (как в G-Helper); схему питания не трогаем
-                string werr = WinPowerMode.SetOverlay(key == "quiet" ? 0 : key == "turbo" ? 2 : 1);
-                if (ModeVia == "windows" && werr != null) err = werr;
+                int before = FirmwareTouched ? -1 : Device.Firmware();   // читаем до смены, а запоминаем, только если смена удалась
+                string err = SetFirmware(hw);
+                if (err != null) return err;   // прошивка отказала — режим Windows тоже не трогаем, иначе они разойдутся
+                if (!FirmwareTouched) { FirmwareTouched = true; FirmwareBefore = before; }
             }
-            // в режиме имитации (--pretend-laptop) настоящее железо не трогаем и настройки не сохраняем
-            if (err == null && remember && Pretend == null) { Mode = key == "balance" ? null : key; Save(); }
+            // режим Windows — вместе с режимом ноутбука (как в G-Helper); схему питания не трогаем
+            bool ac = OnAc;
+            string was = (ac ? WindowsBeforeAc : WindowsBeforeDc) == null ? (Tuning.OverlayBefore ?? Device.WindowsMode(ac)) : null;
+            string werr = Device.ApplyWindowsMode(hw == "quiet" ? 0 : hw == "turbo" ? 2 : 1);
+            if (werr == null && was != null) { if (ac) WindowsBeforeAc = was; else WindowsBeforeDc = was; }
+            bool ok = werr == null || via != "windows";   // у ASUS и Lenovo режим уже включила прошивка, режим Windows — в дополнение к нему
+            if (ok && remember)
+            {
+                Mode = key == "balance" ? null : key;
+                autoMode = null;   // режим выбрал сам человек: «Авто» прежний уже не возвращает
+                if (!ac) autoWindows = null;
+            }
+            Save();
+            return ok ? null : werr;
+        }
+
+        // Режим выбрал человек. «Вручную» — это режим ноутбука и свои настройки процессора (Tuning); любой другой режим их выключает
+        public static string Choose(string key, Action<string, string> say)
+        {
+            if (Pretend != null) return null;
+            Action<string, string> warn = (t, k) => { if (k == "warn" || k == "bad") say(t, k); };
+            bool manual = key == "manual", own = Tuning.Mode == "manual";
+            if (!manual && Tuning.Mode != "balance") Tuning.ApplyMode("balance", warn);   // до смены режима: иначе вернулся бы и прежний режим Windows
+            string err = ApplyMode(key, true);
+            if (err == null && manual) Tuning.ApplyMode("manual", say);
+            if (err != null && !manual && own) Tuning.ApplyMode("manual", warn);          // режим не сменился — свои настройки остаются
             return err;
         }
+
+        // Режим прошивки; null — получилось, иначе причина
+        static string SetFirmware(string key)
+        {
+            if (ModeVia == "lenovo" && key == "turbo" && !OnAc) return "Lenovo включает «Турбо» только от сети";
+            return Device.SetFirmware(key);
+        }
+
+        // «Вернуть как было»: режим прошивки — каким был до программы, и только если программа его меняла.
+        // say: "ok" — вернул, "note" — человеку стоит знать, "warn" — не вышло
+        public static void RestoreFirmware(Action<string, string> say)
+        {
+            if (Pretend != null) return;
+            Load();   // отдельная копия с правами администратора и удаление программы страницу «Ноутбук» не открывают: настройки ещё не прочитаны
+            if (!HasBefore) return;
+            if (Auto) { Auto = false; say("«Авто» от сети и батареи выключено.", "note"); }   // иначе оно тут же поменяло бы всё снова
+            int hz;
+            string herr = HzBack(out hz);
+            if (herr != null) say("Частота экрана: не получилось — " + Lang.T(herr) + ".", "warn");
+            else if (hz > 0) say("Экран: " + hz + " Гц.", "ok");
+            autoMode = autoWindows = null;   // режимы вернутся ниже и в RestoreWindowsMode — сразу те, что были до программы
+            Save();
+            if (!FirmwareTouched) return;
+            bool known = FirmwareBefore >= 1 && FirmwareBefore <= 3;
+            string err = SetFirmware(ModeKeys[known ? FirmwareBefore - 1 : 1]);
+            if (err != null) { say("Режим ноутбука: не получилось — " + err + ".", "warn"); return; }
+            FirmwareTouched = false; FirmwareBefore = -1; Mode = null;
+            Save();
+            if (known) say("Режим ноутбука: возвращён.", "ok");
+            else say("Режим ноутбука: поставил «Баланс». Каким он был до программы, неизвестно.", "note");
+        }
+
+        // «Вернуть как было»: режим питания Windows от сети и от батареи. Вызывать после схемы питания: в Windows 10 режим действует поверх неё
+        public static void RestoreWindowsMode(Action<string, string> say)
+        {
+            if (Pretend != null) return;
+            Load();
+            if (WindowsBeforeAc == null && WindowsBeforeDc == null) return;
+            bool acLeft = WindowsBeforeAc != null && !Device.RestoreWindowsMode(true, WindowsBeforeAc);
+            bool dcLeft = WindowsBeforeDc != null && !Device.RestoreWindowsMode(false, WindowsBeforeDc);
+            if (!acLeft) WindowsBeforeAc = null;
+            if (!dcLeft) WindowsBeforeDc = null;   // что не вернулось, остаётся записанным: можно нажать ещё раз
+            Save();
+            if (acLeft) say(OnAc ? WindowsRefused : "Режим питания Windows от сети не вернулся. Подключи зарядку и нажми «Вернуть как было» ещё раз.", "warn");
+            if (dcLeft) say(!OnAc ? WindowsRefused : "Режим питания Windows от батареи не вернулся. Отключи зарядку и нажми «Вернуть как было» ещё раз.", "warn");
+        }
+        const string WindowsRefused = "Режим питания Windows не вернулся: Windows не принял настройку.";
 
         public static string ModeHint()
         {
             switch (ModeVia)
             {
-                case "asus": return "Тихий — тише и холоднее, Турбо — максимум FPS, вентиляторы громче. Режим Windows можно синхронизировать с ним в Armoury Crate. Клавиша на клавиатуре зависит от модели — смотрите в руководстве. Вручную — свои обороты вентиляторов и лимит мощности, настраивается в G-Helper или Armoury Crate.";
+                case "asus": return "Тихий — тише и холоднее, Турбо — максимум FPS, вентиляторы громче. Режим питания Windows меняется вместе с ним. Вручную — выбранный режим и свои настройки процессора: CPU Boost и частота. Свои обороты вентиляторов — в G-Helper или Armoury Crate.";
                 case "lenovo": return "То же, что Fn+Q: Quiet / Balance / Performance. «Турбо» — только от сети.";
                 default:
                     return "Переключает режим питания Windows (Best Power Efficiency / Balanced / Best Performance) — многие ноутбуки сами подстраивают под него охлаждение. " +
@@ -266,37 +354,135 @@ namespace VrOptimizer
 
         // ---------- «Авто» от сети / от батареи (пока программа открыта)
         static bool? lastAc;
-        static int hzBeforeBattery;   // частота экрана до того, как «Авто» включило 60 Гц
+
+        static bool AutoLeft { get { return autoHz > 0 || autoMode != null || autoWindows != null; } }
 
         // Вызывается раз в несколько секунд; что-то делает, только когда сменился источник питания
         public static void Tick(Action<string, string> say)
         {
-            if (!Auto || Pretend != null || !IsLaptop) { lastAc = null; return; }
-            bool ac = OnAc;
+            if (Pretend != null || !IsLaptop) return;
+            bool ac = OnAc, first = lastAc == null;
             if (lastAc == ac) return;
-            bool first = lastAc == null;
             lastAc = ac;
-            if (first && ac) return;   // программа только открылась от сети — ничего не меняем
+            if (Auto && !ac) AutoQuiet(say);
+            // программа только открылась от сети: возвращать нечего, если «Авто» ничего не оставило с прошлого раза
+            else if (AutoLeft || (Auto && !first)) AutoBack(ac ? "От сети: {0}." : "От батареи: {0}.", Auto && !first, say);
+        }
+
+        // Переключатель «Авто»
+        public static void SetAuto(bool on, Action<string, string> say)
+        {
+            Auto = on;
+            Save();
+            if (Pretend != null) return;
+            lastAc = on ? (bool?)null : OnAc;
+            if (on) Tick(say);
+            else if (AutoLeft) AutoBack("«Авто» выключено: {0}.", false, say);
+        }
+
+        // Программу закрыл человек, а «Авто» работает, только пока она открыта
+        public static void Shutdown()
+        {
+            try { if (Pretend == null && AutoLeft) AutoBack("«Авто» выключено: {0}.", false, delegate { }); }
+            catch { }
+        }
+
+        // Частоту экрана выбрал сам человек: «Авто» прежнюю уже не возвращает
+        public static string SetHz(int hz)
+        {
+            string err = Device.SetHz(hz);
+            if (err == null && autoHz > 0) { autoHz = 0; Save(); }
+            return err;
+        }
+
+        static void AutoQuiet(Action<string, string> say)
+        {
             var parts = new List<string>();
-            var rates = ScreenHz.Rates();
-            int cur = ScreenHz.Current();
-            if (!ac)
+            var rates = Device.Rates();
+            int low = ScreenHz.Pick60(rates), hz = Device.Hz(), hw = Device.Firmware();
+            if (low > 0 && hz > low && Device.SetHz(low) == null) { autoHz = hz; parts.Add("экран " + low + " Гц"); }
+            else if (autoOld && low > 0 && hz == low && rates.Max() > low) autoHz = rates.Max();
+
+            string err = null;
+            if (hw <= 3)   // больше 3 — свой режим из программы Lenovo: вернуть его потом не получится, поэтому не трогаем
             {
-                int low = ScreenHz.Pick60(rates);
-                if (low > 0 && cur > low && ScreenHz.Set(low) == null) { hzBeforeBattery = cur; parts.Add("экран " + low + " Гц"); }
-                if (ApplyMode("quiet", false) == null) parts.Add("режим «Тихий»");
-                say("От батареи: " + (parts.Count > 0 ? string.Join(", ", parts) : "менять нечего") + ".", "ok");
+                // Вернёмся к выбранному в программе. «Тихий» и «Турбо», если прошивка их сообщает, — выбор кнопкой Fn+Q, он важнее;
+                // «Баланс» — нет: на него Lenovo могла перейти сама, когда отключили зарядку
+                string mode = autoMode ?? (hw == 1 && !autoOld ? "quiet" : hw == 3 ? "turbo" : Mode ?? "balance");
+                string windows = autoWindows ?? Device.WindowsMode(false);
+                err = ApplyMode("quiet", false);
+                if (err == null)
+                {
+                    parts.Add("режим «Тихий»");
+                    if (HasVendorMode && mode != "quiet") autoMode = mode;
+                    autoWindows = windows != Device.WindowsMode(false) ? windows : null;
+                }
             }
-            else
+            autoOld = false;
+            Save();
+            AutoSay("От батареи: {0}.", true, parts, err, say);
+        }
+
+        // Вернуть то, что поменяло «Авто», и только это. idle — писать, даже если менять нечего
+        static void AutoBack(string phrase, bool idle, Action<string, string> say)
+        {
+            var parts = new List<string>();
+            string err = null;
+            int hz;
+            HzBack(out hz);
+            if (hz > 0) parts.Add("экран " + hz + " Гц");
+            if (autoMode != null && Device.Firmware() > 1) autoMode = null;   // «Тихий» уже сменили кнопкой Fn+Q
+            else if (autoMode != null)
             {
-                int target = hzBeforeBattery > 0 && rates.Contains(hzBeforeBattery) ? hzBeforeBattery : rates.Count > 0 ? rates.Max() : 0;
-                hzBeforeBattery = 0;
-                if (target > cur && ScreenHz.Set(target) == null) parts.Add("экран " + target + " Гц");
-                // режим питания Windows сам помнит отдельно для сети и батареи; прошивку ASUS / Lenovo — возвращаем сами
-                if (Mode != null || HasVendorMode)
-                    if (ApplyMode(Mode ?? "balance", false) == null) parts.Add("режим «" + ModeName(Mode ?? "balance") + "»");
-                say("От сети: " + (parts.Count > 0 ? string.Join(", ", parts) : "менять нечего") + ".", "ok");
+                // от сети режим Windows ставим вместе с режимом ноутбука, а от батареи свой вернёт WindowsBack
+                err = OnAc && autoMode == Mode ? ApplyMode(Mode, false) : SetFirmware(Real(autoMode));
+                if (err == null)
+                {
+                    parts.Add("режим «" + ModeName(autoMode) + "»");
+                    if (FirmwareBefore == Array.IndexOf(ModeKeys, Real(autoMode)) + 1) { FirmwareTouched = false; FirmwareBefore = -1; }   // снова как до программы
+                    autoMode = null;
+                }
             }
+            // без прошивки режим от сети Windows помнит сама; но если его выбрали от батареи, от сети он ещё не стоит
+            else if (Auto && OnAc && idle && Mode != null && !HasVendorMode)
+            {
+                err = ApplyMode(Mode, false);
+                if (err == null) parts.Add("режим «" + ModeName(Mode) + "»");
+            }
+            WindowsBack();
+            Save();
+            AutoSay(phrase, idle, parts, err, say);
+        }
+
+        static void AutoSay(string phrase, bool idle, List<string> parts, string err, Action<string, string> say)
+        {
+            if (parts.Count > 0 || (idle && err == null)) say(Lang.F(phrase, Lang.T(parts.Count > 0 ? string.Join(", ", parts) : "менять нечего")), "ok");
+            if (err != null) say("Режим ноутбука: не получилось — " + err + ".", "warn");
+        }
+
+        // Частота экрана до «Авто»; hz — какую поставили (0 — ничего не меняли). Ответ: null или почему не вышло — тогда вернём в другой раз
+        static string HzBack(out int hz)
+        {
+            hz = 0;
+            if (autoHz == 0) return null;
+            var rates = Device.Rates();
+            if (!rates.Contains(autoHz)) return Lang.F("у главного экрана сейчас нет частоты {0} Гц", autoHz);   // подключили другой монитор
+            if (Device.Hz() == ScreenHz.Pick60(rates))   // другую частоту уже выбрал сам человек
+            {
+                string err = Device.SetHz(autoHz);
+                if (err != null) return err;
+                hz = autoHz;
+            }
+            autoHz = 0;
+            return null;
+        }
+
+        // Режим Windows от батареи до «Авто». В Windows 10 его можно вернуть, только пока ноутбук работает от батареи
+        static void WindowsBack()
+        {
+            if (autoWindows == null || !Device.RestoreWindowsMode(false, autoWindows)) return;
+            if (WindowsBeforeDc == autoWindows) WindowsBeforeDc = null;   // снова как до программы
+            autoWindows = null;
         }
 
         // ---------- игры на мощной видеокарте (ноутбуки с двумя видеокартами)
@@ -353,19 +539,50 @@ namespace VrOptimizer
         // ---------- настройки
         public static void Load()
         {
-            Mode = null; ChargeLimit = 0; Auto = false;
+            Mode = ManualBase = null; ChargeLimit = 0; Auto = false;
+            autoHz = 0; autoMode = autoWindows = null; autoOld = false;
+            FirmwareTouched = false; FirmwareBefore = -1; WindowsBeforeAc = WindowsBeforeDc = null;
             try
             {
-                if (!File.Exists(FilePath)) return;
-                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath, System.Text.Encoding.UTF8));
+                string text = Util.ReadAllTextSafe(FilePath);
+                if (text == null) return;
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
                 object v;
                 if (d.TryGetValue("Mode", out v) && v is string && Array.IndexOf(ModeKeysFor, (string)v) >= 0) Mode = (string)v;
                 if (Mode == "balance") Mode = null;
+                if (d.TryGetValue("ManualBase", out v) && v is string && Array.IndexOf(ModeKeys, (string)v) >= 0) ManualBase = (string)v;
                 if (d.TryGetValue("ChargeLimit", out v)) { try { ChargeLimit = Convert.ToInt32(v); } catch { } }
                 if (ChargeLimit < 40 || ChargeLimit >= 100) ChargeLimit = 0;
                 if (d.TryGetValue("Auto", out v) && v is bool) Auto = (bool)v;
+                autoOld = Auto && !d.ContainsKey("AutoHz");
+                if (d.TryGetValue("AutoHz", out v)) { try { autoHz = Math.Max(0, Convert.ToInt32(v)); } catch { } }
+                if (d.TryGetValue("AutoMode", out v) && v is string && Array.IndexOf(ModeKeysFor, (string)v) >= 0) autoMode = (string)v;
+                if (d.TryGetValue("AutoWindows", out v)) autoWindows = Util.Guid(v as string);
+                if (d.TryGetValue("FirmwareTouched", out v))
+                {
+                    FirmwareTouched = v is bool && (bool)v;
+                    if (d.TryGetValue("FirmwareBefore", out v)) { try { FirmwareBefore = Convert.ToInt32(v); } catch { } }
+                    if (d.TryGetValue("WindowsBeforeAc", out v)) WindowsBeforeAc = Util.Guid(v as string);
+                    if (d.TryGetValue("WindowsBeforeDc", out v)) WindowsBeforeDc = Util.Guid(v as string);
+                }
+                else if (Mode != null)
+                {
+                    // Файл прежней версии: режим программа меняла, но каким он был, не записала. Прежним считаем «Баланс» — так отдают и завод, и Windows
+                    FirmwareTouched = ModeVia != "windows";
+                    WindowsBeforeAc = WindowsBeforeDc = WinPowerMode.BalancedMode;
+                }
             }
             catch { }
+        }
+
+        static bool HasBefore { get { return FirmwareTouched || WindowsBeforeAc != null || WindowsBeforeDc != null || AutoLeft; } }
+
+        // Меняла ли программа режим ноутбука — есть ли что возвращать. По файлу: страница «Ноутбук» могла ещё не открываться
+        public static bool FileHasChanges()
+        {
+            if (Pretend != null || !File.Exists(FilePath)) return false;
+            Load();
+            return HasBefore;
         }
 
         public static void Save()
@@ -373,9 +590,11 @@ namespace VrOptimizer
             if (Pretend != null) return;
             try
             {
-                if (Mode == null && ChargeLimit == 0 && !Auto) { if (File.Exists(FilePath)) File.Delete(FilePath); return; }
+                if (Mode == null && ChargeLimit == 0 && !Auto && !HasBefore) { if (File.Exists(FilePath)) File.Delete(FilePath); return; }
                 Directory.CreateDirectory(Backup.DirPath);
-                var d = new Dictionary<string, object> { { "Mode", Mode }, { "ChargeLimit", ChargeLimit }, { "Auto", Auto } };
+                var d = new Dictionary<string, object> { { "Mode", Mode }, { "ManualBase", Mode == "manual" ? ManualBase : null }, { "ChargeLimit", ChargeLimit }, { "Auto", Auto },
+                    { "AutoHz", autoHz }, { "AutoMode", autoMode }, { "AutoWindows", autoWindows },
+                    { "FirmwareTouched", FirmwareTouched }, { "FirmwareBefore", FirmwareBefore }, { "WindowsBeforeAc", WindowsBeforeAc }, { "WindowsBeforeDc", WindowsBeforeDc } };
                 Util.WriteAllTextSafe(FilePath, new JavaScriptSerializer().Serialize(d));
             }
             catch { }
@@ -385,6 +604,7 @@ namespace VrOptimizer
         public static string Startup()
         {
             Load();
+            lastAc = null;
             if (Pretend != null || !IsLaptop || ChargeLimit <= 0 || Vendor != "asus") return null;
             return AsusAcpi.Set(AsusAcpi.BatteryLimit, ChargeLimit) ? null : "Лимит заряда " + ChargeLimit + " % не поставился — прошивка не приняла команду.";
         }
@@ -393,9 +613,11 @@ namespace VrOptimizer
         public static void Reset(Action<string, string> say)
         {
             Load();
-            if (HasVendorMode || Mode != null)
+            Auto = false; autoHz = 0; autoMode = null;   // режим и частоту ставим ниже
+            WindowsBack();
+            if (HasVendorMode || Mode != null || Tuning.Mode != "balance")
             {
-                string e = ApplyMode("balance", true);
+                string e = Choose("balance", say);
                 say(e == null ? "Режим ноутбука: «Баланс»." : "Режим ноутбука: не получилось — " + e + ".", e == null ? "ok" : "warn");
             }
             if (HasChargeLimit)
@@ -403,13 +625,12 @@ namespace VrOptimizer
                 string e = SetChargeLimit(100);
                 say(e == null ? "Батарея заряжается до 100 %." : "Лимит заряда: не получилось — " + e + ".", e == null ? "ok" : "warn");
             }
-            var rates = ScreenHz.Rates();
-            if (rates.Count > 1 && ScreenHz.Current() < rates.Max())
+            var rates = Device.Rates();
+            if (rates.Count > 1 && Device.Hz() < rates.Max())
             {
-                string e = Pretend != null ? null : ScreenHz.Set(rates.Max());
+                string e = Device.SetHz(rates.Max());
                 say(e == null ? "Экран: " + rates.Max() + " Гц." : "Частота экрана: не получилось — " + e + ".", e == null ? "ok" : "warn");
             }
-            Auto = false; Mode = null; ChargeLimit = 0;
             Save();
             say("«Авто» от сети и батареи выключено.", "ok");
         }
@@ -422,10 +643,56 @@ namespace VrOptimizer
                 Load();
                 if (ChargeLimit > 0 && IsLaptop && Vendor == "asus") AsusAcpi.Set(AsusAcpi.BatteryLimit, 100);
                 ChargeLimit = 0; Mode = null; Auto = false;
+                FirmwareTouched = false; WindowsBeforeAc = WindowsBeforeDc = null;   // режимы к этому времени уже вернул Actions.Restore
+                autoHz = 0; autoMode = autoWindows = null;
                 Save();
             }
             catch { }
         }
+    }
+
+    // Что режим ноутбука читает и меняет в железе и в Windows. Этот класс — настоящий ноутбук; самопроверка подставляет выдуманный
+    class LaptopDevice
+    {
+        public virtual bool IsLaptop { get { return Laptop.Portable; } }
+
+        // "asus", "lenovo" — режимами управляет прошивка; "windows" — только режим питания Windows
+        public virtual string Via
+        {
+            get
+            {
+                if (Laptop.Vendor == "asus" && AsusAcpi.ModeSupported) return "asus";
+                if (Laptop.Vendor == "lenovo" && LenovoWmi.Supported) return "lenovo";
+                return "windows";
+            }
+        }
+
+        public virtual bool OnAc { get { return SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline; } }
+
+        // Режим прошивки сейчас: 1 — тихий, 2 — баланс, 3 — турбо; -1 — не читается (так у ASUS)
+        public virtual int Firmware() { return Via == "lenovo" ? LenovoWmi.Get() : -1; }
+
+        // null — прошивка приняла, иначе причина
+        public virtual string SetFirmware(string key)
+        {
+            switch (Via)
+            {
+                case "asus": return AsusAcpi.SetMode(key);
+                case "lenovo": return LenovoWmi.Set(Array.IndexOf(Laptop.ModeKeys, key) + 1);
+                default: return "прошивка ноутбука не отвечает";
+            }
+        }
+
+        // Режим питания Windows: включить 0…2 сейчас; прочитать и вернуть прежний — отдельно от сети и от батареи
+        public virtual string ApplyWindowsMode(int mode) { return WinPowerMode.SetOverlay(mode); }
+        public virtual string WindowsMode(bool ac) { return WinPowerMode.UserMode(ac, OnAc); }
+        public virtual int WindowsModeNow() { return WinPowerMode.Current(); }
+        public virtual bool RestoreWindowsMode(bool ac, string mode) { return WinPowerMode.SetUserMode(ac, OnAc, mode); }
+
+        // Частота экрана: какие есть, сейчас, поставить
+        public virtual List<int> Rates() { return ScreenHz.Rates(); }
+        public virtual int Hz() { return ScreenHz.Current(); }
+        public virtual string SetHz(int hz) { return ScreenHz.Set(hz); }
     }
 
     // Прошивка ноутбуков ASUS (драйвер ATKACPI — тот же, через который работают Armoury Crate и G-Helper)
@@ -510,7 +777,6 @@ namespace VrOptimizer
         // Значение режима для прошивки: quiet / balance / turbo
         public static int ModeValue(string key, bool vivo)
         {
-            if (key == "manual") return 3;   // «Вручную» — значение «Fans + Power» из G-Helper; на конкретной модели проверить
             int v = key == "turbo" ? 1 : key == "quiet" ? 2 : 0;
             return vivo && v != 0 ? 3 - v : v;
         }
@@ -568,7 +834,7 @@ namespace VrOptimizer
         }
     }
 
-    // Частота обновления основного экрана
+    // Частота обновления экранов: у ноутбука меняем её на основном, для проверки компьютера читаем все
     static class ScreenHz
     {
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -586,7 +852,7 @@ namespace VrOptimizer
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string device, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr param);
-        const int CurrentSettings = -1, DM_DISPLAYFREQUENCY = 0x400000;
+        const int CurrentSettings = -1, DM_DISPLAYFREQUENCY = 0x400000, Interlaced = 2;
         const uint CDS_UPDATEREGISTRY = 1;
 
         static string Device { get { try { return Screen.PrimaryScreen.DeviceName; } catch { return null; } } }
@@ -605,21 +871,47 @@ namespace VrOptimizer
         public static List<int> Rates()
         {
             if (Laptop.Pretend != null) return new List<int> { 60, 165 };
-            var res = new SortedSet<int>();
             try
             {
                 var cur = New();
-                if (!EnumDisplaySettings(Device, CurrentSettings, ref cur)) return res.ToList();
-                var d = New();
-                for (int i = 0; i < 2000 && EnumDisplaySettings(Device, i, ref d); i++)
+                if (EnumDisplaySettings(Device, CurrentSettings, ref cur)) return Rates(Device, cur);
+            }
+            catch { }
+            return new List<int>();
+        }
+
+        // Windows перечисляет только то, что умеет подключённый монитор; чересстрочные режимы пропускаем
+        static List<int> Rates(string device, DEVMODE cur)
+        {
+            var res = new SortedSet<int>();
+            var d = New();
+            for (int i = 0; i < 2000 && EnumDisplaySettings(device, i, ref d); i++)
+            {
+                if (d.dmPelsWidth == cur.dmPelsWidth && d.dmPelsHeight == cur.dmPelsHeight && d.dmBitsPerPel == cur.dmBitsPerPel
+                    && d.dmDisplayFrequency > 1 && (d.dmDisplayFlags & Interlaced) == 0)
+                    res.Add(d.dmDisplayFrequency);
+                d = New();
+            }
+            return res.ToList();
+        }
+
+        // Все мониторы: разрешение, частота сейчас и наибольшая. Удалённый рабочий стол — не монитор
+        public static List<MonitorRate> All()
+        {
+            var res = new List<MonitorRate>();
+            try
+            {
+                if (SystemInformation.TerminalServerSession) return res;
+                foreach (var s in Screen.AllScreens)
                 {
-                    if (d.dmPelsWidth == cur.dmPelsWidth && d.dmPelsHeight == cur.dmPelsHeight && d.dmBitsPerPel == cur.dmBitsPerPel && d.dmDisplayFrequency > 1)
-                        res.Add(d.dmDisplayFrequency);
-                    d = New();
+                    var cur = New();
+                    if (!EnumDisplaySettings(s.DeviceName, CurrentSettings, ref cur) || cur.dmDisplayFrequency < 24) continue;
+                    int max = Rates(s.DeviceName, cur).DefaultIfEmpty(0).Max();
+                    res.Add(new MonitorRate { Width = cur.dmPelsWidth, Height = cur.dmPelsHeight, Now = cur.dmDisplayFrequency, Max = Math.Max(max, cur.dmDisplayFrequency) });
                 }
             }
             catch { }
-            return res.ToList();
+            return res;
         }
 
         // Частота для батареи: 60 Гц, а если такой нет — самая низкая от 48 Гц

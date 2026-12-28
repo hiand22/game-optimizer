@@ -94,7 +94,11 @@ namespace VrOptimizer
                     foreach (var f in Directory.GetFiles(Backup.DirPath, "*.json"))
                     {
                         bool ok;
-                        try { new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 }.DeserializeObject(File.ReadAllText(f, Encoding.UTF8)); ok = true; }
+                        string text;
+                        try { text = Util.ReadAllTextSafe(f); }
+                        catch { anyBroken = true; add("warn", Lang.F("Файл настроек {0} занят другой программой — проверить его не вышло.", Path.GetFileName(f))); continue; }   // занят — не значит повреждён
+                        if (text == null) continue;
+                        try { new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 }.DeserializeObject(text); ok = true; }
                         catch { ok = false; }
                         if (ok) continue;
                         anyBroken = true;

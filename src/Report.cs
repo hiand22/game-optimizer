@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -15,39 +16,35 @@ namespace VrOptimizer
     {
         public static string Build(string resultText)
         {
+            string cpu = null;
+            var gpus = new List<GpuInfo>();
+            double ram = 0;
+            try { cpu = Util.S(Util.P(Util.Wmi("SELECT Name FROM Win32_Processor").First(), "Name")).Trim(); } catch { }
+            try { gpus = Info.GetGpus(); } catch { }
+            try { ram = Util.L(Util.P(Util.Wmi("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem").FirstOrDefault(), "TotalPhysicalMemory")) / 1073741824.0; } catch { }
+            return Anonymize(Compose(WindowsVersion(), cpu, gpus, ram, Util.IsAdmin(), resultText, RecentErrors(12000)));
+        }
+
+        // Человек читает отчёт перед отправкой, поэтому подписи — на языке программы (сам errors.log — как записан)
+        internal static string Compose(string windows, string cpu, List<GpuInfo> gpus, double ramGB, bool admin, string resultText, string errors)
+        {
             var sb = new StringBuilder();
-            sb.AppendLine("Игровой оптимизатор " + BuildInfo.Version + " (сборка " + BuildInfo.Stamp + ")");
-            sb.AppendLine("Windows: " + WindowsVersion());
-            try
-            {
-                var cpu = Util.Wmi("SELECT Name FROM Win32_Processor").FirstOrDefault();
-                if (cpu != null) sb.AppendLine("Процессор: " + Util.S(Util.P(cpu, "Name")).Trim());
-            }
-            catch { }
-            try
-            {
-                foreach (var g in Info.GetGpus())
-                    sb.AppendLine("Видеокарта: " + g.Name + (string.IsNullOrEmpty(g.Driver) ? "" : " · драйвер " + g.Driver));
-            }
-            catch { }
-            try
-            {
-                double ram = Util.L(Util.P(Util.Wmi("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem").FirstOrDefault(), "TotalPhysicalMemory")) / 1073741824.0;
-                if (ram > 0) sb.AppendLine(string.Format("Оперативная память: {0:0.0} ГБ", ram));
-            }
-            catch { }
-            sb.AppendLine("Права администратора: " + (Util.IsAdmin() ? "есть" : "нет"));
+            sb.AppendLine(Lang.T("Игровой оптимизатор") + " " + BuildInfo.Version + " (" + Lang.F("сборка {0}", BuildInfo.Stamp) + ")");
+            sb.AppendLine("Windows: " + windows);
+            if (!string.IsNullOrEmpty(cpu)) sb.AppendLine(Lang.F("Процессор: {0}", cpu));
+            foreach (var g in gpus) sb.AppendLine(Lang.F("Видеокарта: {0}", g.Name + (string.IsNullOrEmpty(g.Driver) ? "" : " · " + Lang.F("драйвер {0}", g.Driver))));
+            if (ramGB > 0) sb.AppendLine(Lang.F("Оперативная память: {0} ГБ", ramGB.ToString("0.0")));
+            sb.AppendLine(Lang.T(admin ? "Права администратора: есть" : "Права администратора: нет"));
             if (!string.IsNullOrWhiteSpace(resultText))
             {
                 sb.AppendLine();
-                sb.AppendLine("=== Что было в «Результате» ===");
+                sb.AppendLine(Lang.T("=== Что было в «Результате» ==="));
                 sb.AppendLine(resultText.Trim());
             }
-            string errs = RecentErrors(12000);
             sb.AppendLine();
-            sb.AppendLine("=== Последние ошибки программы (errors.log) ===");
-            sb.AppendLine(errs.Length > 0 ? errs : "нет");
-            return Anonymize(sb.ToString());
+            sb.AppendLine(Lang.T("=== Последние ошибки программы (errors.log) ==="));
+            sb.AppendLine(errors.Length > 0 ? errors : Lang.T("ошибок нет"));
+            return sb.ToString();
         }
 
         static string WindowsVersion()
@@ -61,7 +58,7 @@ namespace VrOptimizer
                 object ubr = Registry.GetValue(k, "UBR", null);
                 int b;
                 if (int.TryParse(build, out b) && b >= 22000) name = name.Replace("Windows 10", "Windows 11");   // в реестре Windows 11 до сих пор пишет «10»
-                return (name + " " + disp).Trim() + " (сборка " + build + (ubr != null ? "." + ubr : "") + ")";
+                return (name + " " + disp).Trim() + " (" + Lang.F("сборка {0}", build + (ubr != null ? "." + ubr : "")) + ")";
             }
             catch { return Environment.OSVersion.VersionString; }
         }
@@ -91,10 +88,10 @@ namespace VrOptimizer
             try
             {
                 string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                if (!string.IsNullOrEmpty(profile)) s = ReplaceIgnoreCase(s, profile.TrimEnd('\\'), @"C:\Users\<имя>");
+                if (!string.IsNullOrEmpty(profile)) s = ReplaceIgnoreCase(s, profile.TrimEnd('\\'), @"C:\Users\" + Lang.T("<имя>"));
                 string user = Environment.UserName, pc = Environment.MachineName;
-                if (!string.IsNullOrEmpty(user) && user.Length >= 3) s = ReplaceIgnoreCase(s, user, "<имя>");
-                if (!string.IsNullOrEmpty(pc) && pc.Length >= 3) s = ReplaceIgnoreCase(s, pc, "<компьютер>");
+                if (!string.IsNullOrEmpty(user) && user.Length >= 3) s = ReplaceIgnoreCase(s, user, Lang.T("<имя>"));
+                if (!string.IsNullOrEmpty(pc) && pc.Length >= 3) s = ReplaceIgnoreCase(s, pc, Lang.T("<компьютер>"));
             }
             catch { }
             return s;
@@ -223,7 +220,7 @@ namespace VrOptimizer
             {
                 d.Title = Lang.T("Сохранить отчёт");
                 d.Filter = Lang.T("Текст (*.txt)|*.txt");
-                d.FileName = "Отчёт — Игровой оптимизатор " + BuildInfo.Version + ".txt";
+                d.FileName = Lang.F("Отчёт — Игровой оптимизатор {0}.txt", BuildInfo.Version);
                 d.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 try

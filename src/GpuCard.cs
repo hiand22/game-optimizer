@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
@@ -60,7 +61,8 @@ namespace VrOptimizer
         public static bool ParseNvidia(string line, GpuCardData d)
         {
             if (string.IsNullOrWhiteSpace(line) || line.IndexOf("not a valid field", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-            var f = line.Split(',').Select(x => x.Trim()).ToArray();
+            // «[N/A]», «[Not Supported]» — драйвер значения не знает: такую строку не показываем
+            var f = line.Split(',').Select(x => x.Trim()).Select(x => x.StartsWith("[") ? "" : x).ToArray();
             // полный набор (NvFields): 0 имя, 1 драйвер, 2 BIOS, 3 ид. устройства, 4 ид. платы, 5–8 шина (макс. поколение, текущее, макс. ширина, текущая),
             // 9–10 макс. частоты ядра и памяти, 11–13 лимит мощности (мин, по умолчанию, макс), 14 память, 15 CUDA
             // запасной набор (NvBasicFields): 0–4 то же, 5–7 лимит мощности, 8 память
@@ -72,8 +74,9 @@ namespace VrOptimizer
             d.PciId = PciText(f[3], f[4]);
             if (f.Length >= 16)
             {
-                d.PcieMax = "x" + Field(f, 7) + " " + Field(f, 5) + ".0";
-                d.PcieNow = "PCIe x" + Field(f, 8) + " " + Field(f, 6) + ".0";
+                d.PcieMax = Pcie(Field(f, 7), Field(f, 5));
+                string now = Pcie(Field(f, 8), Field(f, 6));
+                d.PcieNow = now != null ? "PCIe " + now : null;
                 d.MaxCoreMHz = Num(Field(f, 9)); d.MaxMemMHz = Num(Field(f, 10));
                 d.PowerMin = Num(Field(f, 11)); d.PowerDefault = Num(Field(f, 12)); d.PowerMax = Num(Field(f, 13));
                 d.VramMB = Num(Field(f, 14));
@@ -88,6 +91,9 @@ namespace VrOptimizer
         }
 
         static string Field(string[] f, int i) { return i < f.Length ? f[i] : ""; }
+
+        // «x16 4.0» — ширина и поколение шины; null — драйвер их не сказал
+        static string Pcie(string width, string gen) { return width.Length > 0 && gen.Length > 0 ? "x" + width + " " + gen + ".0" : null; }
 
         // Данные для окна: один раз, в фоне (nvidia-smi и Windows отвечают за сотни миллисекунд)
         public static GpuCardData Read()
@@ -159,7 +165,7 @@ namespace VrOptimizer
             g.Add(Lang.T("Драйвер"), d.NvDriver != null ? "NVIDIA " + d.NvDriver : d.WinDriver);
             g.Add(Lang.T("Дата драйвера"), d.WinDriverDate);
             g.Add(Lang.T("Версия BIOS"), d.Vbios);
-            g.Add(Lang.T("Шина"), d.PcieNow != null ? d.PcieNow + " · " + Lang.T("максимум") + " " + d.PcieMax : null);
+            g.Add(Lang.T("Шина"), d.PcieNow != null ? d.PcieNow + (d.PcieMax != null ? " · " + Lang.T("максимум") + " " + d.PcieMax : "") : null);
             g.Add(Lang.T("PCI-ID"), d.PciId);
             g.Add(Lang.T("Видеопамять"), Mb(d.VramMB));
             g.Add(Lang.T("Тип памяти"), RamTypeName(d.RamTypeCode));
@@ -188,56 +194,87 @@ namespace VrOptimizer
         }
     }
 
-    // Таблица «название — значение» по группам, в стиле GPU-Z. Высота — по числу строк.
-    class InfoTable : Control
+    // Сведения карточками, по группам. Группы без единой строки не показываем: на AMD и Intel от «Частот» и «Лимита мощности»
+    // остались бы одни заголовки
+    class CardFacts : ScrollView
     {
-        public List<InfoGroup> Groups = new List<InfoGroup>();
+        List<InfoGroup> groups = new List<InfoGroup>();
+        int full;
 
-        public InfoTable()
+        public List<InfoGroup> Groups
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Card;
+            get { return groups; }
+            set { groups = value.Where(g => g.Rows.Count > 0).ToList(); full = HeightFor(Width); Rewind(); Invalidate(); }
         }
 
-        int RowH { get { return Ui.Px(24); } }
-        int HeadH { get { return Ui.Px(30); } }
-        int Pad { get { return Ui.Px(16); } }
-        int KeyW(int width) { return Math.Max(Ui.Px(150), width * 42 / 100); }
+        protected override int Full { get { return full; } }
+        public int HeightFor(int width) { return Walk(null, width, 0); }
+        protected override void OnResize(EventArgs e) { full = HeightFor(Width); Clamp(); base.OnResize(e); }
 
-        public int HeightFor(int width)
+        // Один и тот же проход считает высоту (g == null) и рисует
+        int Walk(Graphics g, int width, int top)
         {
-            int h = Ui.Px(8);
-            foreach (var g in Groups)
+            int y = top, pad = Ui.Px(18), head = Ui.Px(46);
+            foreach (var gr in groups)
             {
-                h += HeadH + g.Rows.Count * RowH;
-                h += Ui.Px(8);
+                var list = gr.Rows.Select(r => new Fact { Name = r.Key, Text = r.Value }).ToList();
+                int h = head + FactGrid.Paint(null, list, pad, 0, width - pad * 2, Theme.Card) + Ui.Px(4);
+                if (g != null)
+                {
+                    Draw.Box(g, new Rectangle(0, y, width, h), Theme.Card, Ui.Px(8), Theme.Stroke);
+                    TextRenderer.DrawText(g, gr.Title, Theme.Semibold, new Rectangle(pad, y + Ui.Px(4), width - pad * 2, head - Ui.Px(8)), Theme.Text, Theme.Card, SensorLook.Line);
+                    FactGrid.Paint(g, list, pad, y + head, width - pad * 2, Theme.Card);
+                }
+                y += h + Ui.Px(8);
             }
-            return h + Ui.Px(8);
+            return Math.Max(0, y - top - (groups.Count > 0 ? Ui.Px(8) : 0));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var gr = e.Graphics;
-            gr.Clear(BackColor);
-            int y = Ui.Px(8);
-            int kw = KeyW(Width);
-            int vx = Pad + kw;
-            int inner = Width - Pad * 2;
-            foreach (var g in Groups)
-            {
-                TextRenderer.DrawText(gr, g.Title, Theme.Semibold, new Rectangle(Pad, y, inner, HeadH), Theme.Text,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                y += HeadH;
-                foreach (var r in g.Rows)
-                {
-                    TextRenderer.DrawText(gr, r.Key, Theme.Body, new Rectangle(Pad, y, kw - Ui.Px(8), RowH), Theme.TextSecondary,
-                        TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                    TextRenderer.DrawText(gr, r.Value, Theme.Body, new Rectangle(vx, y, Math.Max(0, Width - vx - Pad), RowH), Theme.Text,
-                        TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                    y += RowH;
-                }
-                y += Ui.Px(8);
-            }
+            e.Graphics.Clear(Theme.Bg);
+            Walk(e.Graphics, Width, -(int)Math.Round(Offset));
+            if (Most <= 0) return;
+            PaintEdges(e.Graphics, ClientRectangle, Theme.Bg);
+            PaintBar(e.Graphics);
         }
+    }
+
+    // Вкладка «Видеокарта»: сверху название и сама карта в 3D (тащи мышкой, чтобы повернуть), ниже сведения
+    class CardView : Control
+    {
+        readonly CardFacts facts = new CardFacts();
+        readonly HeroCard hero = new HeroCard(new Model3DView { Mesh = Model3DFactory.Gpu(), Pitch = 0.3, Entrance = 1 });
+
+        public CardView()
+        {
+            BackColor = Theme.Bg;
+            hero.Say(Lang.T("Видеокарта"), Lang.T("Читаю данные видеокарты…"));
+            Controls.AddRange(new Control[] { hero, facts });
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            hero.SetBounds(0, 0, Width, hero.HeightFor(Width));
+            facts.SetBounds(0, hero.Bottom + Ui.Px(8), Width, Math.Max(0, Height - hero.Bottom - Ui.Px(8)));
+        }
+
+        public void Rewind() { facts.Rewind(); }
+
+        public void Show(GpuCardData d)
+        {
+            // коротко — самое нужное: память, драйвер, шина
+            string memory = (double.IsNaN(d.VramMB) ? "" : Lang.F("{0} ГБ", Math.Round(d.VramMB / 1024).ToString("0"))) + " " + GpuCard.RamTypeName(d.RamTypeCode);
+            hero.Say(Lang.T("Видеокарта"), d.Name ?? "—", memory.Trim(), d.NvDriver != null ? Lang.T("Драйвер") + " " + d.NvDriver : null, d.PcieNow);
+            var all = GpuCard.CardPage(d);
+            all.AddRange(GpuCard.AdvancedPage(d));
+            foreach (var g in all) g.Rows.RemoveAll(r => r.Value == d.Name);   // название уже написано крупно
+            facts.Groups = all;
+        }
+
+        // ---------- для проверки
+        internal CardFacts FactsForTest { get { return facts; } }
+        internal HeroCard HeroForTest { get { return hero; } }
     }
 }

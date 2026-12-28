@@ -190,7 +190,7 @@ namespace VrOptimizer
                 "Где найти вручную:\n• " + WhereCp + "«Режим управления электропитанием»\n• " + WhereApp + "«Режим управления электропитанием»",
                 C("Оптимальное энергопотребление (по умолчанию)", PState, 5),
                 C("Адаптивный", PState, 0),
-                C("Максимальная производительность", PState, 1)),
+                C("Максимальная производительность — частоты не падают", PState, 1)),
 
             Ctl("lowlat", "Производительность", "Режим низкой задержки",
                 "Что делает: видеокарта держит в очереди только 1 готовый кадр — управление откликается быстрее (меньше input lag). " +
@@ -205,7 +205,7 @@ namespace VrOptimizer
             Ctl("shader", "Производительность", "Размер кэша шейдеров",
                 "Что делает: игры один раз собирают шейдеры (эффекты, освещение) и сохраняют их на диск. " +
                 "Чем больше кэш, тем реже игра пересобирает их заново — меньше фризов и подлагиваний при загрузке новых мест.\n\n" +
-                "Минус: занимает место на диске (у тебя его много).\n\n" +
+                "Минус: занимает место на диске.\n\n" +
                 "Где найти вручную:\n• " + WhereCp + "«Размер кэша шейдеров»\n• " + WhereApp + "«Размер кэша шейдеров»",
                 C("Как в драйвере (по умолчанию)", ShaderCache, 0x4000),
                 C("Без ограничений — меньше фризов", ShaderCache, 0xFFFFFFFF)),
@@ -221,7 +221,7 @@ namespace VrOptimizer
 
             Ctl("texq", "Картинка", "Фильтрация текстур — качество",
                 "Что делает: насколько аккуратно видеокарта обрабатывает текстуры — поверхности, надписи, землю вдали.\n\n" +
-                "• Высокое качество — текстуры чище, без ряби и мерцания. На RTX 5070 стоит около 1–2% FPS.\n" +
+                "• Высокое качество — текстуры чище, без ряби и мерцания. На современных видеокартах стоит около 1–2% FPS.\n" +
                 "• Качество — стоит по умолчанию.\n" +
                 "• Производительность / Высокая производительность — драйвер «экономит» на текстурах: +1–3% FPS, но текстуры могут мерцать. " +
                 "Выбор спидранеров и тех, кому важен каждый кадр.\n\n" +
@@ -255,7 +255,7 @@ namespace VrOptimizer
 
             Ctl("dlss", "DLSS", "DLSS 4.5: всегда новейшая модель",
                 "Что делает: в играх, где есть DLSS, драйвер подменяет старую версию DLSS на самую новую из драйвера " +
-                "(в твоём драйвере — DLSS 4.5 или новее): Super Resolution (апскейл), Ray Reconstruction (трассировка лучей) и Frame Generation (генерация кадров).\n\n" +
+                "(в новых драйверах — DLSS 4.5 или новее): Super Resolution (апскейл), Ray Reconstruction (трассировка лучей) и Frame Generation (генерация кадров).\n\n" +
                 "Новая модель даёт более чёткую и стабильную картинку, особенно в режимах DLSS «Производительность» и «Баланс».\n\n" +
                 "• Работает только в играх, где DLSS уже есть. В игру без DLSS его не добавить.\n" +
                 "• В самой игре DLSS всё равно нужно включить.\n" +
@@ -359,6 +359,8 @@ namespace VrOptimizer
 
             var before = GetState();
             var b = Backup.Load();
+            if (!b.Ready(Log.Warn)) return;
+            var begin = Log.Begin();
             try
             {
                 using (var s = new NvDrsSession())
@@ -367,7 +369,7 @@ namespace VrOptimizer
                     {
                         var c = ch.Key;
                         int oldIdx = CurrentIndex(c, before);
-                        string oldText = oldIdx >= 0 ? Short(c.Choices[oldIdx].Text) : "своё значение";
+                        string oldText = oldIdx >= 0 ? Short(Lang.T(c.Choices[oldIdx].Text)) : Lang.T("своё значение");
                         bool ok = true;
                         foreach (var kv in ch.Value.Values)
                         {
@@ -380,7 +382,7 @@ namespace VrOptimizer
                             int st = s.SetDword(kv.Key, kv.Value);
                             if (st != 0) { ok = false; Log.Warn(string.Format("{0}: драйвер не принял значение (код {1})", c.Title, st)); }
                         }
-                        if (ok) Log.Ok(c.Title + ": " + oldText + " → " + Short(ch.Value.Text));
+                        if (ok) Log.Ok(Lang.T(c.Title) + ": " + oldText + " → " + Short(Lang.T(ch.Value.Text)));
                     }
                     b.Save();
                     s.Save();
@@ -388,7 +390,7 @@ namespace VrOptimizer
             }
             catch (Exception ex) { Log.Bad("Ошибка NVIDIA: " + ex.Message); return; }
 
-            Log.Head("Готово!");
+            if (!Log.Finish(begin)) return;
             if (changes.Any(ch => ch.Key.Key == "dlss" && ch.Value.Values.ContainsKey(SrOn) && ch.Value.Values[SrOn] == 1))
             {
                 Log.Tip("DLSS: во всех играх, где есть DLSS, теперь работает самая новая модель из драйвера — DLSS 4.5 или новее. В игре включи DLSS в режиме «Качество» или DLAA — это лучшая картинка.");

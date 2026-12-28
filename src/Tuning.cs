@@ -28,10 +28,11 @@ namespace VrOptimizer
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetMinMaxFanSpeed(IntPtr dev, out uint min, out uint max);
         [DllImport("nvml.dll")] static extern int nvmlDeviceSetFanSpeed_v2(IntPtr dev, uint fan, uint pct);
         [DllImport("nvml.dll")] static extern int nvmlDeviceSetDefaultFanSpeed_v2(IntPtr dev, uint fan);
-
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetFanControlPolicy_v2(IntPtr dev, uint fan, out uint policy);
 
         static readonly object sync = new object();
-        static bool tried, ok;
+        static bool missing, ok;
+        static DateTime askAgain;
         static IntPtr dev;
         static string name;
 
@@ -41,9 +42,10 @@ namespace VrOptimizer
             {
                 lock (sync)
                 {
-                    if (!tried)
+                    // Драйвер не ответил (программа могла запуститься раньше него) — спросим ещё раз через полминуты
+                    if (!ok && !missing && DateTime.UtcNow >= askAgain)
                     {
-                        tried = true;
+                        askAgain = DateTime.UtcNow.AddSeconds(30);
                         try
                         {
                             ok = nvmlInit_v2() == 0 && nvmlDeviceGetHandleByIndex_v2(0, out dev) == 0;
@@ -53,7 +55,7 @@ namespace VrOptimizer
                                 if (nvmlDeviceGetName(dev, sb, 96) == 0) name = sb.ToString();
                             }
                         }
-                        catch { ok = false; }   // нет драйвера NVIDIA
+                        catch { ok = false; missing = true; }   // нет nvml.dll, то есть и драйвера NVIDIA
                     }
                     return ok;
                 }
@@ -136,6 +138,22 @@ namespace VrOptimizer
             for (int i = 0; i < n; i++) { int r = nvmlDeviceSetDefaultFanSpeed_v2(dev, (uint)i); if (r != 0) rc = r; }
             return rc;
         }
+
+        // Вентиляторами сейчас управляет не автоматика карты, а программа? null — драйвер этого не сообщает
+        public static bool? FansManual()
+        {
+            bool? manual = null;
+            try
+            {
+                for (int i = 0, n = FanCount; i < n; i++)
+                {
+                    uint policy;   // 0 — по температуре (автоматика), 1 — вручную
+                    if (nvmlDeviceGetFanControlPolicy_v2(dev, (uint)i, out policy) == 0) manual = manual == true || policy == 1;
+                }
+            }
+            catch (EntryPointNotFoundException) { }   // старый драйвер
+            return manual;
+        }
     }
 
     // Кривая вентиляторов видеокарты: работает, пока программа открыта. При закрытии — снова автоматика производителя.
@@ -147,6 +165,7 @@ namespace VrOptimizer
 
         static readonly object sync = new object();
         static System.Threading.Timer timer;
+        static TuneDevice card = Tuning.Device;   // чьими вентиляторами управляем
         static string kind = "auto";
         static int fixedPct, minPct = 30, last = -1;
         static int[] custom;
@@ -191,9 +210,11 @@ namespace VrOptimizer
             lock (sync)
             {
                 if (timer != null) { timer.Dispose(); timer = null; }
+                card = Tuning.Device;
                 if (k == "auto")
                 {
-                    int rc0 = kind != "auto" || Tuning.FanTaken ? Nvml.FansAuto() : 0;
+                    // вентиляторов у карты нет (или её сменили) — возвращать нечего
+                    int rc0 = (kind != "auto" || Tuning.FanTaken) && card.FanCount > 0 ? card.FansAuto() : 0;
                     kind = "auto";
                     last = -1;
                     if (rc0 == 0) Tuning.FanTaken = false;   // не вышло вернуть автоматику (нет прав) — запомним, что вентиляторы ещё на ручном
@@ -203,10 +224,10 @@ namespace VrOptimizer
                 fixedPct = pct;
                 custom = curve != null ? (int[])curve.Clone() : null;
                 if (k == "custom" && custom == null) kind = "fixed";
-                minPct = Nvml.FanMin();
+                minPct = card.FanMin();
                 last = -1;
                 int rc = ApplyNow();
-                if (rc != 0) { Nvml.FansAuto(); kind = "auto"; return Nvml.Err(rc); }
+                if (rc != 0) { kind = "auto"; if (card.FansAuto() == 0) Tuning.FanTaken = false; return Nvml.Err(rc); }
                 Tuning.FanTaken = true;
                 timer = new System.Threading.Timer(delegate { lock (sync) { if (kind != "auto") ApplyNow(); } }, null, 2000, 2000);
                 return null;
@@ -217,12 +238,12 @@ namespace VrOptimizer
 
         static int ApplyNow()
         {
-            int want = Target(kind, fixedPct, minPct, Nvml.TempC(), custom);
+            int want = Target(kind, fixedPct, minPct, card.TempC(), custom);
             if (last >= 0 && want < last) want = Math.Max(want, last - 4);   // вниз — плавно, без «качелей»
             // то же значение — раз в 30 секунд всё равно повторяем: после сна компьютера драйвер сам возвращает автоматику
             if (want == last && ++same < 15) return 0;
             same = 0;
-            int rc = Nvml.SetFans(want);
+            int rc = card.SetFans(want);
             if (rc == 0) last = want;
             return rc;
         }
@@ -303,6 +324,22 @@ namespace VrOptimizer
                     catch { name = ""; }
                 }
                 return name;
+            }
+        }
+
+        static double baseMHz = double.NaN;
+
+        // Базовая частота, как в диспетчере задач (у процессоров с разными ядрами — быстрых ядер). NaN — Windows её не сообщила
+        public static double BaseMHz
+        {
+            get
+            {
+                if (double.IsNaN(baseMHz))
+                {
+                    try { baseMHz = Util.L(Util.P(Util.Wmi("SELECT MaxClockSpeed FROM Win32_Processor").FirstOrDefault(), "MaxClockSpeed")); }
+                    catch { baseMHz = 0; }
+                }
+                return baseMHz > 0 ? baseMHz : double.NaN;
             }
         }
 
@@ -418,12 +455,14 @@ namespace VrOptimizer
         public static readonly string[] Modes = { "quiet", "balance", "turbo", "manual" };
         public static readonly string[] ModeNames = { "Тихий", "Баланс", "Турбо", "Вручную" };
 
+        public static TuneDevice Device = new TuneDevice();   // самопроверка подставляет выдуманный компьютер
+
         public static string Mode = "balance";
         public static int ManPowerW, ManFanPct = 60, ManCpuMHz, ManPowerMode = -1;
-        public static int[] ManCurve = { 30, 35, 45, 55, 65, 80, 95, 100 };   // своя кривая вентилятора, % на 30…100 °C
+        public static int[] NewCurve() { return new[] { 30, 35, 45, 55, 65, 80, 95, 100 }; }
+        public static int[] ManCurve = NewCurve();                              // своя кривая вентилятора, % на 30…100 °C
         public static string PlanScheme, PlanOverlay;                           // схема и режим питания Windows до программы
         static string PlanSet;                                                  // какую схему включила сама программа
-        static bool starting;                                                   // режим включается заново при запуске программы
         public static string ManFan = "auto", ManCpu = "keep";   // ManCpu: «keep» или режим турбобуста 0…6
         public static int OcCore, OcMem;
         public static string OcAt;                                  // когда последний раз ставили разгон (UTC, «o»)
@@ -441,19 +480,42 @@ namespace VrOptimizer
 
         public static bool HasChanges { get { return Mode != "balance" || OcCore != 0 || OcMem != 0 || OcAt != null || PowerChanged || CpuScheme != null || FreqScheme != null || PlanScheme != null || FanTaken; } }
 
+        // Настраивал ли человек «Вручную». Возвращать тут нечего, но настройки храним: выключит режим — не придётся вводить их заново
+        static bool HasManual { get { return ManPowerW != 0 || ManFan != "auto" || ManCpu != "keep" || ManCpuMHz != 0 || ManPowerMode != -1 || !ManCurve.SequenceEqual(NewCurve()); } }
+
         // Есть ли что возвращать (по файлу в текущей папке настроек — самопроверка подменяет папку)
-        public static bool FileHasChanges() { return File.Exists(FilePath); }
+        public static bool FileHasChanges() { return OwnFileHasChanges() || Laptop.FileHasChanges(); }
+
+        static bool OwnFileHasChanges()
+        {
+            string text;
+            try { text = Util.ReadAllTextSafe(FilePath); }
+            catch { return true; }   // файл есть, но не читается: пусть лучше предложит вернуть
+            // прежние версии отметки не писали, зато и файл хранили, только пока было что возвращать
+            return text != null && !Regex.IsMatch(text, "\"Changed\"\\s*:\\s*false");
+        }
+
+        // Программу удаляют: свои настройки «Вручную» больше не нужны. Не вернулось что-то — файл остаётся
+        public static void Uninstall()
+        {
+            try { if (!OwnFileHasChanges()) File.Delete(FilePath); }
+            catch { }
+        }
+
+        // Режим поверх «Сбалансированной», который был до «Вручную»; null — программа его здесь не меняла
+        public static string OverlayBefore { get { return string.Equals(PlanScheme, Power.Balanced, StringComparison.OrdinalIgnoreCase) ? PlanOverlay : null; } }
 
         public static void Load()
         {
             Mode = "balance"; ManPowerW = 0; ManFanPct = 60; ManFan = "auto"; ManCpu = "keep"; ManCpuMHz = 0;
             OcCore = OcMem = 0; OcAt = null; FanTaken = PowerChanged = false; CpuScheme = null; CpuAc = CpuDc = -1;
             FreqScheme = null; FreqAc = FreqDc = Freq1Ac = Freq1Dc = -1;
-            ManPowerMode = -1; ManCurve = new[] { 30, 35, 45, 55, 65, 80, 95, 100 }; PlanScheme = PlanOverlay = PlanSet = null;
+            ManPowerMode = -1; ManCurve = NewCurve(); PlanScheme = PlanOverlay = PlanSet = null;
             try
             {
-                if (!File.Exists(FilePath)) return;
-                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath, Encoding.UTF8));
+                string text = Util.ReadAllTextSafe(FilePath);
+                if (text == null) return;
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
                 Func<string, object> g = k => { object v; return d.TryGetValue(k, out v) ? v : null; };
                 Func<string, int, int> i = (k, def) => { var v = g(k); try { return v == null ? def : Convert.ToInt32(v); } catch { return def; } };
                 Mode = g("Mode") as string ?? "balance";
@@ -511,10 +573,10 @@ namespace VrOptimizer
             SaveError = null;
             try
             {
-                if (!HasChanges) { if (File.Exists(FilePath)) File.Delete(FilePath); return; }
+                if (!HasChanges && !HasManual) { if (File.Exists(FilePath)) File.Delete(FilePath); return; }
                 Directory.CreateDirectory(Backup.DirPath);
                 var d = new Dictionary<string, object> {
-                    { "Mode", Mode }, { "ManPowerW", ManPowerW }, { "ManFanPct", ManFanPct }, { "ManFan", ManFan }, { "ManCpu", ManCpu },
+                    { "Changed", HasChanges }, { "Mode", Mode }, { "ManPowerW", ManPowerW }, { "ManFanPct", ManFanPct }, { "ManFan", ManFan }, { "ManCpu", ManCpu },
                     { "OcCore", OcCore }, { "OcMem", OcMem }, { "OcAt", OcAt }, { "FanTaken", FanTaken }, { "PowerChanged", PowerChanged },
                     { "CpuScheme", CpuScheme }, { "CpuAc", CpuAc }, { "CpuDc", CpuDc }, { "ManCpuMHz", ManCpuMHz },
                     { "FreqScheme", FreqScheme }, { "FreqAc", FreqAc }, { "FreqDc", FreqDc }, { "Freq1Ac", Freq1Ac }, { "Freq1Dc", Freq1Dc },
@@ -536,6 +598,13 @@ namespace VrOptimizer
                 case "manual": return new Plan { PowerW = ManPowerW, Fan = ManFan, FanPct = ManFanPct, Cpu = ManCpu, CpuMHz = ManCpuMHz, PowerMode = ManPowerMode, Curve = ManCurve };
                 default: return new Plan();
             }
+        }
+
+        // Сколько ватт режим даёт видеокарте; df — заводская мощность
+        static int PowerFor(Plan p, int mn, int mx, int df)
+        {
+            int w = p.PowerW > 0 ? p.PowerW : p.PowerPct >= 1000 ? mx : (int)Math.Round(df * p.PowerPct / 100.0);
+            return Math.Max(mn, Math.Min(mx, w));
         }
 
         public static string FanText(string fan, int pct)
@@ -580,20 +649,18 @@ namespace VrOptimizer
         public static string Describe(string mode)
         {
             int cur, mn, mx, df;
-            bool pw = Nvml.PowerInfo(out cur, out mn, out mx, out df);
+            bool pw = Device.PowerInfo(out cur, out mn, out mx, out df);
             var p = PlanFor(mode);
-            int w = !pw ? 0 : p.PowerW > 0 ? p.PowerW : p.PowerPct >= 1000 ? mx : (int)Math.Round(df * p.PowerPct / 100.0);
-            if (pw) w = Math.Max(mn, Math.Min(mx, w));
+            int w = pw ? PowerFor(p, mn, mx, df) : 0;
             string power = !pw ? "" : w == df ? w + " Вт (заводская)" : "до " + w + " Вт (из " + df + ")";
             if (pw && mode == "turbo" && mx <= df) power = mx + " Вт — это максимум для неё";
             string gpu = pw ? "Видеокарта: " + power + ", " + FanShort(p.Fan, p.FanPct) + ". " : "";
-            string lap = mode != "manual" && Laptop.HasVendorMode ? " Ноутбук " + Laptop.VendorName + ": режим «" + Laptop.ModeName(mode) + "»." : "";
             switch (mode)
             {
-                case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + "." + lap + " Для работы и кино — в тяжёлых играх FPS ниже.";
-                case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + "." + lap + " Для тяжёлых игр и VR.";
+                case "quiet": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для работы и кино — в тяжёлых играх FPS ниже.";
+                case "turbo": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + ". Для тяжёлых игр и VR.";
                 case "manual": return gpu + "Процессор: " + CpuShort(p.Cpu, p.CpuMHz) + "." + (p.PowerMode >= 0 ? " Windows Power Mode: " + WinPowerMode.Names[p.PowerMode] + "." : "");
-                default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "CPU Boost: Default." + lap;
+                default: return "Как задумал производитель: " + (pw ? power + ", вентиляторы — автоматика, " : "") + "CPU Boost: Default.";
             }
         }
 
@@ -601,22 +668,24 @@ namespace VrOptimizer
         public static void ApplyMode(string mode, Action<string, string> say)
         {
             var p = PlanFor(mode);
+            // Видеокартой ноутбука управляет его прошивка. Трогаем её, только если надо вернуть то, что поменяла прежняя версия программы
+            bool card = !Laptop.IsLaptop || PowerChanged || FanTaken;
+            if (Laptop.IsLaptop) { p.PowerW = 0; p.PowerPct = 100; p.Fan = "auto"; }
 
             int cur, mn, mx, df;
-            if (Nvml.PowerInfo(out cur, out mn, out mx, out df))
+            if (card && Device.PowerInfo(out cur, out mn, out mx, out df))
             {
-                int w = p.PowerW > 0 ? p.PowerW : p.PowerPct >= 1000 ? mx : (int)Math.Round(df * p.PowerPct / 100.0);
-                w = Math.Max(mn, Math.Min(mx, w));
-                int rc = w == cur ? 0 : Nvml.SetPowerW(w);
+                int w = PowerFor(p, mn, mx, df);
+                int rc = w == cur ? 0 : Device.SetPowerW(w);
                 if (rc == 0)
                 {
                     PowerChanged = w != df;
                     say("Мощность видеокарты: " + (w == df ? w + " Вт (заводская)" : "до " + w + " Вт (заводская " + df + " Вт)") + ".", "ok");
                 }
-                else say("Мощность видеокарты не поменялась: " + Nvml.Err(rc) + ".", "warn");
+                else if (!Laptop.IsLaptop) say("Мощность видеокарты не поменялась: " + Nvml.Err(rc) + ".", "warn");   // на ноутбуке её почти всегда держит прошивка
             }
 
-            if (Nvml.Ready && Nvml.FanCount > 0)
+            if (card && Device.FanCount > 0)
             {
                 string err = FanController.Set(p.Fan, p.FanPct, p.Curve);
                 if (err != null) say("Вентиляторы: не получилось — " + err + ".", "warn");
@@ -625,17 +694,9 @@ namespace VrOptimizer
 
             bool restored;
             string perr = ApplyPowerMode(p.PowerMode, out restored);
-            if (perr != null) say("Windows Power Mode: " + Lang.T("не получилось") + " — " + perr + ".", "warn");
+            if (perr != null) say("Windows Power Mode: " + Lang.T("не получилось") + " — " + Lang.T(perr) + ".", "warn");
             else if (p.PowerMode >= 0) say("Windows Power Mode: " + WinPowerMode.Names[p.PowerMode] + ".", "ok");
             else if (restored) say("Windows Power Mode: как было до программы.", "ok");
-
-            // ноутбук ASUS / Lenovo: тот же режим в прошивке (как Fn+F5 / Fn+Q)
-            if (mode != "manual" && !starting && Laptop.HasVendorMode)   // при запуске прошивка и так помнит режим (его могли сменить Fn+F5)
-            {
-                string lerr = Laptop.ApplyMode(mode, true);
-                if (lerr != null) say("Режим ноутбука: не получилось — " + lerr + ".", "warn");
-                else say("Режим ноутбука " + Laptop.VendorName + ": «" + Laptop.ModeName(mode) + "».", "ok");
-            }
 
             string cerr = ApplyCpu(p.Cpu);
             string ferr = ApplyFreq(p.CpuMHz);
@@ -647,26 +708,38 @@ namespace VrOptimizer
             if (SaveError != null) say(Lang.F("Настройки не записались ({0}). Если программа закроется аварийно, вентиляторы могут остаться на ручном режиме.", SaveError), "warn");
         }
 
+        static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
         // Режим питания Windows (как в G-Helper). -1 — вернуть, как было до программы
         static string ApplyPowerMode(int mode, out bool restored)
         {
             restored = false;
             try
             {
+                if (mode < 0 && PlanScheme == null) return null;
+                string now = Device.ActivePlan();
+                // Пока идёт игра, может быть включена схема её профиля. Выбор человека — та, к которой профиль вернётся после игры
+                string mine = Device.UserPlan(now);
+                bool chosenLater = PlanScheme != null && PlanSet != null && mine != null && !Same(mine, PlanSet);
                 if (mode < 0)
                 {
-                    if (PlanScheme == null) return null;
-                    // схему потом сменили (сам пользователь, «Ускорение» или профиль игры) — чужой выбор не перебиваем
-                    string now = Power.ActiveGuid();
-                    if (PlanSet != null && now != null && !now.Equals(PlanSet, StringComparison.OrdinalIgnoreCase)) { PlanScheme = PlanOverlay = PlanSet = null; return null; }
-                    string err0 = WinPowerMode.Restore(PlanScheme, PlanOverlay);
-                    if (err0 == null) { PlanScheme = null; PlanOverlay = null; PlanSet = null; restored = true; }
+                    if (chosenLater) { PlanScheme = PlanOverlay = PlanSet = null; return null; }   // схему потом выбрал сам человек или «Ускорение»: не перебиваем
+                    string err0 = Device.RestorePowerMode(PlanScheme, PlanOverlay);
+                    if (err0 == null) { PlanScheme = PlanOverlay = PlanSet = null; restored = true; Device.PlanTaken(); }
                     return err0;
                 }
-                if (PlanScheme == null) { PlanScheme = Power.ActiveGuid(); PlanOverlay = WinPowerMode.OverlayNow().ToString(); }   // запомнить один раз
-                string err = WinPowerMode.Set(mode);
-                if (err == null) PlanSet = Power.ActiveGuid();
-                return err;
+                // Прежней считаем схему до «Вручную», а если человек с тех пор выбрал другую — её
+                string scheme = PlanScheme, overlay = PlanOverlay, overlayNow = Device.Overlay();
+                if (scheme == null || chosenLater) { scheme = mine; overlay = overlayNow; }
+                string err = Device.SetPowerMode(mode);
+                if (err != null)
+                {
+                    if (now != null && !Same(Device.ActivePlan(), now)) Device.RestorePowerMode(now, overlayNow);   // схема уже сменилась, а режим не включился
+                    return err;
+                }
+                PlanScheme = scheme; PlanOverlay = overlay; PlanSet = Device.ActivePlan();
+                Device.PlanTaken();
+                return null;
             }
             catch (Exception ex) { return ex.Message; }
         }
@@ -679,26 +752,26 @@ namespace VrOptimizer
                 if (mhz <= 0)
                 {
                     if (FreqScheme == null) return null;
-                    if (Power.Exists(FreqScheme))
+                    if (Device.PlanExists(FreqScheme))
                     {
-                        bool ok = CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqP, FreqAc, FreqDc);
-                        CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqE, Freq1Ac, Freq1Dc);
+                        bool ok = Device.WriteCpu(FreqScheme, CpuBoost.FreqP, FreqAc, FreqDc);
+                        Device.WriteCpu(FreqScheme, CpuBoost.FreqE, Freq1Ac, Freq1Dc);
                         if (!ok) return "Windows не принял настройку";
                     }
                     FreqScheme = null; FreqAc = FreqDc = Freq1Ac = Freq1Dc = -1;
                     return null;
                 }
                 string scheme, s1; int ac, dc, ac1, dc1;
-                if (!CpuBoost.ReadSetting(CpuBoost.FreqP, out scheme, out ac, out dc)) return "не получилось прочитать схему питания";
-                CpuBoost.ReadSetting(CpuBoost.FreqE, out s1, out ac1, out dc1);   // энергоэффективных ядер может не быть
+                if (!Device.ReadCpu(CpuBoost.FreqP, out scheme, out ac, out dc)) return "не получилось прочитать схему питания";
+                Device.ReadCpu(CpuBoost.FreqE, out s1, out ac1, out dc1);   // энергоэффективных ядер может не быть
                 if (FreqScheme != null && !string.Equals(FreqScheme, scheme, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (Power.Exists(FreqScheme)) { CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqP, FreqAc, FreqDc); CpuBoost.WriteSetting(FreqScheme, CpuBoost.FreqE, Freq1Ac, Freq1Dc); }
+                    if (Device.PlanExists(FreqScheme)) { Device.WriteCpu(FreqScheme, CpuBoost.FreqP, FreqAc, FreqDc); Device.WriteCpu(FreqScheme, CpuBoost.FreqE, Freq1Ac, Freq1Dc); }
                     FreqScheme = null;
                 }
                 if (FreqScheme == null) { FreqScheme = scheme; FreqAc = ac; FreqDc = dc; Freq1Ac = Math.Max(0, ac1); Freq1Dc = Math.Max(0, dc1); }
-                bool w = CpuBoost.WriteSetting(scheme, CpuBoost.FreqP, mhz, mhz);
-                CpuBoost.WriteSetting(scheme, CpuBoost.FreqE, mhz, mhz);
+                bool w = Device.WriteCpu(scheme, CpuBoost.FreqP, mhz, mhz);
+                Device.WriteCpu(scheme, CpuBoost.FreqE, mhz, mhz);
                 return w ? null : "Windows не принял настройку";
             }
             catch (Exception ex) { return ex.Message; }
@@ -711,33 +784,45 @@ namespace VrOptimizer
                 if (CpuVal(cpu) < 0)
                 {
                     if (CpuScheme == null) return null;
-                    if (Power.Exists(CpuScheme) && !CpuBoost.Write(CpuScheme, CpuAc, CpuDc)) return "Windows не принял настройку";
+                    if (Device.PlanExists(CpuScheme) && !Device.WriteCpu(CpuScheme, CpuBoost.Boost, CpuAc, CpuDc)) return "Windows не принял настройку";
                     CpuScheme = null; CpuAc = CpuDc = -1;
                     return null;
                 }
                 string scheme; int ac, dc;
-                if (!CpuBoost.Read(out scheme, out ac, out dc)) return "не получилось прочитать схему питания";
+                if (!Device.ReadCpu(CpuBoost.Boost, out scheme, out ac, out dc)) return "не получилось прочитать схему питания";
                 if (CpuScheme != null && !string.Equals(CpuScheme, scheme, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (Power.Exists(CpuScheme)) CpuBoost.Write(CpuScheme, CpuAc, CpuDc);   // схему сменили — прежней вернём её значение
+                    if (Device.PlanExists(CpuScheme)) Device.WriteCpu(CpuScheme, CpuBoost.Boost, CpuAc, CpuDc);   // схему сменили — прежней вернём её значение
                     CpuScheme = null;
                 }
                 if (CpuScheme == null) { CpuScheme = scheme; CpuAc = ac; CpuDc = dc; }    // запомнить, как было, — один раз
                 int v = CpuVal(cpu);
-                return CpuBoost.Write(scheme, v, v) ? null : "Windows не принял настройку";
+                return Device.WriteCpu(scheme, CpuBoost.Boost, v, v) ? null : "Windows не принял настройку";
             }
             catch (Exception ex) { return ex.Message; }
         }
 
-        // Разгон видеокарты (смещение частот, как в MSI Afterburner)
+        // Разгон видеокарты (смещение частот, как в MSI Afterburner). Запоминаем то, что драйвер поставил на самом деле
         public static string SetOc(int core, int mem)
         {
-            string err = Overclock.SetOffsets(core, mem);
-            if (err == null) { OcCore = core; OcMem = mem; OcAt = core != 0 || mem != 0 ? DateTime.UtcNow.ToString("o") : null; Save(); }
-            return err;
+            double c = core, m = mem;
+            string err = Overclock.SetOffsets(ref c, ref m);
+            if (err != null) return err;
+            OcCore = (int)Math.Round(c); OcMem = (int)Math.Round(m);
+            OcAt = OcCore != 0 || OcMem != 0 ? DateTime.UtcNow.ToString("o") : null;
+            ocSeen = OcAt != null;
+            Save();
+            return null;
         }
 
-        static string Signed(int v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.Abs(v); }
+        // Просили больше, чем поставил драйвер, — сказать, что это его предел. null — стоит то, что просили
+        public static string OcLimit(int core, int mem)
+        {
+            if (Math.Abs(core - OcCore) <= 15 && Math.Abs(mem - OcMem) <= 50) return null;
+            return Lang.F("Больше драйвер этой видеокарте не даёт. Задано было: ядро {0} МГц, память {1} МГц.", Signed(core), Signed(mem));
+        }
+
+        public static string Signed(int v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.Abs(v); }
 
         // Возвращаем, только если драйвер сбросил частоты к заводским (после перезагрузки). Если уже стоит что-то другое —
         // это поставил кто-то другой (например, NVIDIA App), и программа его не трогает.
@@ -748,34 +833,44 @@ namespace VrOptimizer
             return true;
         }
 
+        static bool ocSeen;   // в этом запуске программы наш разгон уже действовал
+
+        static bool InForce(GpuOcInfo now) { return Math.Abs(now.CoreMHz - OcCore) <= 1 && Math.Abs(now.MemMHz - OcMem) <= 1; }
+
+        // Наш разгон перебила другая программа (например, MSI Afterburner)? Заводские частоты сами по себе этого не значат: драйвер ставит их
+        // при каждой перезагрузке, а без прав администратора вернуть разгон нельзя. Другую программу подозреваем, только если в этом запуске
+        // наш разгон уже действовал или вместо него стоит чужой
+        public static bool Overridden(GpuOcInfo now)
+        {
+            if (now == null || !now.Ok || (OcCore == 0 && OcMem == 0) || InForce(now)) return false;
+            return ocSeen || !NeedsRestore(now.CoreMHz, now.MemMHz, OcCore, OcMem);
+        }
+
         // Драйвер NVIDIA сбрасывает разгон после перезагрузки — вернуть сохранённый (при запуске программы).
         // Не возвращаем, если после разгона был сбой: аварийное выключение, синий экран или перезапуск драйвера видеокарты.
         public static void RestoreOc(Action<string, string> say)
         {
             if (OcCore == 0 && OcMem == 0) return;
-            if (!Util.IsAdmin() || GpuVendor.IsAmd) return;
-            var r = Overclock.Read();
+            var r = Device.ReadOc();
+            if (r.NoCard) return;   // видеокарту сменили на другую: разгонять нечего
             if (!r.Ok) { say(Lang.T("Разгон видеокарты не вернулся: драйвер пока не отвечает. Перезапусти программу — она попробует снова."), "warn"); return; }
-            if (!NeedsRestore(r.CoreMHz, r.MemMHz, OcCore, OcMem)) return;
+            if (!NeedsRestore(r.CoreMHz, r.MemMHz, OcCore, OcMem)) { ocSeen = InForce(r); return; }
+            if (!Device.Admin) { say(Lang.F("Разгон видеокарты (ядро {0} МГц, память {1} МГц) сейчас не действует: драйвер сбросил его при перезагрузке, а вернуть без прав администратора нельзя.", Signed(OcCore), Signed(OcMem)), "warn"); return; }
             // Запущенный MSI Afterburner возврат не блокирует: он мешает только тогда, когда реально меняет частоты.
             // Это видно по чтению драйвера: SetOffsets сверяет значения после записи, а вкладка разгона предупреждает о расхождении.
             DateTime at;
             if (!DateTime.TryParse(OcAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out at))
                 at = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.UtcNow;
-            string crash = CrashSince(at);
+            string crash = Device.CrashSince(at);
             if (crash != null)
             {
                 say(Lang.F("Разгон видеокарты не вернул: после него {0}. Так бывает, когда разгон слишком сильный. Попробуй «Разогнать автоматически» → «Осторожно».", Lang.T(crash)), "warn");
                 OcCore = OcMem = 0; OcAt = null; Save();
                 return;
             }
-            string err = Overclock.SetOffsets(OcCore, OcMem);
-            if (err == null)
-            {
-                OcAt = DateTime.UtcNow.ToString("o"); Save();
-                say(Lang.F("Разгон видеокарты вернул: ядро {0} МГц, память {1} МГц. Драйвер сбрасывает его после перезагрузки.", Signed(OcCore), Signed(OcMem)), "ok");
-            }
-            else say(Lang.F("Разгон видеокарты не вернулся: {0}.", err), "warn");
+            string err = SetOc(OcCore, OcMem);
+            if (err == null) say(Lang.F("Разгон видеокарты вернул: ядро {0} МГц, память {1} МГц. Драйвер сбрасывает его после перезагрузки.", Signed(OcCore), Signed(OcMem)), "ok");
+            else say(Lang.F("Разгон видеокарты не вернулся: {0}.", Lang.T(err)), "warn");
         }
 
         // Был ли сбой после разгона: журнал «Система» — аварийное выключение (Kernel-Power 41), синий экран (1001),
@@ -806,19 +901,21 @@ namespace VrOptimizer
             catch { return null; }
         }
 
-        // Вернуть заводское. anyOc — сбросить разгон, даже если его включала другая программа
+        // Вернуть заводское. anyOc — сбросить разгон, даже если его включала другая программа.
+        // Режим ноутбука возвращает не этот метод, а Laptop.RestoreFirmware
         public static void ResetAll(bool anyOc, Action<string, string> say)
         {
             Load();
-            var oc = Overclock.Read();
-            bool hasOc = oc.Ok && (Math.Abs(oc.CoreMHz) >= 1 || Math.Abs(oc.MemMHz) >= 1);
-            if (hasOc && (anyOc || OcCore != 0 || OcMem != 0))
+            var oc = Device.ReadOc();
+            bool ours = OcCore != 0 || OcMem != 0, on = oc.Ok && (Math.Abs(oc.CoreMHz) >= 1 || Math.Abs(oc.MemMHz) >= 1);
+            if (on ? anyOc || ours : ours && !oc.Ok && !oc.NoCard)
             {
-                string err = Overclock.SetOffsets(0, 0);
+                double core = 0, mem = 0;
+                string err = Overclock.SetOffsets(ref core, ref mem);
                 if (err == null) say("Разгон видеокарты сброшен — заводские частоты.", "ok");
                 else say("Разгон не сбросился: " + err + ". Перезагрузка компьютера тоже его сбросит.", "warn");
             }
-            OcCore = OcMem = 0; OcAt = null;
+            OcCore = OcMem = 0; OcAt = null;   // и при ошибке тоже: иначе при следующем запуске программа включила бы его снова
             ApplyMode("balance", say);
         }
 
@@ -826,18 +923,50 @@ namespace VrOptimizer
         public static string Startup()
         {
             Load();
-            // Без прав администратора вернуть автоматику нельзя: сообщаем, иначе вентиляторы так и останутся на ручном режиме
-            if (!Util.IsAdmin()) return FanTaken ? "Вентиляторы видеокарты остались на ручном режиме после прошлого сбоя. Запусти программу от имени администратора — она вернёт автоматику." : null;
-            if (FanTaken) { Nvml.FansAuto(); FanTaken = false; Save(); }
+            ocSeen = false;
             var notes = new List<string>();
+            if (!Device.Admin) StartupLimited(notes);
+            else
+            {
+                if (FanTaken)
+                {
+                    string err = FanController.Set("auto", 0);
+                    if (err != null) notes.Add("Вентиляторы: не получилось — " + err + ".");
+                    Save();
+                }
+                try { RestoreOc(delegate(string t, string k) { notes.Add(t); }); } catch { }
+                // Раньше «Тихий» и «Турбо» на ноутбуке включались и здесь. Теперь это режимы самого ноутбука
+                if (Laptop.IsLaptop && Mode != "manual" && Mode != "balance")
+                {
+                    string old = Mode;
+                    ApplyMode("balance", delegate { });
+                    Laptop.Load();
+                    if (Laptop.Mode == null) Laptop.ApplyMode(old, true);
+                }
+                if (Mode != "balance")
+                {
+                    var warn = new List<string>();
+                    ApplyMode(Mode, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); });
+                    notes.Add("Режим «" + ModeName(Mode) + "» включён, как в прошлый раз." + (warn.Count > 0 ? " " + string.Join(" ", warn) : ""));
+                }
+            }
+            return notes.Count > 0 ? string.Join(" ", notes) : null;
+        }
+
+        // Без прав администратора драйвер не даёт менять разгон, мощность и вентиляторы: говорим, что из выбранного сейчас не действует
+        static void StartupLimited(List<string> notes)
+        {
+            // после перезагрузки автоматику вернул сам драйвер — тогда и пугать нечем
+            if (FanTaken && Device.FansManual() == false) { FanTaken = false; Save(); }
+            if (FanTaken) notes.Add("Вентиляторы видеокарты остались на ручном режиме после прошлого сбоя. Запусти программу от имени администратора — она вернёт автоматику.");
+            int said = notes.Count;
             try { RestoreOc(delegate(string t, string k) { notes.Add(t); }); } catch { }
-            if (Mode == "balance") return notes.Count > 0 ? string.Join(" ", notes) : null;
-            var warn = new List<string>();
-            starting = true;
-            try { ApplyMode(Mode, delegate(string t, string k) { if (k == "warn" || k == "bad") warn.Add(t); }); }
-            finally { starting = false; }
-            notes.Add("Режим «" + ModeName(Mode) + "» включён, как в прошлый раз." + (warn.Count > 0 ? " " + string.Join(" ", warn) : ""));
-            return string.Join(" ", notes);
+            var p = PlanFor(Mode);
+            int cur, mn, mx, df;
+            bool power = Device.PowerInfo(out cur, out mn, out mx, out df) && PowerFor(p, mn, mx, df) != cur;
+            if (!Laptop.IsLaptop && Mode != "balance" && (power || (p.Fan != "auto" && Device.FanCount > 0)))
+                notes.Add(Lang.F("Режим «{0}» сейчас действует не полностью: мощность и вентиляторы видеокарты без прав администратора не поменять.", Lang.T(ModeName(Mode))));
+            if (notes.Count > said) notes.Add("Закрой программу, открой снова и нажми «Да» в окне Windows.");
         }
 
         // При закрытии программы: вентиляторы — обратно автоматике производителя
@@ -848,6 +977,42 @@ namespace VrOptimizer
         }
 
         public static bool AfterburnerRunning { get { return Util.Running("MSIAfterburner"); } }
+    }
+
+    // Что «Разгон и охлаждение» читает и меняет в драйвере и в Windows. Этот класс — настоящий компьютер.
+    // Самопроверка подставляет выдуманный (TuneTests.cs) и прогоняет на нём тот же код
+    class TuneDevice
+    {
+        public virtual bool Admin { get { return Util.IsAdmin(); } }
+
+        // видеокарта: смещение частот, мощность, вентиляторы. Коды ошибок — как у драйвера, их текст — в Nvml.Err
+        public virtual GpuOcInfo ReadOc() { return Overclock.Read(); }
+        public virtual string WriteOc(bool memory, double mhz) { return Overclock.Write(memory, mhz); }
+        public virtual bool PowerInfo(out int cur, out int min, out int max, out int factory) { return Nvml.PowerInfo(out cur, out min, out max, out factory); }
+        public virtual int SetPowerW(int w) { return Nvml.SetPowerW(w); }
+        public virtual double TempC() { return Nvml.TempC(); }
+        public virtual int FanCount { get { return Nvml.FanCount; } }
+        public virtual int FanMin() { return Nvml.FanMin(); }
+        public virtual int SetFans(int pct) { return Nvml.SetFans(pct); }
+        public virtual int FansAuto() { return Nvml.FansAuto(); }
+        public virtual bool? FansManual() { return Nvml.FansManual(); }
+
+        // схема питания Windows и режим поверх неё
+        public virtual string ActivePlan() { return Power.ActiveGuid(); }
+        public virtual bool PlanExists(string guid) { return Power.Exists(guid); }
+        public virtual string Overlay() { return WinPowerMode.OverlayNow().ToString(); }
+        public virtual string SetPowerMode(int mode) { return WinPowerMode.Set(mode); }
+        public virtual string RestorePowerMode(string scheme, string overlay) { return WinPowerMode.Restore(scheme, overlay); }
+
+        // пока идёт игра с профилем: схема, которую выбрал сам человек, и отметка, что сейчас он выбрал её заново
+        public virtual string UserPlan(string now) { return Profiles.UserPlan(now); }
+        public virtual void PlanTaken() { Profiles.PlanTaken(); }
+
+        // турбобуст и предел частоты процессора — настройки схемы питания
+        public virtual bool ReadCpu(string setting, out string scheme, out int ac, out int dc) { return CpuBoost.ReadSetting(setting, out scheme, out ac, out dc); }
+        public virtual bool WriteCpu(string scheme, string setting, int ac, int dc) { return CpuBoost.WriteSetting(scheme, setting, ac, dc); }
+
+        public virtual string CrashSince(DateTime sinceUtc) { return Tuning.CrashSince(sinceUtc); }
     }
 
 }

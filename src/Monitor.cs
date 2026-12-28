@@ -25,6 +25,33 @@ namespace VrOptimizer
         public List<ProcRow> Procs = new List<ProcRow>();
         public double GameFps = double.NaN;      // живой FPS игры (PresentMon), NaN — замера нет
         public string GameFpsNote;               // почему FPS сейчас не показываем (null — показываем число или игры нет)
+        public int At;                           // когда снят (Environment.TickCount)
+    }
+
+    // Скорость сети: сколько прибавилось у каждого адаптера с прошлого замера. По общей сумме считать нельзя: Wi-Fi или кабель
+    // отключился и вернулся — вместе с ним в сумму вернулся бы весь его счётчик, и «скорость» вышла бы в десятки гигабит
+    class NetMeter
+    {
+        Dictionary<string, long[]> last;   // адаптер → { принято, отправлено }, байт; null — замеров ещё не было
+        double lastAt;                     // когда был прошлый замер, секунды
+
+        // Ответ — { приём, отдача }, Мбит/с; null — сравнить не с чем: первый замер или сети нет
+        public double[] Add(Dictionary<string, long[]> now, double seconds)
+        {
+            var was = last;
+            double dt = seconds - lastAt;
+            last = now;
+            lastAt = seconds;
+            if (was == null || now.Count == 0 || dt <= 0) return null;
+            var speed = new double[2];
+            foreach (var kv in now)
+            {
+                long[] old;
+                if (!was.TryGetValue(kv.Key, out old)) continue;   // только что подключился: его счётчик — ещё не скорость
+                for (int i = 0; i < 2; i++) speed[i] += Math.Max(0, kv.Value[i] - old[i]) * 8 / 1e6 / dt;
+            }
+            return speed;
+        }
     }
 
     // Строка таблицы процессов: одна программа (все её процессы вместе, как в диспетчере задач)
@@ -290,7 +317,7 @@ namespace VrOptimizer
         }
     }
 
-    // Сбор показателей в фоне (раз в секунду), история для графиков и пиковые значения
+    // Сбор показателей в фоне, история для графиков и пиковые значения
     static class SysMonitor
     {
         [StructLayout(LayoutKind.Sequential)] struct FILETIME { public uint Low, High; }
@@ -303,13 +330,7 @@ namespace VrOptimizer
         }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX m);
 
-        public const int HistoryLen = 60;
-        public static readonly Queue<double> HistGpuTemp = new Queue<double>(), HistGpuUtil = new Queue<double>(),
-                                             HistCpu = new Queue<double>(), HistRam = new Queue<double>(), HistNet = new Queue<double>();
-        public static double PeakGpuTemp, PeakGpuUtil, PeakGpuPower, PeakCpu, PeakRam, PeakVram, PeakCpuWatts;
-        public static DateTime PeakSince = DateTime.Now;
         public static SessionStats Stats;   // идёт игра с профилем — копим данные для отчёта после игры
-        static bool vrNow;
 
         static readonly object sync = new object();
         static MonSnapshot latest = new MonSnapshot();
@@ -318,14 +339,25 @@ namespace VrOptimizer
         static string cpuTempNote;
 
         public static volatile bool WantProcs;      // собирать таблицу процессов (открыт «Мониторинг»)
-        public static volatile int Interval = 1000; // как часто обновлять, мс
+        public static volatile int Interval = 1000; // как часто обновлять, мс (задаёт страница главного окна)
+        public static volatile bool EverySecond;    // открыто окно «Датчики»: раз в секунду, даже если странице хватает и реже
 
         // Идёт игра: датчики опрашиваются реже, таблица процессов не собирается — чтобы не отнимать кадры у игры
         public static volatile bool Quiet;
         public const int QuietIntervalMs = 3000;
-        public static int EffectiveInterval { get { return Quiet ? Math.Max(Interval, QuietIntervalMs) : Interval; } }
+        public static int EffectiveInterval
+        {
+            get
+            {
+                int ms = EverySecond ? Math.Min(Interval, 1000) : Interval;
+                return Quiet ? Math.Max(ms, QuietIntervalMs) : ms;
+            }
+        }
 
         public static MonSnapshot Latest { get { lock (sync) return latest; } }
+
+        // Снимок свежий, а не остался с прошлого раза, когда показатели собирали (окно закрыли, через час открыли снова)
+        public static bool Fresh(MonSnapshot s) { return s.RamTotalGB > 0 && unchecked(Environment.TickCount - s.At) < 15000; }
         public static string CpuTempNote { get { return cpuTempNote; } }
 
         // Включить сбор (может просить несколько частей программы: страница «Мониторинг», профиль игры)
@@ -346,32 +378,25 @@ namespace VrOptimizer
         public static void StartStats() { lock (sync) Stats = new SessionStats(); }
         public static SessionStats TakeStats() { lock (sync) { var s = Stats; Stats = null; return s; } }
 
-        public static void ResetPeaks()
-        {
-            lock (sync) { PeakGpuTemp = PeakGpuUtil = PeakGpuPower = PeakCpu = PeakRam = PeakVram = PeakCpuWatts = 0; PeakSince = DateTime.Now; }
-        }
-
-        static void Push(Queue<double> q, double v)
-        {
-            q.Enqueue(double.IsNaN(v) ? 0 : v);
-            while (q.Count > HistoryLen) q.Dequeue();
-        }
+        // Минимум, максимум и среднее — заново: по кнопке «Сбросить» и когда запустилась игра
+        public static void ResetPeaks() { Sensors.Live.Reset(); }
 
         static ulong Ft(FILETIME f) { return ((ulong)f.High << 32) | f.Low; }
 
         static void Loop()
         {
             ulong lastIdle = 0, lastTotal = 0;
-            long lastRx = 0, lastTx = 0;
+            var net = new NetMeter();
             var sw = Stopwatch.StartNew();
-            double lastT = 0;
             int tick = 0;
+            bool vrNow = false;
+            SessionStats vrFor = null;   // для какой игры проверяли VR
+            try { Sensors.Learn(); } catch { }
             while (true)
             {
                 lock (sync) { if (users <= 0) { worker = null; return; } }
                 var s = new MonSnapshot();
-                double now = sw.Elapsed.TotalSeconds, dt = Math.Max(0.2, now - lastT);
-                lastT = now;
+                double now = sw.Elapsed.TotalSeconds;
                 // Видеокарта: NVIDIA — через nvidia-smi; AMD, Intel (или нет nvidia-smi) — данные от самой Windows
                 if (GpuVendor.Main != "amd" && GpuVendor.Main != "intel") { try { s.Gpu = NvSmi.QueryCached(2500); } catch { } }
                 bool viaWindows = !s.Gpu.Ok;
@@ -399,8 +424,10 @@ namespace VrOptimizer
                 PerfSample pf = null;
                 try { pf = PerfCounters.Sample(); } catch { }
 
-                // Частота и загрузка ядер
-                if (pf != null) s.Cores = pf.Cores;
+                // Частота и загрузка ядер. Частоту берём из счётчиков: CallNtPowerInformation на новых процессорах Intel
+                // и без нагрузки, и под ней отдаёт одно и то же число — номинальное
+                s.CpuBaseMHz = CpuInfo.BaseMHz;
+                if (pf != null) { s.Cores = pf.Cores; s.CpuMHz = pf.ClockMHz; }
                 else try
                 {
                     var cores = new List<KeyValuePair<string, double>>();
@@ -409,22 +436,17 @@ namespace VrOptimizer
                         string n = Util.S(Util.P(o, "Name"));
                         if (n == "_Total")
                         {
-                            s.CpuBaseMHz = Util.L(Util.P(o, "ProcessorFrequency"));
-                            s.CpuMHz = s.CpuBaseMHz * Util.L(Util.P(o, "PercentProcessorPerformance")) / 100.0;
+                            s.CpuMHz = Util.L(Util.P(o, "ProcessorFrequency")) * Util.L(Util.P(o, "PercentProcessorPerformance")) / 100.0;
                         }
                         else if (!n.EndsWith("_Total")) cores.Add(new KeyValuePair<string, double>(n, Math.Min(100, Util.L(Util.P(o, "PercentProcessorUtility")))));
                     }
-                    s.Cores = cores.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => c.Value).ToArray();
+                    s.Cores = PerfCounters.InOrder(cores);
                 }
                 catch { }
 
-                // частота: текущая и номинальная — прямо от Windows, не расчётом по счётчику «% Processor Performance»
-                double pAvg, pMax, pNom;
-                if (PowerFreq.TryRead(out pAvg, out pMax, out pNom)) { s.CpuMHz = pAvg; s.CpuBaseMHz = pNom; }
-
                 try { s.CpuWatts = CpuPower.Watts(); } catch { }
 
-                // Температура процессора Intel: через драйвер PawnIO (если он установлен и программа с правами администратора).
+                // Температура процессора: через драйвер PawnIO (если он установлен и программа с правами администратора).
                 // Датчик ACPI Windows здесь не используем: это датчик платы, а не процессора.
                 double pawnTemp = PawnIoCpu.Sample();
                 if (!double.IsNaN(pawnTemp)) { s.CpuTemp = pawnTemp; cpuTempNote = null; }
@@ -460,15 +482,15 @@ namespace VrOptimizer
                 // Сеть
                 try
                 {
-                    long rx = 0, tx = 0;
+                    var bytes = new Dictionary<string, long[]>();
                     foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
                     {
                         if (ni.OperationalStatus != OperationalStatus.Up || !IsPhysical(ni)) continue;   // виртуальные адаптеры (WSL, Hyper-V) повторяют трафик физического
                         var st = ni.GetIPv4Statistics();
-                        rx += st.BytesReceived; tx += st.BytesSent;
+                        bytes[ni.Id] = new[] { st.BytesReceived, st.BytesSent };
                     }
-                    if (lastRx > 0) { s.NetDownMbit = Math.Max(0, rx - lastRx) * 8 / 1e6 / dt; s.NetUpMbit = Math.Max(0, tx - lastTx) * 8 / 1e6 / dt; }
-                    lastRx = rx; lastTx = tx;
+                    double[] speed = net.Add(bytes, sw.Elapsed.TotalSeconds);
+                    if (speed != null) { s.NetDownMbit = speed[0]; s.NetUpMbit = speed[1]; }
                 }
                 catch { }
 
@@ -486,29 +508,23 @@ namespace VrOptimizer
                 var stats = Stats;
                 if (stats != null)
                 {
-                    try { onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; } catch { }
-                    if (tick % 10 == 0) { try { vrNow = Util.Running(Info.BoostNames); } catch { } }
+                    try { onBattery = Laptop.OnBattery; } catch { }
+                    // у новой игры — сразу: ответ, оставшийся от прошлой, записал бы обычную игру в VR
+                    if (stats != vrFor || tick % 10 == 0) { vrFor = stats; try { vrNow = Vr.InVr(); } catch { vrNow = false; } }
                 }
 
                 // Живой FPS игры (PresentMon) — для датчиков; без замера поля пустые
                 s.GameFps = FpsMeter.LiveFps();
                 s.GameFpsNote = FpsMeter.Note;
+                s.At = Environment.TickCount;
 
                 lock (sync)
                 {
                     latest = s;
                     // Stats читаем под замком: после TakeStats() в отчёт уже ничего не допишется (иначе — гонка с окном отчёта)
                     if (Stats != null) Stats.Add(s, onBattery, vrNow);
-                    Push(HistGpuTemp, s.Gpu.Temp); Push(HistGpuUtil, s.Gpu.Util); Push(HistCpu, s.CpuUsage); Push(HistRam, s.RamPct);
-                    Push(HistNet, s.NetDownMbit);
-                    if (!double.IsNaN(s.Gpu.Temp)) PeakGpuTemp = Math.Max(PeakGpuTemp, s.Gpu.Temp);
-                    if (!double.IsNaN(s.Gpu.Util)) PeakGpuUtil = Math.Max(PeakGpuUtil, s.Gpu.Util);
-                    if (!double.IsNaN(s.Gpu.PowerW)) PeakGpuPower = Math.Max(PeakGpuPower, s.Gpu.PowerW);
-                    if (!double.IsNaN(s.Gpu.VramUsedMB)) PeakVram = Math.Max(PeakVram, s.Gpu.VramUsedMB);
-                    if (!double.IsNaN(s.CpuUsage)) PeakCpu = Math.Max(PeakCpu, s.CpuUsage);
-                    if (!double.IsNaN(s.CpuWatts)) PeakCpuWatts = Math.Max(PeakCpuWatts, s.CpuWatts);
-                    PeakRam = Math.Max(PeakRam, s.RamPct);
                 }
+                Sensors.Live.Add(Sensors.Build(s, 0), s.At);   // графики и крайние значения копятся, даже когда датчики не открыты
                 tick++;
                 int wait = EffectiveInterval - (int)((sw.Elapsed.TotalSeconds - now) * 1000);
                 if (wait > 50) Thread.Sleep(wait);

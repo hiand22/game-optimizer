@@ -17,10 +17,10 @@ namespace VrOptimizer
         public double SumGpuUtil, SumGpuTemp, SumCpu;
         public double MaxGpuTemp = double.NaN, MaxGpuUtil = double.NaN, MaxGpuPower = double.NaN, MaxCpu = double.NaN, MaxCpuTemp = double.NaN;
         public double MaxVramMB = double.NaN, VramTotalMB = double.NaN, MaxRamPct = double.NaN, RamTotalGB;
-        public int ThermalSamples, CpuBoundSamples, GpuBoundSamples, BatterySamples;
+        public int ThermalSamples, SlowdownSamples, CpuBoundSamples, GpuBoundSamples, BatterySamples;   // Slowdown — резко сбросила частоты, но не от перегрева
         public bool VrSeen;
         public readonly HashSet<string> ThrottleReasons = new HashSet<string>();
-        public int LoadSamples, ClockDropSamples, PowerCapSamples;   // под нагрузкой; ниже пика частоты; упирается в лимит мощности
+        public int LoadSamples, ClockDropSamples, PowerDropSamples;   // под нагрузкой; из них ниже пика частоты; из этих — в лимите мощности
         public double PeakCoreMHz = double.NaN;
         public double AvgFps = double.NaN, Low1Fps = double.NaN;   // замер FPS (PresentMon): средний и самые тяжёлые 1% кадров
         public long FpsFrames;
@@ -41,16 +41,21 @@ namespace VrOptimizer
             if (!double.IsNaN(g.VramTotalMB) && g.VramTotalMB > 0) VramTotalMB = g.VramTotalMB;
             MaxRamPct = Max(MaxRamPct, s.RamPct);
             if (s.RamTotalGB > 0) RamTotalGB = s.RamTotalGB;
-            // «лимит мощности» под нагрузкой — норма; плохо — перегрев и аппаратное снижение частот
-            var bad = g.Throttle.Where(t => t != "лимит мощности").ToList();
-            if (bad.Count > 0) { ThermalSamples++; foreach (var t in bad) ThrottleReasons.Add(t); }
+            // «лимит мощности» под нагрузкой — норма. «Аппаратное снижение» NVIDIA показывает и при перегреве, и когда сработала защита
+            // по питанию, поэтому перегревом считаем только то, что карта сама так называет
+            var heat = g.Throttle.Where(t => t.Contains("перегрев")).ToList();
+            if (heat.Count > 0) { ThermalSamples++; foreach (var t in heat) ThrottleReasons.Add(t); }
+            else if (g.Throttle.Contains("аппаратное снижение")) SlowdownSamples++;
             // Просадка частоты: под нагрузкой карта заметно ниже своего пика за игру — это и есть падение FPS
             if (!double.IsNaN(g.CoreMHz) && g.CoreMHz > 0) PeakCoreMHz = Max(PeakCoreMHz, g.CoreMHz);
             if (!double.IsNaN(g.Util) && g.Util >= 80)
             {
                 LoadSamples++;
-                if (!double.IsNaN(g.CoreMHz) && g.CoreMHz > 0 && !double.IsNaN(PeakCoreMHz) && g.CoreMHz < PeakCoreMHz * 0.85) ClockDropSamples++;
-                if (g.Throttle.Contains("лимит мощности")) PowerCapSamples++;
+                if (!double.IsNaN(g.CoreMHz) && g.CoreMHz > 0 && !double.IsNaN(PeakCoreMHz) && g.CoreMHz < PeakCoreMHz * 0.85)
+                {
+                    ClockDropSamples++;
+                    if (g.Throttle.Contains("лимит мощности")) PowerDropSamples++;   // причина — только если совпало по времени
+                }
             }
             // Во что упирается игра: видеокарта не загружена, а одно из ядер процессора — на пределе
             double topCore = s.Cores.Length > 0 ? s.Cores.Max() : double.NaN;
@@ -80,6 +85,17 @@ namespace VrOptimizer
 
         static string N(double v, string fmt) { return double.IsNaN(v) ? "—" : v.ToString(fmt); }
 
+        // Что посоветовать от нагрева. На ноутбуке режимы — в разделе «Ноутбук», а видеокарте, которой программа не управляет (AMD, Intel),
+        // «Тихий» мощность не снизит
+        static string HotText()
+        {
+            if (Laptop.IsLaptop) return "Видеокарта сильно грелась — до {0:0} °C. Почисти вентиляторы ноутбука от пыли и приподними его сзади, чтобы снизу проходил воздух; прохладнее и в режиме «Тихий» (раздел «Ноутбук»).";
+            int cur, min, max, factory;
+            return Tuning.Device.PowerInfo(out cur, out min, out max, out factory)
+                ? "Видеокарта сильно грелась — до {0:0} °C. Почисти её и корпус от пыли, проверь, что корпус продувается; можно включить режим «Тихий» в «Разгоне и охлаждении»."
+                : "Видеокарта сильно грелась — до {0:0} °C. Почисти её и корпус от пыли, проверь, что корпус продувается.";
+        }
+
         public static GameReport Build(string game, string kind, DateTime start, DateTime end, SessionStats st, Headset hs)
         {
             var r = new GameReport { Game = game, Kind = kind, Start = start, End = end };
@@ -95,27 +111,31 @@ namespace VrOptimizer
             // Температура видеокарты
             if (!double.IsNaN(st.MaxGpuTemp))
             {
-                if (st.MaxGpuTemp >= 87) r.Add("warn", string.Format("Видеокарта сильно грелась — до {0:0} °C. Почисти её и корпус от пыли, проверь, что корпус продувается; можно включить режим «Тихий» в «Разгоне и охлаждении».", st.MaxGpuTemp));
+                if (st.MaxGpuTemp >= 87) r.Add("warn", string.Format(HotText(), st.MaxGpuTemp));
                 else if (st.MaxGpuTemp >= 80) r.Add("info", string.Format("Видеокарта горячая, но в пределах нормы — до {0:0} °C.", st.MaxGpuTemp));
                 else r.Add("ok", string.Format("Температура видеокарты в норме — до {0:0} °C.", st.MaxGpuTemp));
             }
             if (st.ThermalSamples >= 5)
                 r.Add("warn", "Видеокарта сбрасывала частоты от перегрева (" + string.Join(", ", st.ThrottleReasons) + ") — из-за этого FPS проседал.");
+            if (st.SlowdownSamples >= 5)
+                r.Add("warn", "Видеокарта резко сбрасывала частоты, хотя не перегревалась. Обычно это защита по питанию: проверь, что кабель питания видеокарты вставлен до щелчка и что блока питания хватает. На ноутбуке — играй с родной зарядкой.");
             // Просадка частоты под нагрузкой: сколько времени и почему (лимит мощности или причина не видна)
             if (st.LoadSamples >= 30 && st.ClockDropSamples >= 10)
             {
                 int pct = (int)Math.Round(100.0 * st.ClockDropSamples / st.LoadSamples);
-                if (st.PowerCapSamples >= st.ClockDropSamples / 2)
-                    r.Add("tip", Lang.F("Под нагрузкой видеокарта была ниже пика частоты {0}% времени, чаще всего из-за лимита мощности. Если лимит ниже максимума, его можно поднять в «Разгоне и охлаждении».", pct));
+                if (st.PowerDropSamples * 2 >= st.ClockDropSamples)
+                    r.Add("tip", Laptop.IsLaptop
+                        ? Lang.F("Под нагрузкой видеокарта была ниже пика частоты {0}% времени, чаще всего из-за лимита мощности. Его задаёт сам ноутбук: играй с родной зарядкой и в режиме «Турбо» (раздел «Ноутбук»).", pct)
+                        : Lang.F("Под нагрузкой видеокарта была ниже пика частоты {0}% времени, чаще всего из-за лимита мощности. Если лимит ниже максимума, его можно поднять в «Разгоне и охлаждении».", pct));
                 else
                     r.Add("info", Lang.F("Под нагрузкой видеокарта была ниже пика частоты {0}% времени. Явной причины программа не увидела: обычно это смена сцены или нагрев без предупреждения драйвера.", pct));
             }
             if (!double.IsNaN(st.MaxCpuTemp) && st.MaxCpuTemp >= 95)
                 r.Add("warn", string.Format("Процессор нагревался до {0:0} °C — проверь его кулер и термопасту.", st.MaxCpuTemp));
 
-            // Память
+            // Память. Игры занимают видеопамять и про запас, поэтому «почти вся занята» — ещё не «не хватило»
             if (!double.IsNaN(st.MaxVramMB) && !double.IsNaN(st.VramTotalMB) && st.VramTotalMB > 0 && st.MaxVramMB >= st.VramTotalMB * 0.95)
-                r.Add("warn", Lang.F(vr ? "Видеопамяти не хватало — занято до {0} ГБ из {1}. Снизь качество текстур (в меню графики игры) или разрешение в SteamVR — пропадут подтормаживания." : "Видеопамяти не хватало — занято до {0} ГБ из {1}. Снизь качество текстур (в меню графики игры) — пропадут подтормаживания.", (st.MaxVramMB / 1024).ToString("0.0"), (st.VramTotalMB / 1024).ToString("0.0")));
+                r.Add("tip", Lang.F(vr ? "Видеопамять была почти вся занята — до {0} ГБ из {1}. Если игра дёргалась, снизь качество текстур (в меню графики игры) или разрешение в SteamVR." : "Видеопамять была почти вся занята — до {0} ГБ из {1}. Если игра дёргалась, снизь качество текстур (в меню графики игры).", (st.MaxVramMB / 1024).ToString("0.0"), (st.VramTotalMB / 1024).ToString("0.0")));
             if (!double.IsNaN(st.MaxRamPct) && st.MaxRamPct >= 90)
                 r.Add("warn", string.Format("Оперативная память почти закончилась — до {0:0}%. Перед игрой закрой лишние программы (блок «Подготовка к игре» в «Профилях игр»).", st.MaxRamPct));
 
@@ -205,15 +225,21 @@ namespace VrOptimizer
         public static string FilePath { get { return Path.Combine(Backup.DirPath, "game-history.json"); } }
         static readonly object sync = new object();
 
-        public static List<GameReport> Load()
+        public static List<GameReport> Load() { bool read; return Load(out read); }
+
+        // read: false — файл есть, но занят другой программой
+        static List<GameReport> Load(out bool read)
         {
             lock (sync)
             {
                 var list = new List<GameReport>();
+                string text;
+                try { text = Util.ReadAllTextSafe(FilePath); read = true; }
+                catch (Exception ex) { read = false; ErrorLog.Write("история игр", ex); return list; }
                 try
                 {
-                    if (!File.Exists(FilePath)) return list;
-                    var arr = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(FilePath, Encoding.UTF8)) as object[];
+                    if (text == null) return list;
+                    var arr = new JavaScriptSerializer().DeserializeObject(text) as object[];
                     if (arr != null) foreach (var o in arr) { var d = o as IDictionary<string, object>; if (d != null) list.Add(GameReport.FromDict(d)); }
                 }
                 catch { }
@@ -225,7 +251,9 @@ namespace VrOptimizer
         {
             lock (sync)
             {
-                var list = Load();
+                bool read;
+                var list = Load(out read);
+                if (!read) return;   // один отчёт не попадёт в историю, зато прежние не затрутся
                 list.Add(r);
                 if (list.Count > 30) list = list.Skip(list.Count - 30).ToList();
                 try { Util.WriteAllTextSafe(FilePath, new JavaScriptSerializer().Serialize(list.Select(x => x.ToDict()).ToArray())); }
@@ -249,12 +277,12 @@ namespace VrOptimizer
             BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
             var ic = AppIcon.Load(0); if (ic != null) Icon = ic;
             Load += delegate { Native.DarkTitle(Handle); };
-            int W = Ui.Px(620);
+            int W = Ui.Px(660);
 
             var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                                              Padding = new Padding(Ui.Px(22), Ui.Px(18), Ui.Px(22), Ui.Px(18)), BackColor = Theme.Bg, Location = Point.Empty };
             Controls.Add(flow);
-            flow.Controls.Add(new TextLabel { Text = r.Game, Font = new Font(Theme.FontTitle, 17f), ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(W - Ui.Px(44), 0) });
+            flow.Controls.Add(new TextLabel { Text = r.Game, Font = new Font(Theme.FontTitle, 17f), ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(W - Ui.Px(44), 0), Margin = new Padding(0) });
             string when = r.Start == DateTime.MinValue ? "" : r.Start.ToString("dd.MM HH:mm") + "–" + r.End.ToString("HH:mm") + " · ";
             flow.Controls.Add(new TextLabel { Text = when + Lang.T("сыграно:") + " " + Lang.T(r.Played) + (r.Headset != null ? " · VR: " + r.Headset : ""),
                                               Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, MaximumSize = new Size(W - Ui.Px(44), 0), Margin = new Padding(0, Ui.Px(2), 0, Ui.Px(12)) });
@@ -281,11 +309,14 @@ namespace VrOptimizer
                 new[] { "Загрузка процессора (пик)", f(r.MaxCpu, "0") + "%" + (double.IsNaN(r.MaxCpuTemp) ? "" : " · " + f(r.MaxCpuTemp, "0") + " °C") },
                 new[] { "Оперативная память (пик)", f(r.MaxRamPct, "0") + "%" }
             };
+            // подпись длиннее плитки (так бывает по-немецки и по-украински) переносится, и весь её ряд становится выше
+            int tileW = (W - Ui.Px(44)) / 3 - Ui.Px(6), nameW = tileW - Ui.Px(24);
             for (int i = 0; i < tiles.Count; i++)
             {
-                var card = new Card { Size = new Size((W - Ui.Px(44)) / 3 - Ui.Px(6), Ui.Px(66)), Margin = new Padding(0, 0, Ui.Px(6), Ui.Px(6)) };
-                card.Controls.Add(new Label { Text = Lang.T(tiles[i][0]), Font = Theme.Small, ForeColor = Theme.TextDim, BackColor = Theme.Card, AutoSize = true, Location = new Point(Ui.Px(12), Ui.Px(9)) });
-                card.Controls.Add(new Label { Text = Lang.T(tiles[i][1]), Font = new Font(Theme.FontSemi, 14f), ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = true, Location = new Point(Ui.Px(11), Ui.Px(28)) });
+                int extra = tiles.Skip(i / 3 * 3).Take(3).Max(t => TextWrap.Measure(TextWrap.Wrap(Lang.T(t[0]), Theme.Small, nameW), Theme.Small).Height) - TextWrap.Measure("0", Theme.Small).Height;
+                var card = new Card { Size = new Size(tileW, Ui.Px(66) + extra), Margin = new Padding(0, 0, Ui.Px(6), Ui.Px(6)) };
+                card.Controls.Add(new TextLabel { Text = tiles[i][0], Font = Theme.Small, ForeColor = Theme.TextDim, BackColor = Theme.Card, AutoSize = true, MaximumSize = new Size(nameW, 0), Location = new Point(Ui.Px(14), Ui.Px(9)) });
+                card.Controls.Add(new Label { Text = Lang.T(tiles[i][1]), Font = new Font(Theme.FontSemi, 14f), ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = true, Location = new Point(Ui.Px(11), Ui.Px(28) + extra) });
                 grid.Controls.Add(card, i % 3, i / 3);
             }
             flow.Controls.Add(grid);

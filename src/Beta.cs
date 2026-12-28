@@ -19,26 +19,87 @@ namespace VrOptimizer
     // Измеряется связь ПК с роутером. Связь шлема с роутером по Wi-Fi этим тестом не измерить — это честно пишем в отчёте.
     static class WifiLive
     {
-        public static string Gateway()
+        // Адаптер, за которым стоит роутер. Real — настоящий (кабель или Wi-Fi), а не VPN и не виртуальная машина
+        public class Link
         {
+            public string Gateway;
+            public int Index = -1;
+            public bool Real, Wifi, Cable;
+            public double Bps;
+        }
+
+        [System.Runtime.InteropServices.DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint address, out uint index);
+
+        // Через какой адаптер Windows отправит пакет на этот адрес (сам пакет не отправляется); -1 — не узнали
+        static int BestIndex(string address)
+        {
+            uint index;
+            return GetBestInterface(BitConverter.ToUInt32(System.Net.IPAddress.Parse(address).GetAddressBytes(), 0), out index) == 0 ? (int)index : -1;
+        }
+
+        static List<Link> Links()
+        {
+            var real = Info.UpAdapters();
+            var list = new List<Link>();
             foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
                 if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback ||
                     ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
-                foreach (var gw in ni.GetIPProperties().GatewayAddresses)
-                    if (gw.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !gw.Address.Equals(System.Net.IPAddress.Any))
-                        return gw.Address.ToString();
+                var ip = ni.GetIPProperties();
+                var gw = ip.GatewayAddresses.Select(g => g.Address)
+                    .FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !a.Equals(System.Net.IPAddress.Any));
+                if (gw == null) continue;
+                var own = real.FirstOrDefault(r => r.Name == ni.Name);
+                var via = own ?? (real.Count == 1 ? real[0] : null);   // мост Hyper-V: шлюз у виртуального адаптера, а сеть идёт через настоящий
+                var link = new Link { Gateway = gw.ToString(), Real = own != null, Wifi = via != null && via.Wifi, Cable = via != null && via.Ethernet, Bps = via == null ? 0 : via.Bps };
+                try { link.Index = ip.GetIPv4Properties().Index; } catch { }
+                list.Add(link);
             }
-            return null;
+            return list;
+        }
+
+        // Чем ПК подключён к роутеру: настоящий адаптер важнее VPN и виртуальных машин, а из двух настоящих (кабель и Wi-Fi) нужен
+        // тот, через который Windows ходит в сеть
+        public static Link Pick(List<Link> links, Func<string, int> best)
+        {
+            var from = links.Any(l => l.Real) ? links.Where(l => l.Real).ToList() : links;
+            if (from.Count < 2) return from.FirstOrDefault();
+            int net = best("1.1.1.1");
+            return from.FirstOrDefault(l => l.Index == net) ?? from.FirstOrDefault(l => l.Index == best(l.Gateway)) ?? from[0];
+        }
+
+        // Что сказать о самом подключении: вид строки и текст. Диапазон не узнали — так и пишем: это не значит «кабель»
+        public static KeyValuePair<string, string> Verdict(Link link, string band)
+        {
+            if (link.Cable && link.Bps > 0 && link.Bps < 1e9)
+                return new KeyValuePair<string, string>("warn", Lang.F("ПК подключён кабелем, но скорость порта всего {0}. Для беспроводного VR нужен 1 Гбит/с — проверь кабель (Cat5e/Cat6) и порт роутера.", Info.SpeedText(link.Bps)));
+            if (link.Cable) return new KeyValuePair<string, string>("ok", "ПК подключён кабелем — это лучший вариант для Air Link и Virtual Desktop.");
+            if (!link.Wifi) return new KeyValuePair<string, string>("dim", "Чем ПК подключён к роутеру, кабелем или по Wi-Fi, узнать не удалось.");
+            if (band == null) return new KeyValuePair<string, string>("warn", "ПК на Wi-Fi, но диапазон Windows не сообщила. Посмотри сам: «Параметры» → «Сеть и Интернет» → «Wi-Fi» → свойства сети. Для VR нужно 5 или 6 ГГц.");
+            if (band.StartsWith("2")) return new KeyValuePair<string, string>("bad", "ПК на Wi-Fi 2,4 ГГц — для VR это слишком медленно. Переключи на 5 или 6 ГГц.");
+            return new KeyValuePair<string, string>("ok", Lang.F("ПК на Wi-Fi ({0}): для VR подходит. С кабелем до роутера было бы ещё надёжнее.", Lang.T(band)));
+        }
+
+        // Ждать, не подвешивая окно. false — программу тем временем закрыли
+        static bool Wait(Func<bool> done)
+        {
+            var main = System.Windows.Forms.Application.OpenForms.Count > 0 ? System.Windows.Forms.Application.OpenForms[0] : null;
+            while (!done())
+            {
+                System.Windows.Forms.Application.DoEvents();
+                if (main != null && main.IsDisposed) return false;
+                System.Threading.Thread.Sleep(15);
+            }
+            return true;
         }
 
         public static void Run()
         {
             Log.Head("Живая проверка Wi-Fi для VR (30 секунд)");
-            string gw = Gateway();
-            if (gw == null) { Log.Bad("Не нашёл роутер. Проверь, что ПК подключён к сети, и повтори."); return; }
-            string band = Info.WifiBand();
+            var link = Pick(Links(), BestIndex);
+            if (link == null) { Log.Bad("Не нашёл роутер. Проверь, что ПК подключён к сети, и повтори."); return; }
+            string gw = link.Gateway, band = link.Wifi ? Info.WifiBand() : null;
             Log.Dim(Lang.F("Измеряю связь ПК с роутером ({0}). Шлем — отдельная связь, её этим тестом не измерить.", gw));
             Log.Dim("Как проверяю: шлю роутеру короткий пакет (ping) каждую секунду, 30 раз, и жду ответ до 1 секунды.");
             Log.Dim("Задержка — время, за которое пакет доходит до роутера и возвращается. Скачки — насколько задержка меняется от пакета к пакету. Потеря — пакет, на который роутер не ответил за секунду.");
@@ -47,27 +108,21 @@ namespace VrOptimizer
             var times = new List<double>();
             var seq = new List<string>();   // время ответа по порядку; «—», если ответа не было
             var ip = System.Net.IPAddress.Parse(gw);
-            using (var ping = new System.Net.NetworkInformation.Ping())
-            {
-                var sw = Stopwatch.StartNew();
-                for (int i = 0; i < 30; i++)
+            var sw = Stopwatch.StartNew();
+            for (int i = 0; i < 30; i++)
+                using (var ping = new System.Net.NetworkInformation.Ping())
                 {
-                    try
-                    {
-                        var r = ping.Send(ip, 1000);
-                        sent++;
-                        if (r.Status == System.Net.NetworkInformation.IPStatus.Success) { times.Add(r.RoundtripTime); seq.Add(r.RoundtripTime.ToString()); }
-                        else { lost++; seq.Add("—"); }
-                    }
-                    catch { sent++; lost++; seq.Add("—"); }
-                    // ждать до конца секунды, но не замирать: окно программы продолжает отвечать
-                    while (sw.ElapsedMilliseconds < (i + 1) * 1000L)
-                    {
-                        System.Windows.Forms.Application.DoEvents();
-                        System.Threading.Thread.Sleep(20);
-                    }
+                    // ответ ждём в фоне: потерянный пакет — это целая секунда, и окно на неё замирало бы
+                    System.Net.NetworkInformation.PingReply reply = null;
+                    bool answered = false;
+                    ping.PingCompleted += (s, e) => { if (e.Error == null && !e.Cancelled) reply = e.Reply; answered = true; };
+                    try { ping.SendAsync(ip, 1000, null); } catch { answered = true; }
+                    long next = (i + 1) * 1000L;
+                    if (!Wait(() => sw.ElapsedMilliseconds >= next && (answered || sw.ElapsedMilliseconds > next + 2000))) return;
+                    sent++;
+                    if (reply != null && reply.Status == System.Net.NetworkInformation.IPStatus.Success) { times.Add(reply.RoundtripTime); seq.Add(reply.RoundtripTime.ToString()); }
+                    else { lost++; seq.Add("—"); }
                 }
-            }
 
             Log.Info(Lang.F("Отправлено: {0}, ответов: {1}, потеряно: {2}.", sent, sent - lost, lost));
             Log.Dim(Lang.F("Время ответа по пакетам, мс (— = нет ответа): {0}", string.Join(", ", seq)));
@@ -87,40 +142,60 @@ namespace VrOptimizer
             }
             else Log.Bad("Роутер не ответил ни на один пакет. Некоторые роутеры не отвечают на эту проверку — тогда тест ничего не говорит о Wi-Fi.");
 
-            if (band != null && band.StartsWith("2")) Log.Bad("ПК на Wi-Fi 2,4 ГГц — для VR это слишком медленно. Переключи на 5 или 6 ГГц.");
-            else if (band == null) Log.Dim("ПК подключён кабелем — это лучший вариант для Air Link и Virtual Desktop.");
+            var verdict = Verdict(link, band);
+            Log.Line(verdict.Value, verdict.Key);
             Log.Tip("Шлем по Wi-Fi: держи роутер в одной комнате с местом игры, без стен между ними, и используй 5 или 6 ГГц.");
             Log.Dim("Не проверяется: связь шлема с роутером по Wi-Fi, скорость передачи, интернет и серверы игр.");
         }
     }
 
-    // Список игр с официальным DLSS 5: встроенный + свежий с GitHub (docs/dlss5-games.json), чтобы новые игры
-    // появлялись без обновления программы. Только список названий — ничего не скачивается в игры.
+    // Игры с официальным DLSS 5: где он уже включается и где только объявлен. Встроенный список и свежий с GitHub
+    // (docs/dlss5-games.json), чтобы новые игры появлялись без обновления программы. Скачиваются только названия.
     static class Dlss5List
     {
-        static List<string> fresh;
+        public static List<string> BuiltIn { get { return new List<string>(NvTech.Dlss5Games); } }
+
+        static List<string> freshLive, freshSoon;
         static DateTime freshAt = DateTime.MinValue;
 
-        public static List<string> Get()
+        static void Refresh()
         {
-            var list = new List<string>(NvTech.Dlss5Games);
-            if (fresh == null || (DateTime.Now - freshAt).TotalHours > 6)
+            if (freshLive != null && (DateTime.Now - freshAt).TotalHours <= 6) return;
+            if ((DateTime.Now - freshAt).TotalMinutes < 2) return;   // только что не вышло — не ждём сеть на каждом шаге
+            freshAt = DateTime.Now;
+            try
             {
-                freshAt = DateTime.Now;
-                try { if (Updater.OnlineConfigured) fresh = Parse(News.Get("https://raw.githubusercontent.com/" + Updater.Repo + "/main/docs/dlss5-games.json")); }
-                catch { }
+                if (!Updater.OnlineConfigured) return;
+                string json = News.Get("https://raw.githubusercontent.com/" + Updater.Repo + "/main/docs/dlss5-games.json");
+                // старый файл без «announced» смешивал вышедшие игры с объявленными, поэтому такому списку не верим
+                var soon = Parse(json, "announced");
+                if (soon.Count > 0) { freshLive = Parse(json, "games"); freshSoon = soon; }
             }
-            if (fresh != null) foreach (var g in fresh) if (!list.Any(x => Key(x) == Key(g))) list.Add(g);
-            return list;
+            catch { }
         }
 
-        // {"games": ["NBA 2K27", "..."]}
-        public static List<string> Parse(string json)
+        // Игры, где DLSS 5 уже включается в настройках. online = false — не ходить в сеть (вызов из потока окна)
+        public static List<string> Get(bool online = true)
+        {
+            if (online) Refresh();
+            return freshLive != null && freshLive.Count > 0 ? new List<string>(freshLive) : BuiltIn;
+        }
+
+        // Игры, где он объявлен, но ещё не вышел
+        public static List<string> Announced(bool online = true)
+        {
+            if (online) Refresh();
+            var live = Get(false);
+            return (freshSoon ?? new List<string>(NvTech.Dlss5Announced)).Where(g => !live.Any(l => Key(l) == Key(g))).ToList();
+        }
+
+        // {"games": ["NBA 2K27", "..."], "announced": ["..."]}
+        public static List<string> Parse(string json, string key = "games")
         {
             var res = new List<string>();
             var root = new JavaScriptSerializer().DeserializeObject(json) as IDictionary<string, object>;
             object arr;
-            if (root != null && root.TryGetValue("games", out arr) && arr is object[])
+            if (root != null && root.TryGetValue(key, out arr) && arr is object[])
                 foreach (var o in (object[])arr)
                 {
                     string s = (o as string ?? "").Trim();
@@ -149,7 +224,7 @@ namespace VrOptimizer
 
         public class Found { public List<string> Dlss = new List<string>(); public List<string> Mods = new List<string>(); }
 
-        // Файлы в папке игры: не глубже 6 уровней и не больше 60 000 файлов — большие игры не должны «вешать» проверку
+        // Файлы в папке игры: не глубже 10 уровней и не больше 60 000 файлов — большие игры не должны «вешать» проверку
         public static Found Scan(string dir)
         {
             var f = new Found();
@@ -177,7 +252,7 @@ namespace VrOptimizer
                         }
                         else if (FanMod.IsMatch(name) && f.Mods.Count < 5) f.Mods.Add(name);
                     }
-                    if (cur.Value >= 6) continue;
+                    if (cur.Value >= 10) continue;   // плагины Unreal Engine лежат на восьмом уровне (S.T.A.L.K.E.R. 2)
                     foreach (var sub in Directory.EnumerateDirectories(cur.Key))
                     {
                         try { if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
@@ -190,42 +265,96 @@ namespace VrOptimizer
             return f;
         }
 
-        // Возвращает true, если в игре есть DLSS (тогда имеет смысл новейшая модель из драйвера)
-        public static bool Run(GameInfo g, List<string> dlss5Games, bool driverLatest)
+        // Видеокарта, для которой проверяем; пусто — главная видеокарта не NVIDIA
+        static string Card { get { return NvTech.NameForTest ?? (GpuVendor.Main == "nvidia" ? NvTech.Name : ""); } }
+
+        // Предлагать ли новейшую модель DLSS из драйвера: в играх есть DLSS, видеокарта его умеет, а модель ещё не включена
+        public static bool OfferLatest(bool anyDlss, bool latest) { return anyDlss && !latest && NvTech.HasDlss(Card); }
+
+        // Отчёт по одной игре. Возвращает true, если в игре есть DLSS
+        public static bool Run(GameInfo g, List<string> live, List<string> soon, bool driverLatest)
         {
-            Log.Head(string.Format("DLSS в игре «{0}»", g.Name));
-            bool nvidia = GpuVendor.Main == "nvidia";
-            if (!nvidia) Log.Warn("DLSS работает только на видеокартах NVIDIA RTX — у тебя другая видеокарта. В игре можно включить FSR или XeSS.");
-            else if (!NvTech.HasDlss5) Log.Info("DLSS 5 есть только на RTX 50. У твоей видеокарты — обычный DLSS (апскейл, а на RTX 40 и 50 ещё и генерация кадров).");
+            Log.Head(Lang.F("DLSS в игре «{0}»", g.Name));
+            bool rtx = NvTech.HasDlss(Card);
+            int gen = NvTech.Generation(Card);
+            if (!rtx) Log.Warn("DLSS работает только на видеокартах NVIDIA RTX — у тебя другая видеокарта. В игре можно включить FSR или XeSS.");
 
-            bool official = Dlss5List.Has(dlss5Games, g.Name);
-            if (official)
-                Log.Ok("DLSS 5 — официально: его добавил разработчик игры. Включается в настройках графики игры (пункт может называться «DLSS Neural Rendering»).");
-            else
+            var look = DlssLook.Do(g, null, live);
+            var st = look.State;
+            bool modded = st != null && (st.OptiScaler.Count > 0 || st.RenoDx != null || st.Record != null);
+
+            // 1. DLSS 5: официальный, мод или ничего
+            if (look.Official != null)
             {
-                Log.Info("DLSS 5 официально нет: разработчик игры его не добавил.");
-                Log.Tip("Для неё бывают фанатские моды DLSS 5 — это не от NVIDIA и не от разработчика игры. Программа их не ставит: чужой код, бывают копии с вирусами, а в онлайн-играх с античитом за них банят.");
+                Log.Ok(Lang.F(look.ByFile ? "Похоже, DLSS 5 в игре официальный: {0}. Поищи в настройках графики пункт «Neural Rendering»."
+                                          : "DLSS 5 в игре официальный: {0}. Включается в настройках графики, пункт обычно называется «Neural Rendering».", look.Official));
+                if (gen > 0 && gen < 5) Log.Warn("Официально DLSS 5 работает только на RTX 50, на твоей видеокарте этого пункта не будет.");
             }
+            else if (modded && !look.Only32) ShowMod(look, gen);
+            else if (Dlss5List.Has(soon, g.Name)) Log.Info("DLSS 5 для этой игры объявлен, но ещё не вышел. Появится с обновлением игры.");
+            else if (look.Only32) Log.Info("Официального DLSS 5 в игре нет. Мод тоже не подойдёт: игра 32-битная, а он есть только для 64-битных.");
+            else if (gen < 2) Log.Info("Официального DLSS 5 в игре нет.");   // мод на такую видеокарту программа не ставит, поэтому и не советует
+            else if (!look.Upscaler) Log.Info("Официального DLSS 5 в игре нет. Мод вряд ли заработает: он встраивается через DLSS, FSR или XeSS, а в папке игры их нет.");
+            else Log.Info("Официального DLSS 5 в игре нет. Его можно добавить модом: кнопка «Поставить…».");
+            if (look.Cheat != null) Log.Warn(Lang.F("В игре есть античит ({0}): за мод могут забанить.", look.Cheat));
 
+            // 2. Обычный DLSS
             var found = Scan(g.Dir);
-            if (found.Mods.Count > 0 && !official)   // у официальных игр файлы DLSS 5 — свои
-                Log.Warn("Похоже, в игре уже стоит фанатский мод DLSS 5: " + string.Join(", ", found.Mods) + ". Если игра вылетает или мерцает — удали его. В онлайн-играх с античитом за него могут забанить.");
+            if (found.Mods.Count > 0 && look.Official == null && !modded)
+                Log.Warn(Lang.F("Похоже, в игре стоит чужой мод DLSS 5: {0}. Если игра вылетает или мерцает, убери его.", string.Join(", ", found.Mods)));
             if (found.Dlss.Count > 0)
             {
-                Log.Ok("DLSS в игре есть: " + string.Join(", ", found.Dlss) + ".");
-                if (nvidia)
+                Log.Ok(Lang.F("DLSS в игре есть: {0}.", string.Join(", ", found.Dlss)));
+                if (rtx)
                 {
                     if (driverLatest) Log.Ok("В драйвере NVIDIA включена новейшая модель DLSS — игра использует её вместо своей версии.");
                     else Log.Tip("Новейшая модель DLSS в драйвере выключена — игра работает со своей версией DLSS.");
                 }
             }
-            else Log.Info("В папке игры нет файлов DLSS — значит, DLSS в этой игре нет и драйвер его не добавит. Попробуй FSR или XeSS в настройках графики игры.");
+            else Log.Info("В папке игры нет файлов DLSS — значит, DLSS в этой игре нет и драйвер его не добавит. Если в настройках графики есть FSR или XeSS, попробуй их.");
             return found.Dlss.Count > 0;
+        }
+
+        // Мод: что стоит, чего не хватает и работал ли DLSS 5 в последней игре (по журналу мода, а не по наличию файлов)
+        static void ShowMod(DlssLook look, int gen)
+        {
+            var st = look.State;
+            if (st.RenoDx != null) Log.Info(Lang.F("Стоит мод RenoDx: {0}.", st.RenoDx));
+            if (st.OptiScaler.Count > 0)
+            {
+                string by = st.Record != null ? Lang.F("поставила эта программа {0}, сборка {1}", st.Record.When, st.Record.Version) : Lang.T("поставлен не этой программой");
+                Log.Info(Lang.F("Стоит мод OptiScaler ({0}): {1}.", string.Join(", ", st.OptiScaler), by));
+                if (st.OptiScaler.Count > 1 || st.RenoDx != null) Log.Bad("Стоят две копии мода сразу. Они мешают друг другу: оставь одну.");
+            }
+
+            bool ready = true;
+            if (st.Model == null) { ready = false; Log.Bad(Lang.F("Нет файла модели {0}: без него DLSS 5 не работает. Нажми «Поставить…» — программа поищет его на компьютере.", Dlss5Model.FileName)); }
+            else
+            {
+                var i = Dlss5Model.Check(st.Model);
+                if (i.Fits(gen)) Log.Ok(Lang.F(i.Nvidia ? "Файл модели на месте: версия {0}, подпись NVIDIA настоящая." : "Файл модели на месте: версия {0}, переделанный для старых RTX (подписи NVIDIA у него нет).", i.Version));
+                else { ready = false; Log.Bad(Lang.F("Файл модели не подходит: {0}.", Dlss5Model.WhyNot(i, gen))); }
+            }
+            if (st.OptiScaler.Count > 0)
+            {
+                if (!st.NrOn) { ready = false; Log.Warn("DLSS 5 в настройках мода выключен. В игре нажми Insert и включи «DLSS Neural Rendering»."); }
+                if (st.Translation) Log.Ok("Русское, украинское и немецкое меню мода на месте.");
+                else Log.Info("Перевода меню нет, меню мода будет на английском.");
+            }
+
+            if (st.Log == null) { if (st.OptiScaler.Count > 0 && ready) Log.Info("Журнала мода ещё нет. Запусти игру и проверь ещё раз: будет видно, заработал ли DLSS 5."); }
+            else if (st.Log.Samples > 0)
+                Log.Ok(Lang.F("DLSS 5 в последней игре работал ({0}): около {1} мс на кадр.", st.Log.When.ToString("dd.MM HH:mm"), st.Log.AvgMs.ToString("0.0")));
+            else if (st.Log.Error != null)
+            {
+                Log.Bad(Lang.F("В последней игре ({0}) DLSS 5 не заработал. Журнал мода пишет: «{1}».", st.Log.When.ToString("dd.MM HH:mm"), st.Log.Error));
+                Log.Tip("Чаще всего помогает: свежий драйвер NVIDIA, файл модели для своей серии RTX и включённый DLSS, FSR или XeSS в настройках графики игры.");
+            }
+            else if (ready) Log.Info(Lang.F("В последней игре ({0}) DLSS 5 не запускался. Включи в настройках графики игры DLSS, FSR или XeSS: мод встраивается через них.", st.Log.When.ToString("dd.MM HH:mm")));
         }
     }
 
-    // Установка мода из папки, которую выбрал человек. Ничего не скачивает и не запускает: только копирует файлы.
-    // Исполняемые файлы и скрипты из папки мода не переносятся; существующие файлы сохраняются рядом как .bak-<время>.
+    // Какие файлы мода ставить и в какую папку игры. Программы и скрипты из мода не переносятся; копирует ModInstaller.
     static class DlssModInstall
     {
         static readonly HashSet<string> Blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".exe", ".bat", ".cmd", ".ps1", ".msi", ".vbs", ".js", ".lnk", ".scr", ".com", ".reg", ".hta" };
@@ -293,37 +422,77 @@ namespace VrOptimizer
             return null;
         }
 
-        // Строка журнала установки. Error = true — не получилось (в журнале красным). Текст уже на языке программы
-        public class CopyLine
+        // Папка с главным exe игры. У Unreal Engine она видна по имени файла, у остальных — по приметам: рядом лежат библиотеки
+        // апскейлеров или движка, имя похоже на название игры. По размеру судить нельзя: в Cyberpunk 2077 больше всех весит
+        // инструмент для модов, в ULTRAKILL — шахматный движок.
+        public static string GameFolder(GameInfo g)
         {
-            public bool Error;
-            public string Text;
+            string ue = FindGameFolder(g.Dir);
+            if (ue != null) return ue;
+            string best = null;
+            double top = double.MinValue;
+            foreach (var exe in Exes(g.Dir))
+            {
+                double s = Score(g, exe);
+                if (s > top) { top = s; best = exe; }
+            }
+            return best == null ? null : Path.GetDirectoryName(best);
         }
 
-        // Копирует план в папку игры. Существующий файл сначала переименовывается в .bak-<время>. Возвращает строки для журнала
-        public static List<CopyLine> Copy(string source, string target, List<string> plan)
+        // Главный exe именно в этой папке: рядом с ним могут лежать лаунчер и служебные программы
+        public static string MainExeIn(GameInfo g, string folder)
         {
-            var log = new List<CopyLine>();
-            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            foreach (var rel in plan)
+            try
             {
-                string src = Path.Combine(source, rel), dst = Path.Combine(target, rel);
+                return Directory.GetFiles(folder, "*.exe").Where(f => Profiles.LooksLikeMainExe(Path.GetFileName(f)) && Laptop.IsGameExe(Path.GetFileName(f)))
+                                .OrderByDescending(f => Score(g, f)).FirstOrDefault();
+            }
+            catch { return null; }
+        }
+
+        static IEnumerable<string> Exes(string root)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return list;
+            var queue = new Queue<KeyValuePair<string, int>>();
+            queue.Enqueue(new KeyValuePair<string, int>(root, 0));
+            var sw = Stopwatch.StartNew();
+            while (queue.Count > 0 && sw.ElapsedMilliseconds < 4000)
+            {
+                var cur = queue.Dequeue();
                 try
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                    if (File.Exists(dst))
-                    {
-                        string bak = dst + ".bak-" + stamp;
-                        File.Move(dst, bak);
-                        log.Add(new CopyLine { Text = Lang.F("сохранил старый: {0} → {1}", rel, Path.GetFileName(bak)) });
-                    }
-                    File.Copy(src, dst, false);
-                    if (new FileInfo(dst).Length != new FileInfo(src).Length) throw new IOException(Lang.T("размер не совпал"));
-                    log.Add(new CopyLine { Text = Lang.F("скопировал: {0}", rel) });
+                    list.AddRange(Directory.GetFiles(cur.Key, "*.exe").Where(f => Profiles.LooksLikeMainExe(Path.GetFileName(f)) && Laptop.IsGameExe(Path.GetFileName(f))));
+                    if (cur.Value < 5)
+                        foreach (var sub in Directory.EnumerateDirectories(cur.Key))
+                            if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) == 0) queue.Enqueue(new KeyValuePair<string, int>(sub, cur.Value + 1));
                 }
-                catch (Exception ex) { log.Add(new CopyLine { Error = true, Text = Lang.F("ошибка: {0} — {1}", rel, ex.Message) }); }
+                catch { }
             }
-            return log;
+            return list;
+        }
+
+        static readonly string[] NotGameParts = { "tool", "redmod", "streamingassets", "editor", "sandbox", "support", "redist", "benchmark", "server", "crash", "mods", "plugin", "launcher", "dotnet", "python", "jre", "sdk" };
+
+        static double Score(GameInfo g, string exe)
+        {
+            string dir = Path.GetDirectoryName(exe), name = Path.GetFileNameWithoutExtension(exe);
+            double s = 0;
+            if (DlssLook.UpscalerFiles.Concat(new[] { "sl.interposer.dll", "nvngx_dlssg.dll" }).Any(f => File.Exists(Path.Combine(dir, f)))) s += 60;
+            if (File.Exists(Path.Combine(dir, "UnityPlayer.dll")) || Directory.Exists(Path.Combine(dir, name + "_Data"))) s += 80;
+            if (new[] { "steam_api64.dll", "galaxy64.dll", "EOSSDK-Win64-Shipping.dll", "bink2w64.dll" }.Any(f => File.Exists(Path.Combine(dir, f))) || Directory.Exists(Path.Combine(dir, "D3D12"))) s += 15;
+            string key = Dlss5List.Key(name), game = Dlss5List.Key(g.Name), folder = Dlss5List.Key(Path.GetFileName(g.Dir.TrimEnd('\\')));
+            if (key.Length >= 3 && (game.Contains(key) || folder.Contains(key) || key.Contains(folder))) s += 40;
+            else if (key.Length >= 4 && game.Length >= 4 && key.Substring(0, 4) == game.Substring(0, 4)) s += 25;
+            if (!string.IsNullOrEmpty(g.LaunchExe) && exe.EndsWith(g.LaunchExe.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase)) s += 50;
+            var parts = dir.Substring(Math.Min(dir.Length, g.Dir.TrimEnd('\\').Length)).ToLowerInvariant().Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var part in parts)
+            {
+                if (NotGameParts.Any(x => part.Contains(x)) || part.EndsWith("_data")) s -= 60;
+                if (part == "x64" || part == "win64" || part == "bin" || part == "binaries" || part == "retail") s += 5;
+            }
+            try { s += Math.Min(10, 3 * Math.Log10(1 + new FileInfo(exe).Length / 1048576.0)); } catch { }
+            return s - 4 * parts.Length;
         }
     }
 
@@ -444,7 +613,7 @@ namespace VrOptimizer
         }
 
         // Скачивает архив в файл и сверяет SHA256. Возвращает путь к файлу или null (причина в error)
-        public static string Download(Release rel, string file, out string error)
+        public static string Download(Release rel, string file, out string error, Action<long, long> progress = null)
         {
             error = null;
             try
@@ -468,6 +637,7 @@ namespace VrOptimizer
                         if (done > MaxBytes) throw new IOException(Lang.T("архив подозрительно большой"));
                         output.Write(buf, 0, n);
                         sha.TransformBlock(buf, 0, n, null, 0);
+                        if (progress != null) progress(done, rel.Size);
                     }
                     sha.TransformFinalBlock(new byte[0], 0, 0);
                     string got = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
@@ -479,9 +649,23 @@ namespace VrOptimizer
             catch (Exception ex)
             {
                 try { File.Delete(file); } catch { }
+                if (ex is OperationCanceledException) throw;
                 error = ex.Message;
                 return null;
             }
+        }
+
+        // Тот же архив уже скачан раньше и лежит в «Загрузках»: хеш и подпись должны совпасть, тогда качать не нужно
+        public static string LocalCopy(Release rel, string folder)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return null;
+                foreach (var f in Directory.GetFiles(folder, Path.GetFileNameWithoutExtension(AssetName) + "*.zip"))
+                    if (new FileInfo(f).Length == rel.Size && ModFiles.Sha(f).Equals(rel.Sha256, StringComparison.OrdinalIgnoreCase) && SignatureOk(rel.Sha256, rel.Signature)) return f;
+            }
+            catch { }
+            return null;
         }
     }
 
@@ -495,6 +679,7 @@ namespace VrOptimizer
             public string Variant;     // "OptiScaler" или "RenoDx"
             public HashSet<int> Gens;  // поколения RTX: 2 — RTX 20, 3 — RTX 30, 4 — RTX 40, 5 — RTX 50
             public bool PreSR;         // «PreSR Multipass» — отдельная сборка; берём её, только если обычной нет
+            public bool Ours;          // наша сборка (OptiScaler-NR-RU.zip): без файла модели, зато с переводом
             public string Name { get { return System.IO.Path.GetFileName(Path); } }
         }
 
@@ -505,6 +690,8 @@ namespace VrOptimizer
             string variant = Regex.IsMatch(name, "renodx", RegexOptions.IgnoreCase) ? "RenoDx"
                            : Regex.IsMatch(name, "optiscaler", RegexOptions.IgnoreCase) ? "OptiScaler" : null;
             if (variant == null) return null;
+            // наша сборка: одна на все серии, модель к ней подбирает программа
+            if (Regex.IsMatch(name, @"^OptiScaler-NR-RU( \(\d+\))?\.zip$", RegexOptions.IgnoreCase)) return new Item { Path = file, Variant = variant, Gens = new HashSet<int> { 2, 3, 4, 5 }, Ours = true };
             var m = Regex.Match(name, @"RTX\s*((?:[2-5]0)(?:-[2-5]0)*)", RegexOptions.IgnoreCase);
             if (!m.Success) return null;
             var gens = new HashSet<int>();
@@ -530,7 +717,7 @@ namespace VrOptimizer
         public static Item Pick(IEnumerable<Item> items, string variant, int gen)
         {
             return items.Where(i => i.Variant == variant && i.Gens.Contains(gen))
-                        .OrderBy(i => i.Gens.Count).ThenBy(i => i.PreSR ? 1 : 0).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+                        .OrderByDescending(i => i.Ours).ThenBy(i => i.Gens.Count).ThenBy(i => i.PreSR ? 1 : 0).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
                         .FirstOrDefault();
         }
 

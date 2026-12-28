@@ -1,29 +1,35 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace VrOptimizer
 {
-    // Окно «Датчики», как GPU-Z: две вкладки — «Датчики» (живые цифры) и «Видеокарта» (что это за карта,
-    // вместе с BIOS и лимитом мощности), внизу — «Поверх всех окон» и «Закрыть».
-    // Сбор показателей идёт только на вкладке «Датчики» (SysMonitor.Acquire / Release): на других вкладках ничего не опрашивается.
+    // Окно «Датчики». Слева плитки устройств, справа всё о выбранном; вторая вкладка — что это за видеокарта. Внизу — «Поверх всех окон»,
+    // запись в файл и сброс минимума с максимумом. Показатели собираются, только пока открыты датчики или идёт запись
     class SensorsWindow : Form
     {
         const int TabCard = 0, TabSensors = 1;
+        public const int MinW = 760, MinH = 580;   // меньше — числам и кнопкам тесно (при масштабе 100 %)
         readonly Func<int> cores;
         readonly Segmented tabs;
-        readonly Panel body, sensorScroll, cardScroll;
-        readonly SensorTable table;
-        readonly InfoTable cardTable;
-        readonly Label loading;
-        readonly System.Windows.Forms.Timer timer;
+        readonly Panel head, body, foot;
+        readonly SensorBoard board = new SensorBoard(true);
+        readonly CardView card = new CardView();
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         readonly ToggleSwitch topSwitch;
-        readonly RoundButton resetBtn, closeBtn, logBtn;
-        readonly Label logLabel;
+        readonly RoundButton logBtn, resetBtn, closeBtn;
+        readonly Label topLabel, logLabel;
         SensorLog log;
+        MonSnapshot logged;   // замер, который уже записан в файл
         bool sampling, cardLoadStarted;
         int tab = TabSensors;
+
+        public int StartTab = -1;   // вкладка, с которой открыться; -1 — та, на которой окно закрыли
+        public bool NoSave;         // окно для проверки: размер и вкладку не запоминать
+        internal bool HoldForTest;  // показания выдуманы: настоящие датчики не спрашивать
 
         public SensorsWindow(Func<int> cpuCores)
         {
@@ -31,139 +37,139 @@ namespace VrOptimizer
             Text = Lang.T("Датчики") + " — " + Lang.T("Игровой оптимизатор");
             BackColor = Theme.Bg;
             Font = Theme.Body;
-            Size = new Size(Clamp(ReadInt(AppSettings.GetString("SensorsW"), 760), 420, 2400), Clamp(ReadInt(AppSettings.GetString("SensorsH"), 620), 300, 1800));
-            MinimumSize = new Size(560, 300);
             try { Icon = AppIcon.Load(32); } catch { }
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            MinimumSize = new Size(Math.Min(Ui.Px(MinW), area.Width), Math.Min(Ui.Px(MinH), area.Height));
+            Size = new Size(Saved("SensorsWinW", 920, MinimumSize.Width, area.Width), Saved("SensorsWinH", 760, MinimumSize.Height, area.Height));
+            // снимки и самопроверка не должны мелькать на экране
+            if (Program.TestRun) { StartPosition = FormStartPosition.Manual; Location = new Point(-30000, -30000); ShowInTaskbar = false; }
 
-            // Шапка: вкладки
-            var head = new Panel { Dock = DockStyle.Top, Height = Ui.Px(50), BackColor = Theme.Bg };
-            tabs = new Segmented(new[] { "Видеокарта", "Датчики" });
-            tabs.Location = new Point(Ui.Px(12), Ui.Px(8));
+            head = new Panel { Dock = DockStyle.Top, Height = Ui.Px(56), BackColor = Theme.Bg };
+            tabs = new Segmented(new[] { "Видеокарта", "Датчики" }) { Location = new Point(Ui.Px(14), Ui.Px(10)) };
             tabs.ItemClicked += delegate { ShowTab(tabs.Clicked); };
             head.Controls.Add(tabs);
 
-            // Низ: «Поверх всех окон» и «Закрыть»
-            var foot = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(52), BackColor = Theme.Bg };
-            var topLabel = new Label { Text = Lang.T("Поверх всех окон"), Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true };
-            int labelW = TextRenderer.MeasureText(topLabel.Text, Theme.Body).Width;
-            topLabel.Location = new Point(Ui.Px(14), Ui.Px(15));
-            topSwitch = new ToggleSwitch { Checked = AppSettings.GetBool("SensorsTop", false) };
-            topSwitch.Location = new Point(Ui.Px(14) + labelW + Ui.Px(14), Ui.Px(12));
+            Color strip = Theme.Blend(Theme.Bg, Color.Black, 0.14f);
+            foot = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(62), BackColor = strip };
+            foot.Paint += delegate(object o, PaintEventArgs e) { using (var pen = new Pen(Theme.Stroke)) e.Graphics.DrawLine(pen, 0, 0, foot.Width, 0); };
+            topSwitch = new ToggleSwitch { Checked = AppSettings.GetBool("SensorsTop", false), BackColor = strip };
             topSwitch.CheckedChanged += delegate { TopMost = topSwitch.Checked; AppSettings.SetBool("SensorsTop", topSwitch.Checked); };
-            logBtn = new RoundButton { Text = Lang.T("Писать в файл"), Height = Ui.Px(34), Accent = false };
-            logBtn.FitWidth(150);
-            logBtn.Location = new Point(topSwitch.Right + Ui.Px(20), Ui.Px(9));
+            topLabel = new Label { Text = Lang.T("Поверх всех окон"), Font = Theme.Body, ForeColor = Theme.Text, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
+            topLabel.Size = new Size(TextRenderer.MeasureText(topLabel.Text, Theme.Body).Width + Ui.Px(4), Ui.Px(34));
+            topLabel.Click += delegate { topSwitch.Checked = !topSwitch.Checked; };
+            logBtn = Button("Остановить запись", 120);
+            int stopW = logBtn.Width;
+            logBtn.Text = Lang.T("Писать в файл");
+            logBtn.FitWidth(120);
+            logBtn.Width = Math.Max(logBtn.Width, stopW);   // надпись меняется, ширина — нет
             logBtn.Click += delegate { ToggleLog(); };
-            logLabel = new Label { Text = "", Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(logBtn.Right + Ui.Px(10), Ui.Px(17)) };
-            closeBtn = new RoundButton { Text = Lang.T("Закрыть"), Height = Ui.Px(34), Accent = false };
-            closeBtn.FitWidth(120);
+            resetBtn = Button("Сбросить", 100);
+            resetBtn.Click += delegate { SysMonitor.ResetPeaks(); Feed(); };
+            closeBtn = Button("Закрыть", 100);
             closeBtn.Click += delegate { Close(); };
-            foot.Controls.Add(topLabel);
-            foot.Controls.Add(topSwitch);
-            foot.Controls.Add(logBtn);
-            foot.Controls.Add(logLabel);
-            foot.Controls.Add(closeBtn);
-            foot.Resize += delegate { closeBtn.Location = new Point(foot.Width - closeBtn.Width - Ui.Px(14), Ui.Px(9)); };
+            logLabel = new Label { Font = Theme.Small, ForeColor = Theme.TextDim, AutoSize = false, AutoEllipsis = true, UseMnemonic = false, Height = Ui.Px(20) };
+            logLabel.Click += delegate { ShowLogFile(); };
+            foot.Controls.AddRange(new Control[] { topSwitch, topLabel, logBtn, resetBtn, closeBtn, logLabel });
+            foot.Resize += delegate { LayoutFoot(); };
 
-            // Середина: три вкладки в одном месте — видна только выбранная
             body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
-
-            sensorScroll = new Panel { AutoScroll = true, BackColor = Theme.Bg };
-            Native.DarkControl(sensorScroll);   // тёмная полоса прокрутки, как в остальной программе
-            table = new SensorTable { Cards = true };   // стиль Windows 11: карточки групп
-            resetBtn = new RoundButton { Text = Lang.T("Сбросить"), Height = Ui.Px(34), Accent = false };
-            resetBtn.FitWidth(130);
-            resetBtn.Click += delegate { SysMonitor.ResetPeaks(); table.ResetMinMax(); Feed(); };
-            table.Action = resetBtn;
-            table.Controls.Add(resetBtn);
-            sensorScroll.Controls.Add(table);
-            sensorScroll.Resize += delegate { Relayout(); };
-
-            cardScroll = new Panel { AutoScroll = true, BackColor = Theme.Bg };
-            Native.DarkControl(cardScroll);
-            cardTable = new InfoTable();
-            loading = new Label { Text = Lang.T("Читаю данные видеокарты…"), Font = Theme.Body, ForeColor = Theme.TextDim, AutoSize = true, Location = new Point(Ui.Px(16), Ui.Px(12)) };
-            cardScroll.Controls.Add(cardTable);
-            cardScroll.Controls.Add(loading);
-            cardScroll.Resize += delegate { RelayoutInfo(); };
-
-            body.Controls.Add(sensorScroll);
-            body.Controls.Add(cardScroll);
-            body.Resize += delegate { LayoutPages(); };
-
+            body.Controls.AddRange(new Control[] { board.Tiles, board.Details, card });
+            body.Resize += delegate { LayoutBody(); };
             Controls.Add(body);
             Controls.Add(foot);
             Controls.Add(head);
+            CancelButton = closeBtn;
 
-            TopMost = topSwitch.Checked;
-            timer = new System.Windows.Forms.Timer { Interval = 1000 };
-            timer.Tick += delegate { if (tab == TabSensors || (log != null && log.Active)) Feed(); };
-            LayoutPages();
+            TopMost = topSwitch.Checked && !Program.TestRun;
+            timer.Tick += delegate { Feed(); };
         }
 
-        static int Clamp(int v, int min, int max) { return Math.Max(min, Math.Min(max, v)); }
+        static RoundButton Button(string text, int min)
+        {
+            var b = new RoundButton { Text = Lang.T(text), Height = Ui.Px(34), Accent = false };
+            b.FitWidth(min);
+            return b;
+        }
 
-        static int ReadInt(string s, int def)
+        static int Saved(string key, int def, int min, int max)
         {
             int v;
-            return int.TryParse(s ?? "", out v) ? v : def;
+            return Math.Max(min, Math.Min(max, int.TryParse(AppSettings.GetString(key) ?? "", out v) ? v : Ui.Px(def)));
         }
 
-        // Обе вкладки занимают всё место под шапкой
-        void LayoutPages()
+        // «Поверх всех окон» слева, кнопки справа, под ними — куда идёт запись
+        void LayoutFoot()
         {
-            foreach (var p in new[] { sensorScroll, cardScroll })
-                p.SetBounds(0, 0, body.ClientSize.Width, body.ClientSize.Height);
+            int x = foot.Width - Ui.Px(14), y = Ui.Px(14);
+            foreach (var b in new[] { closeBtn, resetBtn, logBtn }) { x -= b.Width; b.Location = new Point(x, y); x -= Ui.Px(8); }
+            topLabel.Location = new Point(Ui.Px(12), y);
+            topSwitch.Location = new Point(topLabel.Right, y + (Ui.Px(34) - topSwitch.Height) / 2);
+            logLabel.SetBounds(Ui.Px(14), Ui.Px(56), foot.Width - Ui.Px(28), Ui.Px(20));
         }
 
-        // Таблица встаёт там, где её прокрутили (AutoScrollPosition ≤ 0), а не в самый верх: иначе каждый замер
-        // (раз в секунду) возвращал бы её наверх
-        void Relayout()
+        void LayoutBody()
         {
-            int w = Math.Max(200, sensorScroll.ClientSize.Width);
-            Point p = sensorScroll.AutoScrollPosition;
-            table.SetBounds(p.X, p.Y, w, table.HeightFor(w));
-        }
-
-        void RelayoutInfo()
-        {
-            int w = Math.Max(200, cardScroll.ClientSize.Width);
-            Point p = cardScroll.AutoScrollPosition;
-            cardTable.SetBounds(p.X, p.Y, w, cardTable.HeightFor(w));
+            int pad = Ui.Px(14), w = body.Width - pad * 2, h = body.Height - pad, left = Math.Max(Ui.Px(216), Math.Min(Ui.Px(260), w / 4));
+            board.Tiles.SetBounds(pad, 0, left, h);
+            board.Details.SetBounds(pad + left + Ui.Px(10), 0, w - left - Ui.Px(10), h);
+            card.SetBounds(pad, 0, w, h);
         }
 
         void Feed()
         {
+            if (HoldForTest) return;
             var s = SysMonitor.Latest;
-            var groups = Sensors.Build(s, cores());
-            if (tab == TabSensors) { table.Feed(groups, s.RamTotalGB > 0); Relayout(); }
-            if (log != null && log.Active)
+            bool fresh = SysMonitor.Fresh(s);
+            var groups = Sensors.Build(fresh ? s : new MonSnapshot(), cores());
+            if (tab == TabSensors) board.Feed(groups, Sensors.Live);
+            if (log == null || !log.Active || !fresh || s == logged) return;   // один замер — одна строка: во время игры они реже, чем раз в секунду
+            try
             {
-                try
-                {
-                    log.Write(groups);
-                    if (log.FilePath != null) logLabel.Text = Lang.T("Записываю в файл:") + " " + Path.GetFileName(log.FilePath);
-                }
-                catch (Exception ex)
-                {
-                    // диск полон, файл занят или нет прав: останавливаем запись, а не роняем окно на каждом тике таймера
-                    ErrorLog.Write("запись датчиков", ex);
-                    log.Stop();
-                    logBtn.Text = Lang.T("Писать в файл");
-                    logLabel.Text = Lang.T("Не получилось записать файл");
-                    SetSampling(tab == TabSensors);
-                }
+                logged = s;
+                log.Write(groups);
+                if (log.FilePath != null) LogNote(Lang.T("Записываю в файл:") + " " + LogPlace());
+            }
+            catch (Exception ex)
+            {
+                // диск полон, файл занят или нет прав: останавливаем запись, а не роняем окно на каждом тике таймера
+                ErrorLog.Write("запись датчиков", ex);
+                log.Stop();
+                logBtn.Text = Lang.T("Писать в файл");
+                LogNote(Lang.T("Не получилось записать файл"));
+                SetSampling(tab == TabSensors);
             }
         }
 
-        // Кнопка «Писать в файл»: пока запись включена, программа собирает датчики даже на другой вкладке
+        // ---------- запись в файл
+        // Имя файла — первым: не хватит места, обрежется папка, а не имя
+        string LogPlace() { return Path.GetFileName(log.FilePath) + " · " + Path.GetDirectoryName(log.FilePath); }
+
+        // Строка под кнопками: куда идёт запись. Пустая места не занимает
+        internal void LogNote(string text)
+        {
+            if (logLabel.Text == text) return;
+            logLabel.Text = text;
+            logLabel.Cursor = log != null && log.FilePath != null ? Cursors.Hand : Cursors.Default;
+            foot.Height = Ui.Px(text.Length > 0 ? 84 : 62);
+        }
+
+        // Щелчок по строке с файлом — показать его в Проводнике
+        void ShowLogFile()
+        {
+            string path = log != null ? log.FilePath : null;
+            if (path == null || !File.Exists(path)) return;
+            try { using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Util.SysPath("explorer.exe"), "/select,\"" + path + "\"") { UseShellExecute = false })) { } }
+            catch (Exception ex) { ErrorLog.Write("папка с записью датчиков", ex); }
+        }
+
+        // Пока запись включена, программа собирает датчики и на другой вкладке
         void ToggleLog()
         {
             if (log != null && log.Active)
             {
                 log.Stop();
                 logBtn.Text = Lang.T("Писать в файл");
-                logLabel.Text = "";
+                LogNote(log.FilePath != null ? Lang.F("Сохранено: {0}", LogPlace()) : "");
                 SetSampling(tab == TabSensors);
                 return;
             }
@@ -171,61 +177,42 @@ namespace VrOptimizer
             {
                 if (log == null) log = new SensorLog();
                 log.Begin();
+                logged = null;
                 logBtn.Text = Lang.T("Остановить запись");
-                logLabel.Text = Lang.T("Записываю в файл:") + " …";
+                LogNote(Lang.T("Записываю в файл:") + " …");
                 SetSampling(true);
                 Feed();
             }
             catch (Exception ex)
             {
                 ErrorLog.Write("запись датчиков", ex);
-                logLabel.Text = Lang.T("Не получилось записать файл");
+                LogNote(Lang.T("Не получилось записать файл"));
             }
         }
 
-        // для снимков экрана (--screenshots): переключает вкладку, как щелчок по ней
-        // для снимков: вкладка, с которой окно открывается (как при запоминании вкладки), -1 — как в настройках
-        public int StartTab = -1;
-        public bool NoSave;   // для снимков: не записывать размер и вкладку в настройки
-
-        public void ShowTabForTest(int i)
-        {
-            ShowTab(i);
-            // дать вкладке доехать до места (плавный переход ≈ 180 мс), иначе снимок попадёт на середину анимации
-            int until = Environment.TickCount + 260;
-            while (Environment.TickCount < until) { Application.DoEvents(); System.Threading.Thread.Sleep(10); }
-        }
-
-        // для снимков: прокрутка вкладки «Видеокарта» (как колесом мыши)
-        public void ScrollCardForTest(int y) { cardScroll.AutoScrollPosition = new Point(0, y); }
-        // для снимков: прокрутка таблицы датчиков (чтобы увидеть строки процессора)
-        public void ScrollSensorsForTest(int y) { sensorScroll.AutoScrollPosition = new Point(0, y); }
-
+        // ---------- вкладки
         void ShowTab(int i)
         {
             bool changed = tab != i;
             tab = i;
             tabs.Selected = i;
-            // вкладка всегда открывается сверху: прокрутка прежнего просмотра не должна прятать заголовок
+            board.Tiles.Visible = board.Details.Visible = i == TabSensors;
+            card.Visible = i == TabCard;
             if (changed)
             {
-                sensorScroll.AutoScrollPosition = Point.Empty;
-                cardScroll.AutoScrollPosition = Point.Empty;
+                card.Rewind();
+                Slide.In(i == TabSensors ? (Control)board.Details : card, Ui.Px(24), 180);
+                if (i == TabSensors) Slide.In(board.Tiles, Ui.Px(24), 180);
             }
-            sensorScroll.Visible = i == TabSensors;
-            cardScroll.Visible = i == TabCard;
-            // новая вкладка плавно встаёт на место (при повторном нажатии той же вкладки — без анимации)
-            if (changed) Slide.In(i == TabSensors ? (Control)table : cardTable, Ui.Px(24), 180);
             SetSampling(i == TabSensors || (log != null && log.Active));
-            if (i == TabSensors) Feed();
-            else LoadCardData();
+            if (i == TabSensors) Feed(); else LoadCardData();
         }
 
-        // Сбор показателей — только пока открыта вкладка «Датчики»
         void SetSampling(bool on)
         {
-            if (on == sampling) return;
+            if (on == sampling || HoldForTest) return;
             sampling = on;
+            SysMonitor.EverySecond = on;
             if (on) { SysMonitor.Acquire(); timer.Start(); }
             else { timer.Stop(); SysMonitor.Release(); }
         }
@@ -233,45 +220,36 @@ namespace VrOptimizer
         // Данные о видеокарте читаются один раз, в фоне (nvidia-smi и Windows отвечают за сотни миллисекунд)
         void LoadCardData()
         {
-            if (cardLoadStarted) return;
+            if (cardLoadStarted || HoldForTest) return;
             cardLoadStarted = true;
             var t = new System.Threading.Thread(delegate ()
             {
                 GpuCardData data = null;
                 try { data = GpuCard.Read(); } catch { }
-                try { BeginInvoke(new Action(delegate { ApplyCardData(data ?? new GpuCardData()); })); } catch { }
+                try { BeginInvoke(new Action(delegate { card.Show(data ?? new GpuCardData()); })); } catch { }
             });
             t.IsBackground = true;
             t.Start();
         }
 
-        void ApplyCardData(GpuCardData d)
-        {
-            // «Расширенно» больше не отдельная вкладка: BIOS и лимит мощности идут сразу после карты
-            var all = GpuCard.CardPage(d);
-            all.AddRange(GpuCard.AdvancedPage(d));
-            cardTable.Groups = all;
-            loading.Visible = false;
-            RelayoutInfo();
-        }
-
+        // Открыть сразу на нужной вкладке: из «Разгона и охлаждения» удобнее видеокарта, с «Главного» — датчики
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
             try { Native.DarkTitle(Handle); Native.PlainCaption(Handle); } catch { }
-            ShowTab(StartTab >= 0 ? StartTab : Clamp(ReadInt(AppSettings.GetString("SensorsTab"), TabSensors), TabCard, TabSensors));
+            string was = AppSettings.GetString("SensorsTab");
+            ShowTab(StartTab >= 0 ? StartTab : was == "0" ? TabCard : TabSensors);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // запоминаем размер (не свёрнутого и не развёрнутого на весь экран окна)
-            // окна для снимков (NoSave) не трогают настройки пользователя
+            // запоминаем размер (не свёрнутого и не развёрнутого на весь экран окна) и вкладку
             if (!NoSave)
             {
                 var rb = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-                AppSettings.SetString("SensorsW", rb.Width.ToString());
-                AppSettings.SetString("SensorsH", rb.Height.ToString());
-                AppSettings.SetString("SensorsTab", tab.ToString());   // откроется на той же вкладке
+                AppSettings.SetString("SensorsWinW", rb.Width.ToString());
+                AppSettings.SetString("SensorsWinH", rb.Height.ToString());
+                AppSettings.SetString("SensorsTab", tab.ToString());
             }
             base.OnFormClosing(e);
         }
@@ -283,16 +261,22 @@ namespace VrOptimizer
             timer.Dispose();
             base.OnFormClosed(e);
         }
+
+        // ---------- для проверки
+        internal SensorBoard BoardForTest { get { return board; } }
+        internal CardView CardForTest { get { return card; } }
+        internal Panel FootForTest { get { return foot; } }
+        internal void ShowTabForTest(int i) { ShowTab(i); Util.Wait(0.26); }   // вкладка доезжает до места
     }
 
-    // Кнопка «В отдельном окне» на странице «Датчики»: окно открывается один раз, дальше — просто показывается
+    // Кнопка «В отдельном окне» в «Датчиках»: окно открывается один раз, дальше — просто показывается
     partial class MainForm
     {
         SensorsWindow sensorsWin;
 
         void OpenSensorsWindow()
         {
-            if (sensorsWin == null || sensorsWin.IsDisposed) sensorsWin = new SensorsWindow(() => cpuCores);
+            if (sensorsWin == null || sensorsWin.IsDisposed) sensorsWin = new SensorsWindow(() => cpuCores) { NoSave = Program.TestRun };
             if (sensorsWin.WindowState == FormWindowState.Minimized) sensorsWin.WindowState = FormWindowState.Normal;
             if (!sensorsWin.Visible) sensorsWin.Show();
             sensorsWin.BringToFront();

@@ -16,13 +16,44 @@ namespace VrOptimizer
     // Steam и SteamVR: где лежат, запущены ли
     static class Vr
     {
+        public static string SteamOverride;   // самопроверка: своя папка Steam
+
         public static string SteamPath()
         {
+            if (SteamOverride != null) return SteamOverride;
             string steam = Reg.Get(@"HKCU:\Software\Valve\Steam", "SteamPath") as string;
             if (string.IsNullOrEmpty(steam)) steam = Reg.Get(@"HKLM:\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath") as string;
             if (string.IsNullOrEmpty(steam)) return null;
             steam = steam.Replace('/', '\\');
             return Directory.Exists(steam) ? steam : null;
+        }
+
+        // Папка одним видом: полный путь, «\» вместо «/» и без «\» на конце. У корня диска «\» остаётся: «D:» без неё — это не корень,
+        // а папка, открытая на диске D последней
+        public static string Folder(string dir)
+        {
+            string full = Path.GetFullPath(dir.EndsWith(":") ? dir + "\\" : dir).TrimEnd('\\');
+            return full.EndsWith(":") ? full + "\\" : full;
+        }
+
+        // Лежит ли файл в этой папке или глубже
+        public static bool Inside(string file, string dir)
+        {
+            return file.Length > dir.Length && file[dir.Length] == '\\' && file.StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Куда папка ведёт на самом деле, если она или папка над ней — ссылка: игры переносят на другой диск, а на старом месте оставляют
+        // ссылку. Путь запущенной программы Windows называет настоящий, без ссылок. null — ссылок нет или узнать не вышло
+        public static string RealFolder(string dir)
+        {
+            try
+            {
+                string real = Cleanup.RealDir(dir);
+                if (real == null) return null;
+                real = Folder(real.StartsWith(@"\\?\UNC\") ? @"\\" + real.Substring(8) : real.StartsWith(@"\\?\") ? real.Substring(4) : real);
+                return string.Equals(real, dir, StringComparison.OrdinalIgnoreCase) ? null : real;
+            }
+            catch { return null; }
         }
 
         public static List<string> SteamLibraries(string steam)
@@ -36,7 +67,31 @@ namespace VrOptimizer
                         libs.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
             }
             catch { }
-            return libs.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var good = new List<string>();
+            foreach (string lib in libs)
+            {
+                try
+                {
+                    string full = Folder(lib);   // одну и ту же папку Steam записывает по-разному
+                    if (Directory.Exists(full) && !good.Contains(full, StringComparer.OrdinalIgnoreCase)) good.Add(full);
+                }
+                catch { }   // испорченная запись не должна прятать остальные библиотеки
+            }
+            return good;
+        }
+
+        // Номера игр, которые сам Steam считает играми для шлема: этот список он держит для SteamVR. Без SteamVR файла нет
+        public static HashSet<string> SteamVrApps(string steam)
+        {
+            var ids = new HashSet<string>();
+            var apps = steam == null ? null : Val(ReadJson(Path.Combine(steam, @"config\steamapps.vrmanifest")), "applications") as IEnumerable;
+            if (apps != null)
+                foreach (object app in apps)
+                {
+                    var m = Regex.Match(Val(app, "app_key") as string ?? "", @"^steam\.app\.(\d+)$");
+                    if (m.Success) ids.Add(m.Groups[1].Value);
+                }
+            return ids;
         }
 
         public static string SteamVrDir()
@@ -61,6 +116,11 @@ namespace VrOptimizer
         }
 
         public static bool SteamVrRunning() { return Util.Running("vrserver", "vrmonitor", "vrcompositor", "vrdashboard"); }
+
+        // Идёт ли VR прямо сейчас: работает SteamVR или открыт домик Meta Link (OculusDash). Служба Meta (OVRServer_x64) и стример
+        // Virtual Desktop сюда не входят: они запускаются вместе с Windows и работают, даже когда шлем лежит на полке
+        public static bool InVr() { return InVr(n => Util.Running(n)); }
+        public static bool InVr(Func<string, bool> running) { return running("vrserver") || running("vrcompositor") || running("OculusDash"); }
 
         public static string MetaBase()
         {
@@ -154,6 +214,7 @@ namespace VrOptimizer
             if (m.Contains("index")) return "index";
             if (m.Contains("vivepro2")) return "vivepro2";
             if (m.Contains("vivepro")) return "vivepro";
+            if (Regex.IsMatch(m, "vive(cosmos|focus|xrelite|flow)")) return "other";   // другие экраны: данные самого первого Vive им не подходят
             if (m.Contains("vive")) return "vive";
             if (m.Contains("pico4")) return "pico4";
             if (m.Contains("reverb")) return "reverb";
@@ -172,6 +233,21 @@ namespace VrOptimizer
             if (Specs.TryGetValue(fam, out s)) { Name = s.Name; ResW = s.W; ResH = s.H; Rates = s.Hz; Panel = s.Panel; }
             else Name = string.IsNullOrEmpty(model) ? "VR-шлем" : model;
             Found = true;
+        }
+
+        // Модель шлема из журнала SteamVR. Туда же пишутся контроллеры, датчики и руки без контроллеров (Steam Link: «VRLink Hand Tracker (Left Hand)»)
+        public static string ModelFromLog(string log, List<string> controllers)
+        {
+            string model = null;
+            foreach (Match m in Regex.Matches(log, @"Model ?Number:? (.+?)\s*$", RegexOptions.Multiline))
+            {
+                string v = m.Groups[1].Value.Trim();
+                int cut = v.IndexOf(", Serial", StringComparison.Ordinal);
+                if (cut > 0) v = v.Substring(0, cut);
+                if (Regex.IsMatch(v, "Controller|Knuckles")) { if (!controllers.Contains(v)) controllers.Add(v); }
+                else if (v.Length > 0 && !Regex.IsMatch(v, "Tracker|Base ?Station|Lighthouse", RegexOptions.IgnoreCase)) model = v;
+            }
+            return model;
         }
 
         public static string MetaCachePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Oculus\DeviceCache.json"); } }
@@ -236,15 +312,7 @@ namespace VrOptimizer
                         if (fs.Length > 4 * 1024 * 1024) fs.Seek(-4 * 1024 * 1024, SeekOrigin.End);   // хватит конца журнала
                         using (var sr = new StreamReader(fs, Encoding.UTF8)) text = sr.ReadToEnd();
                     }
-                    var mm = Regex.Matches(text, @"Model ?Number:? (.+?)\s*$", RegexOptions.Multiline);
-                    foreach (Match m in mm)
-                    {
-                        string v = m.Groups[1].Value.Trim();
-                        int cut = v.IndexOf(", Serial", StringComparison.Ordinal);
-                        if (cut > 0) v = v.Substring(0, cut);
-                        if (v.Contains("Controller")) { if (!h.Controllers.Contains(v)) h.Controllers.Add(v); }
-                        else if (v.Length > 0) steamModel = v;
-                    }
+                    steamModel = ModelFromLog(text, h.Controllers) ?? steamModel;
                     var hz = Regex.Matches(text, @"Display Frequency: ([\d.]+)");
                     if (hz.Count > 0) h.HzNow = double.Parse(hz[hz.Count - 1].Groups[1].Value, CultureInfo.InvariantCulture);
                     var act = Regex.Matches(text, @"Active HMD set to ([A-Za-z0-9_]+)\.");
@@ -427,6 +495,8 @@ namespace VrOptimizer
             if (!Util.IsAdmin()) return "Нужны права администратора: перезапусти программу и нажми «Да».";
             if (!IsKnownRuntime(path)) return "Это не описание OpenXR — пропущено.";
             var b = Backup.Load();
+            string no = null;
+            if (!b.Ready(t => no = t)) return no;
             b.SetReg(KeyPath, "ActiveRuntime", path, RegistryValueKind.String, "openxr", "OpenXR: прежний способ запуска VR-игр");
             return null;
         }
@@ -467,7 +537,7 @@ namespace VrOptimizer
             return d == "vrlink" || d == "lighthouse";
         }
 
-        static int PickHz(Headset hs, int want)
+        public static int PickHz(Headset hs, int want)
         {
             int[] rates = hs != null && hs.Rates.Length > 0 ? hs.Rates : new[] { 90 };
             if (rates.Contains(want)) return want;
@@ -506,7 +576,7 @@ namespace VrOptimizer
         public static string Current(Dictionary<string, object> all)
         {
             var s = Section(all);
-            if (s == null) return "настройки по умолчанию";
+            if (s == null) return Lang.T("настройки по умолчанию");
             var parts = new List<string>();
             bool manual = Vr.Val(s, "supersampleManualOverride") is bool && (bool)Vr.Val(s, "supersampleManualOverride");
             object sc = Vr.Val(s, "supersampleScale");
@@ -720,7 +790,7 @@ namespace VrOptimizer
             if (!hs.Found) return;
             if (hs.IsMeta)
             {
-                string hz = lvl >= 2 ? "90 Гц" : lvl == 1 ? "80 Гц" : "72 Гц";
+                string hz = SteamVrSettings.PickHz(hs, lvl >= 2 ? 90 : lvl == 1 ? 80 : 72) + " Гц";   // первый Quest умеет только 72 Гц
                 string res = lvl >= 3 ? "1.3–1.5×" : lvl == 2 ? "1.2×" : lvl == 1 ? "1.0×" : "0.8–0.9×";
                 if (hs.Connection.StartsWith("Steam Link"))
                 {

@@ -10,13 +10,13 @@ namespace VrOptimizer
     // показывается встроенная.
     static class ModelFiles
     {
-        public static readonly string[] Keys = { "quest2", "quest3", "questpro", "pico4", "index", "vive", "reverb", "beyond", "tower", "gpu" };
+        public static readonly string[] Keys = { "quest2", "quest3", "questpro", "pico4", "index", "vive", "reverb", "beyond", "tower", "laptop", "gpu" };
 
         public static readonly Dictionary<string, string> Names = new Dictionary<string, string>
         {
             { "quest2", "Meta Quest 2" }, { "quest3", "Meta Quest 3" }, { "questpro", "Meta Quest Pro" }, { "pico4", "Pico 4" },
             { "index", "Valve Index" }, { "vive", "HTC Vive" }, { "reverb", "HP Reverb G2" }, { "beyond", "Bigscreen Beyond" },
-            { "tower", "Системный блок (tower)" }, { "gpu", "Видеокарта (gpu)" }
+            { "tower", "Системный блок (tower)" }, { "laptop", "Ноутбук (laptop)" }, { "gpu", "Видеокарта (gpu)" }
         };
 
         static readonly Dictionary<string, Mesh3D> cache = new Dictionary<string, Mesh3D>();
@@ -31,14 +31,29 @@ namespace VrOptimizer
 
         public static void SetEnabled(string key, bool on) { AppSettings.SetBool("Model_" + key, on); }
 
+        // Файлы из папки программы appDir, которые программа показывает как свои модели (пути от appDir). Остальное в models — чужое
+        public static List<string> FilesOf(string appDir)
+        {
+            var list = new List<string>();
+            string dir = Path.Combine(appDir, "models");
+            foreach (var key in Keys)
+            {
+                if (!File.Exists(Path.Combine(dir, key + ".fbx"))) continue;
+                list.Add(Path.Combine("models", key + ".fbx"));
+                string picture = TexturePath(key, dir);
+                if (picture != null) list.Add(Path.Combine("models", Path.GetFileName(Path.GetDirectoryName(picture)), Path.GetFileName(picture)));
+            }
+            return list;
+        }
+
         // Картинка основного цвета: файл base_color / diffuse / albedo в подпапке, в названии которой есть ключ модели
         // (например, «Quest2 Textures» для quest2)
-        public static string TexturePath(string key)
+        static string TexturePath(string key, string dir)
         {
             try
             {
-                if (!Directory.Exists(Dir)) return null;
-                foreach (var sub in Directory.GetDirectories(Dir))
+                if (!Directory.Exists(dir)) return null;
+                foreach (var sub in Directory.GetDirectories(dir))
                 {
                     if (Path.GetFileName(sub).IndexOf(key, StringComparison.OrdinalIgnoreCase) < 0) continue;
                     foreach (var f in Directory.GetFiles(sub))
@@ -63,7 +78,7 @@ namespace VrOptimizer
             Mesh3D m;
             if (!cache.TryGetValue(key, out m))
             {
-                m = FbxReader.Load(FbxPath(key), Color.FromArgb(230, 230, 232), TexturePath(key));
+                m = FbxReader.Load(FbxPath(key), Color.FromArgb(230, 230, 232), TexturePath(key, Dir));
                 cache[key] = m;
             }
             return m;

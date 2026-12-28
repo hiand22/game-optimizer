@@ -8,7 +8,10 @@ namespace VrOptimizer
     // Что отдают счётчики процессора и диска за один замер
     class PerfSample
     {
-        public double BaseMHz = double.NaN, PerfPct = double.NaN;
+        // Средние по всем ядрам: номинальная частота, производительность в процентах от неё (в турбо больше 100) и частота, как её считает Windows
+        public double BaseMHz = double.NaN, PerfPct = double.NaN, ActualMHz = double.NaN;
+        // Частота сейчас. Готовый счётчик точнее: ядра бывают разные (быстрые и экономные). Нет его — считаем сами
+        public double ClockMHz { get { return ActualMHz > 0 ? ActualMHz : BaseMHz * PerfPct / 100.0; } }
         public double[] Cores = new double[0];
         public double DiskPct = double.NaN, ReadMBs = double.NaN, WriteMBs = double.NaN;
     }
@@ -25,7 +28,7 @@ namespace VrOptimizer
 
         const uint Format = 0x200 | 0x8000;   // PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
         static readonly object sync = new object();
-        static IntPtr query, cFreq, cPerf, cUtil, cDisk, cRead, cWrite;
+        static IntPtr query, cFreq, cPerf, cActual, cUtil, cDisk, cRead, cWrite;
         static bool failed, primed;
 
         static double One(IntPtr counter)
@@ -56,6 +59,8 @@ namespace VrOptimizer
                             failed = true;
                             return null;
                         }
+                        // есть не во всех версиях Windows: без него частоту посчитаем по двум предыдущим
+                        if (PdhAddEnglishCounter(query, @"\Processor Information(_Total)\Actual Frequency", IntPtr.Zero, out cActual) != 0) cActual = IntPtr.Zero;
                     }
                     if (PdhCollectQueryData(query) != 0) return null;
                     if (!primed) { primed = true; return null; }
@@ -63,20 +68,33 @@ namespace VrOptimizer
                     var s = new PerfSample();
                     s.BaseMHz = One(cFreq);
                     s.PerfPct = One(cPerf);
+                    if (cActual != IntPtr.Zero) s.ActualMHz = One(cActual);
                     s.DiskPct = Math.Min(100, One(cDisk));
                     s.ReadMBs = One(cRead) / 1048576.0;
                     s.WriteMBs = One(cWrite) / 1048576.0;
 
-                    // ядра: как в WMI — по имени (0,0 0,1 …), без общего _Total
                     var items = GpuEngines.ReadArray(cUtil);
                     if (items == null) return null;
-                    s.Cores = items.Where(kv => kv.Key != "_Total" && !kv.Key.EndsWith("_Total"))
-                                   .OrderBy(kv => kv.Key, StringComparer.Ordinal)
-                                   .Select(kv => Math.Min(100, kv.Value)).ToArray();
+                    s.Cores = InOrder(items);
                     return s;
                 }
                 catch { failed = true; return null; }
             }
+        }
+
+        // Загрузка ядер по их номерам, без строк «всего». Windows называет ядра «0,0», «0,1»… «0,10»: по алфавиту «0,10» встало бы
+        // раньше «0,2», и «Ядро 3» показывало бы загрузку десятого
+        public static double[] InOrder(IEnumerable<KeyValuePair<string, double>> items)
+        {
+            return items.Where(kv => !kv.Key.EndsWith("_Total")).OrderBy(kv => CoreNumber(kv.Key)).Select(kv => Math.Min(100, kv.Value)).ToArray();
+        }
+
+        // «1,10» — узел 1, ядро 10
+        static int CoreNumber(string name)
+        {
+            int node, core;
+            string[] p = name.Split(',');
+            return p.Length == 2 && int.TryParse(p[0], out node) && int.TryParse(p[1], out core) ? node * 4096 + core : int.MaxValue;
         }
     }
 }

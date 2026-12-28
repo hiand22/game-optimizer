@@ -39,6 +39,9 @@ namespace VrOptimizer
             try { using (var k = Registry.CurrentUser.CreateSubKey(Key)) k.SetValue(name, value ?? ""); } catch { }
         }
 
+        // Удаление программы: стереть все её настройки
+        public static void DeleteAll() { try { Registry.CurrentUser.DeleteSubKeyTree(Key, false); } catch { } }
+
         // Значок у часов: окно закрывается, а программа продолжает работать (профили игр, отчёт после игры)
         public static bool Tray { get { return GetBool("TrayIcon", false); } set { SetBool("TrayIcon", value); } }
         // Окно с отчётом после игры
@@ -186,6 +189,7 @@ namespace VrOptimizer
     {
         NotifyIcon tray;
         bool exiting;        // «Выход» из меню значка или перезапуск — окно действительно закрывается
+        bool restarting;     // именно перезапуск
         bool startHidden;    // запуск вместе с Windows (--tray): сразу у часов, без окна
         bool startupDone;
         ToolStripMenuItem trayAuto, trayLastReport;
@@ -240,9 +244,11 @@ namespace VrOptimizer
             return true;
         }
 
-        void ExitApp()
+        // restart — сразу за этой копией откроется новая: то, что включило «Авто» ноутбука, она подхватит из файла
+        void ExitApp(bool restart = false)
         {
             exiting = true;
+            restarting = restart;
             Close();
         }
 

@@ -4,8 +4,10 @@ using System.Runtime.InteropServices;
 namespace VrOptimizer
 {
     // Диапазон Wi-Fi из Native Wi-Fi API (wlanapi.dll): читаем числа, а не текст netsh, поэтому язык Windows не мешает.
-    // Частоту берём только у той сети, чей BSSID совпал с подключённым. Если что-то не сошлось или API не ответил —
-    // возвращаем null, и Info.WifiBand спрашивает netsh. Смещения полей — по описанию структур в wlanapi.h.
+    // Сначала спрашиваем частоту самой связи. С осени 2024 года Windows 11 отдаёт BSSID и список сетей только с разрешением на
+    // местоположение и сама показывает о нём вопрос, а этот запрос разрешения не требует. Старая Windows его не знает: там частоту
+    // берём у той сети, чей BSSID совпал с подключённым. Не вышло — null, и Info.WifiBand спрашивает netsh.
+    // Смещения полей — по описанию структур в wlanapi.h.
     static class WlanBand
     {
         [DllImport("wlanapi.dll")] static extern uint WlanOpenHandle(uint clientVersion, IntPtr reserved, out uint negotiated, out IntPtr handle);
@@ -26,10 +28,17 @@ namespace VrOptimizer
         const int BssFreq = 92;             // ulChCenterFrequency, кГц
         const int ConnBssid = 560;          // WLAN_CONNECTION_ATTRIBUTES: 8 + имя профиля WCHAR[256] 512 + SSID 36 + тип BSS 4
         const int MaxItems = 512;
+        const int OpRealtimeQuality = 19;   // wlan_intf_opcode_realtime_connection_quality
+        const int QualityLinks = 20;        // WLAN_REALTIME_CONNECTION_QUALITY: число линий (у Wi-Fi 7 их бывает несколько)
+        const int QualityFirst = 24;        // … и первая из них
+        const int LinkSize = 272;           // WLAN_REALTIME_CONNECTION_QUALITY_LINK_INFO: 16 байт полей и WLAN_RATE_SET, 4 + 2 × 126
+        const int LinkFreq = 4;             // ulChannelCenterFrequencyMhz
 
-        // Диапазон подключённой сети («2,4 ГГц», «5 ГГц», «6 ГГц») или null
-        public static string Connected()
+        // Диапазон подключённой сети («2,4 ГГц», «5 ГГц», «6 ГГц») или null.
+        // connected: false — по Wi-Fi ПК не подключён, null — узнать не удалось
+        public static string Connected(out bool? connected)
         {
+            connected = null;
             IntPtr handle = IntPtr.Zero;
             try
             {
@@ -39,13 +48,15 @@ namespace VrOptimizer
                 if (WlanEnumInterfaces(handle, IntPtr.Zero, out interfaces) != 0 || interfaces == IntPtr.Zero) return null;
                 try
                 {
+                    connected = false;
                     int count = Math.Min(Marshal.ReadInt32(interfaces, 0), 64);
                     for (int i = 0; i < count; i++)
                     {
                         IntPtr item = IntPtr.Add(interfaces, ListHeader + i * InterfaceSize);
                         if (Marshal.ReadInt32(item, InterfaceState) != StateConnected) continue;
+                        connected = true;
                         Guid guid = new Guid(ReadBytes(item, 16));
-                        string band = ConnectedBand(handle, ref guid);
+                        string band = RealtimeBand(Query(handle, ref guid, OpRealtimeQuality)) ?? ConnectedBand(handle, ref guid);
                         if (band != null) return band;
                     }
                 }
@@ -56,15 +67,36 @@ namespace VrOptimizer
             return null;
         }
 
-        static string ConnectedBand(IntPtr handle, ref Guid guid)
+        // Ответ адаптера на запрос; null — адаптер не подключён, запрос не знаком или не разрешён
+        static byte[] Query(IntPtr handle, ref Guid guid, int opCode)
         {
             uint size;
             IntPtr data;
             int valueType;
-            if (WlanQueryInterface(handle, ref guid, OpCurrentConnection, IntPtr.Zero, out size, out data, out valueType) != 0 || data == IntPtr.Zero) return null;
-            byte[] bssid;
-            try { bssid = ConnectedBssid(ReadBytes(data, (int)Math.Min(size, 2048u))); }
+            if (WlanQueryInterface(handle, ref guid, opCode, IntPtr.Zero, out size, out data, out valueType) != 0 || data == IntPtr.Zero) return null;
+            try { return ReadBytes(data, (int)Math.Min(size, 8192u)); }
             finally { WlanFreeMemory(data); }
+        }
+
+        // Диапазон из WLAN_REALTIME_CONNECTION_QUALITY. Линий может быть несколько — берём самую высокую частоту: по ней и идёт видео
+        public static string RealtimeBand(byte[] quality)
+        {
+            if (quality == null || quality.Length < QualityFirst) return null;
+            int links = Math.Min(BitConverter.ToInt32(quality, QualityLinks), 16), best = 0;
+            for (int i = 0; i < links; i++)
+            {
+                int at = QualityFirst + i * LinkSize + LinkFreq;
+                if (at + 4 > quality.Length) break;
+                int f = BitConverter.ToInt32(quality, at);
+                if (f > 0 && f < 100000) f *= 1000;   // поле названо «Mhz», а в описании — килогерцы: понимаем и то и другое
+                if (BandFromKhz(f) != null) best = Math.Max(best, f);
+            }
+            return BandFromKhz(best);
+        }
+
+        static string ConnectedBand(IntPtr handle, ref Guid guid)
+        {
+            byte[] bssid = ConnectedBssid(Query(handle, ref guid, OpCurrentConnection));
             if (bssid == null) return null;
 
             IntPtr list;

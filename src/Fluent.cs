@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -25,6 +26,9 @@ namespace VrOptimizer
         public static readonly Color TextDim = ColorTranslator.FromHtml("#9D9D9D");
         public static Color Accent = ColorTranslator.FromHtml("#4CC2FF");
         public static Color AccentHover, AccentPressed;
+        // Акцент для текста, тонких линий и мелких значков. Тёмный акцент Windows (серый, тёмно-синий) на тёмной карточке почти
+        // не виден, поэтому здесь он светлее — ровно настолько, чтобы читался. Кнопки красятся самим Accent
+        public static Color AccentInk = Accent;
         public static Color AccentText = Color.Black;   // текст на акцентной кнопке: тёмный на светлом цвете, белый на тёмном
         public static Color SystemAccent;                // цвет акцента Windows (для «Как в Windows»)
 
@@ -140,6 +144,44 @@ namespace VrOptimizer
             AccentHover = Blend(Accent, Bg, 0.12f);
             AccentPressed = Blend(Accent, Bg, 0.25f);
             AccentText = AccentTextFor(c);
+            AccentInk = InkFor(c, Card, Text);
+        }
+
+        // Цвет окон установки и обновления — как у значка программы. Акцент Windows бывает серым, и главная кнопка с ним выглядит
+        // выключенной. Свой цвет из «Настроек» важнее
+        public static Color BrandAccent
+        {
+            get
+            {
+                Color own;
+                return Style != "windows" || TryParseColor(AppSettings.GetString("Accent"), out own) ? Accent : Glow.Blue;
+            }
+        }
+
+        // Цвет, который читается на фоне back: сам accent или он же, но ближе к цвету текста. Порог 4,5 к 1 — из правил доступности WCAG
+        public static Color InkFor(Color accent, Color back, Color text)
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                Color c = Blend(accent, text, i / 20f);
+                if (Contrast(c, back) >= 4.5) return c;
+            }
+            return text;
+        }
+
+        // Контраст двух цветов по WCAG: от 1 (одинаковые) до 21 (чёрный и белый)
+        public static double Contrast(Color a, Color b)
+        {
+            double x = Luminance(a), y = Luminance(b);
+            return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+        }
+
+        static double Luminance(Color c) { return 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B); }
+
+        static double Linear(byte v)
+        {
+            double s = v / 255.0;
+            return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
         }
 
         public static Color AccentTextFor(Color c)
@@ -191,11 +233,14 @@ namespace VrOptimizer
 
     static class Glyph
     {
+        public const string WiFi = "\uE701", Cable = "\uE88E";
+        // Планка памяти есть только в шрифте значков Windows 11; в Windows 10 — микросхема
+        public static string Memory { get { return Theme.FontIcons.StartsWith("Segoe Fluent", StringComparison.Ordinal) ? "\uEEA0" : "\uE964"; } }
         public const string Laptop = "", Battery = "", Settings = "";
         public const string Chevron = "", Bug = "", Apps = "", Send = "";
-        public const string Home = "", Speed = "", Game = "", Memory = "", Display = "",
+        public const string Home = "", Speed = "", Game = "", Display = "",
                             History = "", Refresh = "", Copy = "", Power = "", Video = "", Shield = "",
-                            View = "", Info = "", Help = "", Download = "",
+                            Window = "\uE73F", View = "", Info = "", Help = "", Download = "",
                             Chart = "", List = "", Chip = "", Restart = "", Network = "";
     }
 
@@ -228,6 +273,9 @@ namespace VrOptimizer
             Invalidate();
         }
 
+        // Самая узкая плитка, на которой название видно целиком (на языке программы)
+        internal int LeastWidth { get { return TextWrap.Measure(Lang.T(Title), Theme.Semibold).Width + Ui.Px(16) * 2 + Ui.Px(52); } }
+
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
@@ -258,7 +306,7 @@ namespace VrOptimizer
         }
     }
 
-    // Сетка плиток (3 в ряд, на узком окне — 2)
+    // Сетка плиток (3 в ряд; на узком окне или с длинными названиями — 2)
     class TileGrid : Control, IMeasured
     {
         public readonly List<HubTile> Tiles = new List<HubTile>();
@@ -274,7 +322,13 @@ namespace VrOptimizer
 
         public void Add(HubTile t) { Tiles.Add(t); Controls.Add(t); }
 
-        int Cols(int width) { return width >= Ui.Px(620) ? 3 : 2; }
+        int Cols(int width)
+        {
+            int least = Tiles.Count == 0 ? 0 : Tiles.Max(t => t.LeastWidth);
+            return width >= Math.Max(Ui.Px(620), least * 3 + Gap * 2) ? 3 : 2;
+        }
+
+        internal int TileWidth(int width) { int c = Cols(width); return (width - (c - 1) * Gap) / c; }
 
         public int HeightFor(int width)
         {
@@ -285,7 +339,7 @@ namespace VrOptimizer
         protected override void OnLayout(LayoutEventArgs e)
         {
             int c = Cols(Width);
-            int w = (Width - (c - 1) * Gap) / c;
+            int w = TileWidth(Width);
             for (int i = 0; i < Tiles.Count; i++)
                 Tiles[i].SetBounds((i % c) * (w + Gap), (i / c) * (TileHeight + Gap), w, TileHeight);
         }
@@ -352,10 +406,20 @@ namespace VrOptimizer
             Font = Theme.Body;
             BackColor = Theme.Card;
             Cursor = Cursors.Hand;
+            FitAgain();
+        }
+
+        public void FitAgain()
+        {
             int w = 0;
             foreach (var s in items) w = Math.Max(w, TextRenderer.MeasureText(Lang.T(s), Font).Width);
-            Size = new Size((w + Ui.Px(26)) * items.Length + Ui.Px(8), Ui.Px(36));
+            Natural = (w + Ui.Px(26)) * items.Length + Ui.Px(8);
+            Tightest = (w + Ui.Px(4)) * items.Length + Ui.Px(8);
+            Size = new Size(Natural, Ui.Px(36));
         }
+
+        public int Natural;    // ширина со свободными полями; в узком окне карточка делает переключатель уже
+        public int Tightest;   // уже нельзя: надписи не поместятся
 
         public int Selected { get { return sel; } set { if (sel != value) { sel = value; Invalidate(); } } }
 
@@ -402,6 +466,39 @@ namespace VrOptimizer
     {
         public const TextFormatFlags Flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
         static readonly Size Inf = new Size(int.MaxValue, int.MaxValue);
+        static readonly Regex Unit = new Regex(@"^(%|°[CF]?|Вт|W|[КМГТ]?Б|[KMGT]?B|[КМГ]?Гц|[KMG]?Hz|м?В|m?V|мс|ms|FPS|мин|хв|[Mm]in|сек|Sek|sec|с|s)[.,;:!?)»”“]*$");
+
+        // Слова строки. Число и его единица («65 Вт», «150 %») — одно слово, чтобы не разорвать их между строками.
+        // Тире и точка-разделитель держатся за слово перед ними: строка с них не начинается
+        static List<string> Words(string line)
+        {
+            var res = new List<string>();
+            foreach (var w in line.Split(' '))
+            {
+                string last = res.Count > 0 ? res[res.Count - 1] : "";
+                if (last.Length > 0 && (w == "—" || w == "·" || (char.IsDigit(last[last.Length - 1]) && Unit.IsMatch(w)))) res[res.Count - 1] = last + " " + w;
+                else res.Add(w);
+            }
+            return res;
+        }
+
+        static bool Fits(string s, Font font, int width)
+        {
+            return TextRenderer.MeasureText(s, font, Inf, Flags | TextFormatFlags.SingleLine).Width <= width;
+        }
+
+        // Где разорвать слово, которое длиннее строки: путь к папке — после «\», имя файла — после «-», «_», «.». Обычное слово не рвём.
+        // from — знаки, которые уже стоят на этой строке; вернёт from, если на ней разорвать негде
+        static int Cut(string s, int from, Font font, int width)
+        {
+            int lo = from, hi = s.Length;
+            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (Fits(s.Substring(0, mid), font, width)) lo = mid; else hi = mid - 1; }
+            foreach (var marks in new[] { "\\/", "-_." })
+                for (int i = lo; i > from; i--) if (marks.IndexOf(s[i - 1]) >= 0) return i;
+            if (from > 0) return from;
+            int next = s.IndexOfAny(new[] { '\\', '/', '-', '_', '.' }, lo);   // не помещается и первый кусок: он займёт строку один
+            return next < 0 ? s.Length : next + 1;
+        }
 
         public static string Wrap(string text, Font font, int width)
         {
@@ -409,15 +506,24 @@ namespace VrOptimizer
             foreach (var para in (text ?? "").Replace("\r", "").Split('\n'))
             {
                 string line = "";
-                foreach (var w in para.Split(' '))
+                foreach (var w in Words(para))
                 {
                     string cand = line.Length == 0 ? w : line + " " + w;
-                    if (line.Length > 0 && TextRenderer.MeasureText(cand, font, Inf, Flags | TextFormatFlags.SingleLine).Width > width)
+                    if (Fits(cand, font, width)) { line = cand; continue; }
+                    if (line.Length > 0)
                     {
-                        lines.Add(line);
-                        line = w;
+                        int at = Fits(w, font, width) ? line.Length + 1 : Cut(cand, line.Length + 1, font, width);
+                        if (at > line.Length + 1) { lines.Add(cand.Substring(0, at)); line = cand.Substring(at); }
+                        else { lines.Add(line); line = w; }
                     }
-                    else line = cand;
+                    else line = w;
+                    while (!Fits(line, font, width))
+                    {
+                        int at = Cut(line, 0, font, width);
+                        if (at >= line.Length) break;
+                        lines.Add(line.Substring(0, at));
+                        line = line.Substring(at);
+                    }
                 }
                 lines.Add(line);
             }
@@ -463,6 +569,8 @@ namespace VrOptimizer
     class RoundButton : Button
     {
         public bool Accent = true;
+        public Color? Under;   // цвет под кнопкой, если она лежит на карточке, а не прямо на окне: им закрашены уголки
+        public Color? Fill;    // свой цвет главной кнопки вместо общего
         bool hover, pressed;
 
         public RoundButton()
@@ -475,10 +583,16 @@ namespace VrOptimizer
             Font = Theme.Body;
         }
 
+        int fitMin = -1;
+
         public void FitWidth(int min)
         {
+            fitMin = min;
             Width = Math.Max(Ui.Px(min), TextRenderer.MeasureText(Lang.T(Text), Font).Width + Ui.Px(40));
         }
+
+        // Ширина под язык, который выбран сейчас (самопроверка смотрит карточки на всех языках)
+        public void FitAgain() { if (fitMin >= 0) FitWidth(fitMin); }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
@@ -490,9 +604,10 @@ namespace VrOptimizer
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            g.Clear(Under ?? (Parent != null ? Parent.BackColor : Theme.Bg));
             Color bg, fg;
             if (!Enabled) { bg = Theme.Control; fg = Theme.TextDim; }
+            else if (Accent && Fill.HasValue) { bg = Theme.Blend(Fill.Value, Theme.Bg, pressed ? 0.25f : hover ? 0.12f : 0); fg = Theme.AccentTextFor(Fill.Value); }
             else if (Accent) { bg = pressed ? Theme.AccentPressed : hover ? Theme.AccentHover : Theme.Accent; fg = Theme.AccentText; }
             else { bg = pressed ? Theme.Card : hover ? Theme.ControlHover : Theme.Control; fg = Theme.Text; }
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
@@ -503,6 +618,9 @@ namespace VrOptimizer
             }
             TextRenderer.DrawText(g, Lang.T(Text), Font, ClientRectangle, fg, bg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            if (!Focused || !ShowFocusCues) return;   // рамка видна, только когда ходят по окну с клавиатуры
+            using (var p = Theme.Round(new RectangleF(2.5f, 2.5f, Width - 5.5f, Height - 5.5f), Ui.Px(3)))
+            using (var pen = new Pen(fg, Ui.Px(1.5))) g.DrawPath(pen, p);
         }
     }
 
@@ -521,6 +639,8 @@ namespace VrOptimizer
     class ToggleSwitch : Control
     {
         bool on, hover;
+        readonly Tween knob = new Tween(0);   // где сейчас кружок: 0 — выключено, 1 — включено
+        System.Windows.Forms.Timer anim;      // работает, только пока кружок едет
         public event EventHandler CheckedChanged;
 
         public bool Checked
@@ -530,10 +650,26 @@ namespace VrOptimizer
             {
                 if (on == value) return;
                 on = value;
+                knob.To(on ? 1 : 0, IsHandleCreated && Visible ? 170 : 0);   // окна ещё нет — сразу на месте
+                if (knob.Running)
+                {
+                    if (anim == null)
+                    {
+                        anim = new System.Windows.Forms.Timer { Interval = 15 };
+                        anim.Tick += delegate { Invalidate(); if (!knob.Running) anim.Stop(); };
+                    }
+                    anim.Start();
+                }
                 Invalidate();
                 if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
             }
         }
+
+        // Для галочки, которая движется так же: насколько она уже включена и наведена ли мышь
+        protected float Part { get { return knob.Value; } }
+        protected bool Hovered { get { return hover && Enabled; } }
+
+        protected override void Dispose(bool disposing) { if (disposing && anim != null) anim.Dispose(); base.Dispose(disposing); }
 
         public ToggleSwitch()
         {
@@ -558,29 +694,78 @@ namespace VrOptimizer
             var tr = new RectangleF(Width - tw - 1.5f, (Height - th) / 2f, tw, th);
             TextRenderer.DrawText(g, Lang.T(on ? "Вкл" : "Выкл"), Font, new Rectangle(0, 0, (int)tr.X - Ui.Px(10), Height),
                 Enabled ? Theme.Text : Theme.TextDim, BackColor, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            float v = knob.Value;   // пока кружок едет, цвета и размер тоже между «выключено» и «включено»
+            Color fillOn = !Enabled ? Theme.TextDim : hover ? Theme.AccentHover : Theme.Accent, fillOff = hover && Enabled ? Theme.ControlHover : Theme.Control;
+            Color edge = Enabled ? Theme.TextSecondary : Theme.TextDim, fill = Theme.Blend(fillOff, fillOn, v);
             using (var p = Theme.Round(tr, th / 2f))
             {
-                if (on)
-                {
-                    using (var b = new SolidBrush(!Enabled ? Theme.TextDim : hover ? Theme.AccentHover : Theme.Accent)) g.FillPath(b, p);
-                }
-                else
-                {
-                    using (var b = new SolidBrush(hover && Enabled ? Theme.ControlHover : Theme.Control)) g.FillPath(b, p);
-                    using (var pen = new Pen(Enabled ? Theme.TextSecondary : Theme.TextDim)) g.DrawPath(pen, p);
-                }
+                using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (v < 1) using (var pen = new Pen(Theme.Blend(edge, fill, v))) g.DrawPath(pen, p);
             }
-            float k = Ui.Px(on ? 14 : 12);
-            float cx = on ? tr.Right - th / 2f : tr.Left + th / 2f;
+            float k = Ui.Px(12) + (Ui.Px(14) - Ui.Px(12)) * v;
+            float cx = tr.Left + th / 2f + (tr.Width - th) * v;
             float cy = tr.Top + th / 2f;
-            using (var b = new SolidBrush(on ? (Enabled ? Theme.AccentText : Color.Black) : (Enabled ? Theme.TextSecondary : Theme.TextDim)))
+            using (var b = new SolidBrush(Theme.Blend(edge, Enabled ? Theme.AccentText : Color.Black, v)))
                 g.FillEllipse(b, cx - k / 2, cy - k / 2, k, k);
+        }
+    }
+
+    // Меню слева. В невысоком окне (ноутбук с масштабом 150 %) пункты стоят плотнее, чтобы низ меню было видно без прокрутки
+    class MenuPanel : FlowLayoutPanel
+    {
+        readonly Dictionary<Control, Padding> margins = new Dictionary<Control, Padding>();   // отступы, с которыми элементы добавили
+        bool fitting;
+        public bool Tight { get; private set; }
+
+        public MenuPanel()
+        {
+            FlowDirection = FlowDirection.TopDown;
+            WrapContents = false;
+            AutoScroll = true;
+        }
+
+        // Windows раскладывает элемент раньше, чем сообщает, что его добавили, поэтому отступ запоминается при первой встрече
+        Padding Own(Control c)
+        {
+            Padding m;
+            if (!margins.TryGetValue(c, out m)) margins[c] = m = c.Margin;
+            return m;
+        }
+
+        protected override void OnControlRemoved(ControlEventArgs e) { margins.Remove(e.Control); base.OnControlRemoved(e); }
+        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) PerformLayout(); }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            if (!fitting)
+            {
+                fitting = true;
+                try { Fit(); } finally { fitting = false; }
+            }
+            base.OnLayout(e);
+        }
+
+        void Fit()
+        {
+            int need = Padding.Vertical;
+            foreach (Control c in Controls) if (c.Visible) need += (c is NavItem ? Ui.Px(NavItem.Tall) : c.Height) + Own(c).Vertical;
+            bool tight = need > ClientSize.Height;
+            if (tight == Tight) return;
+            Tight = tight;
+            foreach (Control c in Controls)
+            {
+                Padding m = Own(c);
+                c.Margin = tight ? new Padding(m.Left, m.Top / 2, m.Right, m.Bottom / 3) : m;
+                if (c is NavItem) c.Height = Ui.Px(tight ? NavItem.Low : NavItem.Tall);
+            }
         }
     }
 
     // Пункт бокового меню
     class NavItem : Control
     {
+        public const int Tall = 40, Low = 35;   // высота обычная и в невысоком окне
+
         public string Icon;
         bool selected, hover;
 
@@ -589,7 +774,7 @@ namespace VrOptimizer
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Icon = icon;
             Text = text;
-            Size = new Size(Ui.Px(248), Ui.Px(40));
+            Size = new Size(Ui.Px(248), Ui.Px(Tall));
             Margin = new Padding(0, 0, 0, Ui.Px(3));
             Cursor = Cursors.Hand;
             Font = Theme.Body;
@@ -617,7 +802,7 @@ namespace VrOptimizer
             if (selected)
             {
                 using (var p = Theme.Round(new RectangleF(Ui.Px(1), Height / 2f - Ui.Px(8), Ui.Px(3), Ui.Px(16)), Ui.Px(2)))
-                using (var b = new SolidBrush(Theme.Accent)) g.FillPath(b, p);
+                using (var b = new SolidBrush(Theme.AccentInk)) g.FillPath(b, p);
             }
             Color fg = Enabled ? Theme.Text : Theme.TextDim;
             TextRenderer.DrawText(g, Icon, Theme.IconsSmall, new Rectangle(Ui.Px(12), 0, Ui.Px(28), Height), fg, bg,
@@ -630,9 +815,35 @@ namespace VrOptimizer
     // Строка-карточка: иконка, название, пояснение и справа переключатель или кнопка
     class SettingRow : Control, IMeasured
     {
-        public string Icon, Title, Description;
+        public string Icon, Title;
         public Control RightControl;
         public Image Picture;   // значок игры вместо значка-символа
+        public int MinHeight;   // пока идёт проверка, карточка не становится ниже — иначе страница под ней прыгает
+        public bool Below;      // кнопки всегда под текстом: у карточки длинное пояснение, рядом с кнопками оно сжалось бы в узкий столбик
+        bool live;              // пояснение меняется на ходу: где стоят кнопки, от его длины не зависит, иначе они прыгали бы
+
+        // Полоска «идёт работа» под текстом. Места не занимает: появилась или пропала — текст и кнопки не сдвигаются
+        Control bottomBar;
+        public Control BottomBar
+        {
+            get { return bottomBar; }
+            set { bottomBar = value; if (value != null) Controls.Add(value); }
+        }
+
+        string description;
+        // Пояснение меняется на ходу (проверка, обновления, игра): строка сама пересчитывает высоту,
+        // иначе длинный текст обрезается и налезает на кнопки
+        public string Description
+        {
+            get { return description; }
+            set
+            {
+                if (description == value) return;
+                description = value;
+                live = true;
+                Refit();
+            }
+        }
 
         public SettingRow(string icon, string title, string description, Control right)
         {
@@ -640,7 +851,7 @@ namespace VrOptimizer
             BackColor = Theme.Card;
             Icon = icon;
             Title = title;
-            Description = description;
+            this.description = description;
             RightControl = right;
             if (right != null) Controls.Add(right);
             if (right is Panel && right.Controls.Count > 0)
@@ -663,6 +874,8 @@ namespace VrOptimizer
         int RightNaturalWidth()
         {
             if (RightControl == null) return 0;
+            var seg = RightControl as Segmented;
+            if (seg != null) return seg.Natural;
             if (rightItems == null) return RightControl.Width;
             int w = 0;
             foreach (var c in rightItems.Where(x => x.Visible)) w += c.Width + Ui.Px(8);   // скрытые кнопки (например полоска проверки) место не занимают
@@ -673,32 +886,77 @@ namespace VrOptimizer
         int WrapRight(int maxWidth, bool apply)
         {
             if (RightControl == null) return 0;
+            var seg = RightControl as Segmented;
+            if (seg != null && apply) seg.Width = Math.Min(seg.Natural, maxWidth);   // длинные названия режимов в узком окне: поля меньше, за край карточки не выходит
             if (rightItems == null) return RightControl.Height;
             int x = 0, y = 0, rowH = 0, w = 0;
+            var line = new List<Control>();
             foreach (var c in rightItems.Where(ch => ch.Visible))
             {
-                if (x > 0 && x + c.Width > maxWidth) { x = 0; y += rowH + Ui.Px(8); rowH = 0; }
-                if (apply) c.Location = new Point(x, y);
+                if (x > 0 && x + c.Width > maxWidth)
+                {
+                    if (apply) CenterLine(line, y, rowH);
+                    line.Clear();
+                    x = 0; y += rowH + Ui.Px(8); rowH = 0;
+                }
+                if (apply) c.Left = x;
+                line.Add(c);
                 x += c.Width + Ui.Px(8);
                 w = Math.Max(w, x - Ui.Px(8));
                 rowH = Math.Max(rowH, c.Height);
             }
-            if (apply) RightControl.Size = new Size(Math.Min(w, maxWidth), y + rowH);
+            if (apply)
+            {
+                CenterLine(line, y, rowH);
+                RightControl.Size = new Size(Math.Min(w, maxWidth), y + rowH);
+            }
             return y + rowH;
+        }
+
+        // Список, переключатель и кнопка разной высоты стоят по одной линии, а не по верхнему краю
+        static void CenterLine(List<Control> line, int y, int rowH)
+        {
+            foreach (var c in line) c.Top = y + (rowH - c.Height) / 2;
         }
 
         // Узкое окно: если справа не остаётся места под текст нормальной ширины, кнопки уходят под текст,
         // и при нехватке ширины переносятся на несколько рядов. Раньше текст сжимался в узкий столбик,
         // а кнопки налезали на него и вылезали за левый край карточки.
-        bool Stacked(int width)
+        // То же, если столбик нормальной ширины, но текст в нём растягивается вниз, а во всю карточку он был бы заметно короче.
+        internal bool Stacked(int width)
         {
-            return RightControl != null && width - TextLeft - RightNaturalWidth() - Ui.Px(40) < Ui.Px(260);
+            if (RightControl == null) return false;
+            return Below || SideWidth(width) < Ui.Px(260) || (!live && Squeezed(width));
         }
 
-        int TextWidth(int width)
+        // Ширина текста рядом с кнопками и во всю карточку
+        int SideWidth(int width) { return width - TextLeft - RightNaturalWidth() - Ui.Px(40); }
+        int FullWidth(int width) { return width - TextLeft - Ui.Px(20); }
+
+        // Рядом с кнопками тексту тесно: от четырёх строк, а во всю ширину было бы хотя бы на две меньше
+        internal bool Squeezed(int width)
         {
-            int reserved = RightControl == null || Stacked(width) ? Ui.Px(20) : RightNaturalWidth() + Ui.Px(40);
-            return Math.Max(Ui.Px(120), width - TextLeft - reserved);
+            if (RightControl == null || string.IsNullOrEmpty(description)) return false;
+            string key = width + "|" + RightNaturalWidth() + "|" + Lang.Code + "|" + description;
+            if (key != squeezedKey)
+            {
+                int side = SideWidth(width), full = FullWidth(width);
+                // переключатель и короткую кнопку не трогаем: места они почти не отнимают, а под текстом выглядели бы потерянными
+                int lines = side * 10 < full * 7 ? Lines(side) : 0;
+                squeezed = lines > 3 && Lines(full) <= lines - 2;
+                squeezedKey = key;
+            }
+            return squeezed;
+        }
+
+        string squeezedKey;   // раскладку спрашивают по нескольку раз за одну отрисовку, а перенос слов — работа небыстрая
+        bool squeezed;
+
+        int Lines(int width) { return TextWrap.Wrap(Lang.T(description), Theme.Small, Math.Max(Ui.Px(120), width)).Split('\n').Length; }
+
+        internal int TextWidth(int width)
+        {
+            return Math.Max(Ui.Px(120), RightControl == null || Stacked(width) ? FullWidth(width) : SideWidth(width));
         }
 
         public int HeightFor(int width)
@@ -713,12 +971,38 @@ namespace VrOptimizer
                 if (Stacked(width)) h = Ui.Px(14) + text + Ui.Px(12) + WrapRight(width - TextLeft - Ui.Px(16), false) + Ui.Px(14);
                 else h = Math.Max(h, WrapRight(int.MaxValue, false) + Ui.Px(24));
             }
-            return Math.Max(h, Ui.Px(68));
+            return Math.Max(Math.Max(h, Ui.Px(68)), MinHeight);
+        }
+
+        // Пересчитать высоту строки и раскладку кнопок после смены текста или кнопок. Высоту строке задаёт страница,
+        // поэтому, если нужна другая, страница раскладывает карточки заново.
+        public void Refit()
+        {
+            var page = Parent as StackPanel;
+            if (page != null && Width > 0 && HeightFor(Width) != Height) page.Relayout();
+            PerformLayout();
+            Invalidate();
+        }
+
+        // Текст в одну строку пояснения: не влезает по ширине — обрезан с «…». Для текста, который часто меняется
+        public string OneLine(string text)
+        {
+            text = (text ?? "").Replace("\r", " ").Replace("\n", " ");
+            int room = TextWidth(Width);
+            if (TextWrap.Measure(text, Theme.Small).Width <= room) return text;
+            int lo = 0, hi = text.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                if (TextWrap.Measure(text.Substring(0, mid).TrimEnd() + "…", Theme.Small).Width <= room) lo = mid; else hi = mid - 1;
+            }
+            return text.Substring(0, lo).TrimEnd() + "…";
         }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
+            if (bottomBar != null) bottomBar.SetBounds(TextLeft, Height - Ui.Px(9), Math.Max(0, Width - TextLeft - Ui.Px(16)), Ui.Px(3));
             if (RightControl == null) return;
             if (Stacked(Width))
             {
@@ -745,17 +1029,26 @@ namespace VrOptimizer
             else if (Icon != null)
                 TextRenderer.DrawText(g, Icon, Theme.Icons, new Rectangle(Ui.Px(14), 0, Ui.Px(32), Height), Theme.Text, Theme.Card,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            string title, desc;
+            Rectangle titleAt, descAt;
+            PlaceText(out title, out titleAt, out desc, out descAt);
+            TextWrap.Draw(g, title, Theme.Body, titleAt, Theme.Text, Theme.Card);
+            if (desc.Length > 0) TextWrap.Draw(g, desc, Theme.Small, descAt, Theme.TextDim, Theme.Card);
+        }
+
+        // Готовые строки и место для них: по нему рисуем, и его же проверяет самопроверка
+        internal void PlaceText(out string title, out Rectangle titleAt, out string desc, out Rectangle descAt)
+        {
             int tw = TextWidth(Width);
-            string title = TextWrap.Wrap(Lang.T(Title), Theme.Body, tw);
-            string desc = string.IsNullOrEmpty(Description) ? "" : TextWrap.Wrap(Lang.T(Description), Theme.Small, tw);
+            title = TextWrap.Wrap(Lang.T(Title), Theme.Body, tw);
+            desc = string.IsNullOrEmpty(Description) ? "" : TextWrap.Wrap(Lang.T(Description), Theme.Small, tw);
             int th = TextWrap.Measure(title, Theme.Body).Height;
             int dh = desc.Length == 0 ? 0 : TextWrap.Measure(desc, Theme.Small).Height;
             int total = th + (dh > 0 ? Ui.Px(3) + dh : 0);
             // в обычном режиме текст по центру высоты; с кнопками под ним — прижат к верху
             int y = Stacked(Width) ? Ui.Px(14) : (Height - total) / 2;
-            TextWrap.Draw(g, title, Theme.Body, new Rectangle(TextLeft, y, tw + Ui.Px(4), th), Theme.Text, Theme.Card);
-            if (dh > 0)
-                TextWrap.Draw(g, desc, Theme.Small, new Rectangle(TextLeft, y + th + Ui.Px(3), tw + Ui.Px(4), dh), Theme.TextDim, Theme.Card);
+            titleAt = new Rectangle(TextLeft, y, tw + Ui.Px(4), th);
+            descAt = new Rectangle(TextLeft, y + th + Ui.Px(3), tw + Ui.Px(4), dh);
         }
     }
 
@@ -782,6 +1075,11 @@ namespace VrOptimizer
             }
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetKeyState(int key);
+
+        // Страницу к выбранной карточке двигает только клавиша Tab. По щелчку мышью и при возврате в окно она остаётся, где её оставили
+        protected override Point ScrollToControl(Control c) { return GetKeyState((int)Keys.Tab) < 0 ? base.ScrollToControl(c) : DisplayRectangle.Location; }
+
         static int ChildHeight(Control c, int width)
         {
             var m = c as IMeasured;
@@ -801,6 +1099,13 @@ namespace VrOptimizer
             return (n > 0 ? y - Gap : y) + Padding.Bottom;
         }
 
+        // Карточка стала выше или ниже: сначала окно пересчитывает место и прокрутку, потом карточки встают по местам
+        public void Relayout()
+        {
+            if (Parent != null) Parent.PerformLayout();
+            PerformLayout();
+        }
+
         // Сдвиг всей страницы по вертикали: при переходе между разделами страница плавно встаёт на место (см. PlaySlideIn)
         public int SlideOffset;
         System.Windows.Forms.Timer slideTimer;
@@ -808,6 +1113,7 @@ namespace VrOptimizer
         public void PlaySlideIn(int fromPx, int ms)
         {
             StopSlide();
+            if (!Motion.On) { PerformLayout(); return; }   // в Windows выключены «Эффекты анимации» — сразу на месте
             SlideOffset = fromPx;
             PerformLayout();
             int started = Environment.TickCount;
@@ -861,6 +1167,7 @@ namespace VrOptimizer
             if (c == null || c.IsDisposed) return;
             Run old;
             if (runs.TryGetValue(c, out old)) Finish(c, old);   // прерываем предыдущую анимацию этого контрола
+            if (!Motion.On) return;
             var run = new Run { Base = c.Top };
             int started = Environment.TickCount;
             run.Last = run.Base + fromPx;

@@ -7,15 +7,15 @@ namespace VrOptimizer
 {
     class GpuOcInfo
     {
-        public bool Ok;
+        public bool Ok, NoCard;   // NoCard — видеокарты NVIDIA в компьютере нет
         public string Error;
         public double CoreMHz, CoreMinMHz, CoreMaxMHz, MemMHz, MemMinMHz, MemMaxMHz;
         public bool HasCore, HasMem;
     }
 
     // Разгон видеокарты: смещение частот ядра и памяти в режиме P0 — так же, как это делают MSI Afterburner и NVIDIA Inspector
-    // (функции драйвера NvAPI_GPU_GetPstates20 / NvAPI_GPU_SetPstates20). Напряжение не меняется, границы задаёт сам драйвер,
-    // после перезагрузки компьютера частоты снова заводские.
+    // (функции драйвера NvAPI_GPU_GetPstates20 / NvAPI_GPU_SetPstates20). Напряжение не меняется, границы задаёт сам драйвер.
+    // При перезагрузке драйвер ставит заводские частоты; снова включает разгон программа при запуске (Tuning.RestoreOc).
     static class Overclock
     {
         [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
@@ -36,13 +36,40 @@ namespace VrOptimizer
             }
         }
 
-        // Поставить смещение частот (МГц, как в MSI Afterburner). Значения ограничиваются пределами драйвера.
-        public static string SetOffsets(double coreMHz, double memMHz)
+        // Поставить смещение частот (МГц, как в MSI Afterburner). Больше своего предела драйвер не даёт, поэтому в core и mem
+        // возвращается то, что стоит на самом деле. Ответ: null — получилось, иначе причина
+        public static string SetOffsets(ref double core, ref double mem)
         {
-            var r = Read();
-            if (!r.Ok) return r.Error;
-            if (r.HasCore) coreMHz = Math.Max(r.CoreMinMHz, Math.Min(r.CoreMaxMHz, coreMHz));
-            if (r.HasMem) memMHz = Math.Max(r.MemMinMHz, Math.Min(r.MemMaxMHz, memMHz));
+            var card = Tuning.Device;
+            var was = card.ReadOc();
+            if (!was.Ok) return was.Error;
+            double c = was.HasCore ? Math.Max(was.CoreMinMHz, Math.Min(was.CoreMaxMHz, core)) : 0;
+            double m = was.HasMem ? Math.Max(was.MemMinMHz, Math.Min(was.MemMaxMHz, mem)) : 0;
+            string err = was.HasCore ? card.WriteOc(false, c) : null;
+            if (err != null) return err;
+            if (was.HasMem) err = card.WriteOc(true, m);
+            if (err != null)
+            {
+                if (was.HasCore) card.WriteOc(false, was.CoreMHz);   // память не поддалась: половина разгона не нужна, ядро — как было
+                return err;
+            }
+            var now = card.ReadOc();
+            if (now.Ok)
+            {
+                bool asked = Math.Abs(core) > 1 || Math.Abs(mem) > 1;
+                if (asked && Math.Abs(now.CoreMHz) < 1 && Math.Abs(now.MemMHz) < 1) return "драйвер не принял значения";
+                // чуть-чуть драйвер округляет сам; большая разница — частоты тут же поменял кто-то другой (например, MSI Afterburner)
+                if (Math.Abs(now.CoreMHz - c) > (asked ? 15 : 1) || Math.Abs(now.MemMHz - m) > (asked ? 50 : 1))
+                    return string.Format("драйвер поставил другие значения (ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц)", now.CoreMHz, now.MemMHz);
+                c = now.CoreMHz; m = now.MemMHz;
+            }
+            core = c; mem = m;
+            return null;
+        }
+
+        // Одна частота — ядро или память — в самом драйвере
+        public static string Write(bool memory, double mhz)
+        {
             IntPtr handles = IntPtr.Zero, buf = IntPtr.Zero;
             try
             {
@@ -53,22 +80,17 @@ namespace VrOptimizer
                 if (st != 0 || count < 1) return "видеокарта не найдена";
                 IntPtr gpu = Marshal.ReadIntPtr(handles, 0);
                 buf = Marshal.AllocHGlobal(InfoSize);
-                var set = Fn<FnGetPstates>(0x0F4DAE6B);                                    // NvAPI_GPU_SetPstates20
-                foreach (var c in new[] { new[] { ClockGraphics, (int)Math.Round(coreMHz * 1000) }, new[] { ClockMemory, (int)Math.Round(memMHz * 1000) } })
-                {
-                    if ((c[0] == ClockGraphics && !r.HasCore) || (c[0] == ClockMemory && !r.HasMem)) continue;
-                    Marshal.Copy(new byte[InfoSize], 0, buf, InfoSize);
-                    Marshal.WriteInt32(buf, 0, unchecked((int)InfoVer));
-                    Marshal.WriteInt32(buf, OffNumPstates, 1);
-                    Marshal.WriteInt32(buf, OffNumClocks, 1);
-                    Marshal.WriteInt32(buf, OffPstates, 0);                                  // P0
-                    int cb = OffPstates + OffClocks;
-                    Marshal.WriteInt32(buf, cb, c[0]);                                       // частота: ядро или память
-                    Marshal.WriteInt32(buf, cb + 4, 0);                                      // тип «одно значение»
-                    Marshal.WriteInt32(buf, cb + 12, c[1]);                                  // смещение, кГц
-                    st = set(gpu, buf);
-                    if (st != 0) return NvErr(st);
-                }
+                Marshal.Copy(new byte[InfoSize], 0, buf, InfoSize);
+                Marshal.WriteInt32(buf, 0, unchecked((int)InfoVer));
+                Marshal.WriteInt32(buf, OffNumPstates, 1);
+                Marshal.WriteInt32(buf, OffNumClocks, 1);
+                Marshal.WriteInt32(buf, OffPstates, 0);                                  // P0
+                int cb = OffPstates + OffClocks;
+                Marshal.WriteInt32(buf, cb, memory ? ClockMemory : ClockGraphics);
+                Marshal.WriteInt32(buf, cb + 4, 0);                                      // тип «одно значение»
+                Marshal.WriteInt32(buf, cb + 12, (int)Math.Round(mhz * 1000));           // смещение, кГц
+                st = Fn<FnGetPstates>(0x0F4DAE6B)(gpu, buf);                             // NvAPI_GPU_SetPstates20
+                return st == 0 ? null : NvErr(st);
             }
             catch (Exception ex) { return ex.Message; }
             finally
@@ -76,10 +98,6 @@ namespace VrOptimizer
                 if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
                 if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
             }
-            var after = Read();
-            if (after.Ok && (Math.Abs(after.CoreMHz - coreMHz) > 1 || Math.Abs(after.MemMHz - memMHz) > 1))
-                return string.Format("драйвер поставил другие значения (ядро {0:+0;-0;0}, память {1:+0;-0;0} МГц)", after.CoreMHz, after.MemMHz);
-            return null;
         }
 
         // NV_GPU_PERF_PSTATES20_INFO_V2 (nvapi.h): 20 байт заголовка + 16 P-state по 456 байт + блок ov (100 байт)
@@ -100,7 +118,7 @@ namespace VrOptimizer
         public static GpuOcInfo Read()
         {
             var r = new GpuOcInfo();
-            if (!NvDrsSession.Available) { r.Error = "видеокарта NVIDIA не найдена"; return r; }
+            if (!NvDrsSession.Available || GpuVendor.IsAmd) { r.NoCard = true; r.Error = "видеокарта NVIDIA не найдена"; return r; }
             IntPtr handles = IntPtr.Zero, buf = IntPtr.Zero;
             try
             {
@@ -161,9 +179,10 @@ namespace VrOptimizer
             if (r.HasCore) Log.Info("Ядро: " + Signed(r.CoreMHz) + (r.CoreMaxMHz > r.CoreMinMHz ? string.Format("   (драйвер допускает от {0} до {1})", Signed(r.CoreMinMHz), Signed(r.CoreMaxMHz)) : ""));
             if (r.HasMem) Log.Info("Память: " + Signed(r.MemMHz) + (r.MemMaxMHz > r.MemMinMHz ? string.Format("   (драйвер допускает от {0} до {1})", Signed(r.MemMinMHz), Signed(r.MemMaxMHz)) : ""));
             if (Math.Abs(r.CoreMHz) < 1 && Math.Abs(r.MemMHz) < 1) Log.Ok("Видеокарта работает на заводских частотах — разгона нет.");
-            else Log.Ok("Видеокарта разогнана. Если игры вылетают или зависают — нажми «Сбросить к заводским» (или перезагрузи компьютер).");
+            else if (Laptop.IsLaptop) Log.Ok("Видеокарта разогнана другой программой. Если игры вылетают или зависают — сбрось разгон в ней.");
+            else Log.Ok("Видеокарта разогнана. Если игры вылетают или зависают — нажми «Сбросить к заводским».");
             // Afterburner предупреждаем только тогда, когда видно, что он перебивает наш разгон (а не потому, что он просто запущен)
-            if (Tuning.AfterburnerRunning && (Tuning.OcCore != 0 || Tuning.OcMem != 0) && (Math.Abs(r.CoreMHz - Tuning.OcCore) > 1 || Math.Abs(r.MemMHz - Tuning.OcMem) > 1))
+            if (Tuning.AfterburnerRunning && Tuning.Overridden(r))
                 Log.Warn("Похоже, MSI Afterburner перебивает разгон: сохранённые частоты не совпадают с текущими. Закрой его.");
             ShowHeadroom(r);
         }
@@ -171,6 +190,7 @@ namespace VrOptimizer
         // Сколько ещё можно разогнать: пределы драйвера, мощность, температура и данные обзоров
         static void ShowHeadroom(GpuOcInfo r)
         {
+            bool laptop = Laptop.IsLaptop;   // ноутбук программа не разгоняет: про кнопки разгона и чужой опыт ему не пишем
             Log.Head("Сколько можно разогнать");
             var g = NvSmi.QueryOnce();
             if (r.HasCore && r.CoreMaxMHz > 0)
@@ -178,7 +198,7 @@ namespace VrOptimizer
             if (g.Ok)
             {
                 if (!double.IsNaN(g.MaxCoreMHz)) Log.Info(string.Format("Максимальная частота сейчас: ядро {0:0} МГц, память {1:0} МГц.", g.MaxCoreMHz, g.MaxMemMHz));
-                if (!double.IsNaN(g.PowerMaxW) && !double.IsNaN(g.PowerDefaultW))
+                if (!laptop && !double.IsNaN(g.PowerMaxW) && !double.IsNaN(g.PowerDefaultW))
                 {
                     if (g.PowerMaxW > g.PowerDefaultW + 1)
                         Log.Ok(string.Format("Лимит мощности можно поднять: с {0:0} до {1:0} Вт — это даёт запас для разгона.", g.PowerDefaultW, g.PowerMaxW));
@@ -188,6 +208,7 @@ namespace VrOptimizer
                 if (!double.IsNaN(g.TempHeadroom))
                     Log.Info(string.Format("Запас по температуре: {0:0} °C до того, как карта начнёт сбрасывать частоты (сейчас {1:0} °C).", g.TempHeadroom, g.Temp));
             }
+            if (laptop) return;
 
             var p = OcPresets.For(g.Ok ? g.Name : Nvml.Name);
             Log.Tip(p.Family + ": ориентир, который часто называют владельцы такой карты (без гарантий): " + p.Typical + ".");
@@ -201,7 +222,8 @@ namespace VrOptimizer
             "Как программа разгоняет и почему это безопасно\n\n" +
             "• Поднимается только частота ядра и памяти — так же, как в MSI Afterburner. Напряжение не меняется.\n" +
             "• Границы задаёт сам драйвер NVIDIA. Мощность не выше максимума, который он допускает: режим «Турбо» ставит этот максимум, он может быть выше заводского. Перегреться карте не даст её собственная защита.\n" +
-            "• Худшее, что может случиться при слишком сильном разгоне, — вылет игры, мерцание или полосы на экране. Это лечится кнопкой «Сбросить к заводским» или перезагрузкой: после неё частоты снова заводские.\n" +
+            "• Худшее, что может случиться при слишком сильном разгоне, — вылет игры, мерцание или полосы на экране. Это лечится кнопкой «Сбросить к заводским».\n" +
+            "• При перезагрузке драйвер сбрасывает разгон, а программа, запущенная с правами администратора, включает его снова. Если после разгона был синий экран, аварийное выключение или перезапуск драйвера, она его не вернёт.\n" +
             "• Проверка: 10–15 минут в тяжёлой игре (или 3DMark). Всё ровно — оставляй; вылетело — сделай шаг меньше.";
     }
 }

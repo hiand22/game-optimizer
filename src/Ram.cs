@@ -13,18 +13,25 @@ namespace VrOptimizer
         class Module { public string Maker, Part, Slot; public double GB; public long Speed, Configured, Rated; public int Type; }
 
         // Заявленная частота по маркировке модуля (Corsair …5600C36, G.Skill F5-6000J…, Kingston KF560C…)
-        static long RatedFromPart(string part)
+        public static long RatedFromPart(string part)
         {
             part = (part ?? "").Trim().ToUpperInvariant();
             var m = Regex.Match(part, @"^KF[45]?(\d{2})C");
             if (m.Success) return long.Parse(m.Groups[1].Value) * 100;
+            // Номер модели из четырёх цифр — не частота: Kingston 99U5700-…, Crucial CT8G4DFS8266 (это 2666), Ramaxel RMSA3300…-2666
+            if (Regex.IsMatch(part, @"^(99[UP]|CT\d)")) return 0;
+            part = Regex.Replace(part, @"^RM[A-Z]{1,2}\d{4}", "");
             foreach (Match x in Regex.Matches(part, @"(?<!\d)(\d{4})(?!\d)"))
             {
-                long v = long.Parse(x.Groups[1].Value);
-                if (v >= 2133 && v <= 10000) return v;
+                // Частоты памяти кончаются на 00, 33, 66 или 67. Остальное — номер микросхемы, как в Samsung M378A5244CB0
+                long v = long.Parse(x.Groups[1].Value), end = v % 100;
+                if (v >= 2133 && v <= 10000 && (end == 0 || end == 33 || end == 66 || end == 67)) return v;
             }
             return 0;
         }
+
+        // Что обещают все планки вместе: разные работают на частоте самой медленной
+        public static long RatedTogether(IEnumerable<long> rated) { return rated.Where(v => v > 0).DefaultIfEmpty(0).Min(); }
 
         // Тип памяти по SMBIOS: обычные планки и распаянная ноутбучная LPDDR
         public static string TypeName(int t)
@@ -76,7 +83,7 @@ namespace VrOptimizer
                     m.Slot, m.GB, TypeName(m.Type), m.Maker, m.Part, m.Configured,
                     m.Rated > 0 ? " (заявлено до " + m.Rated + " МГц)" : ""));
 
-            long rated = mods.Max(x => x.Rated);
+            long rated = RatedTogether(mods.Select(x => x.Rated));
             long cur = Effective(mods.Min(x => x.Configured), rated);
             bool lp = mods.Any(x => IsLp(x.Type)), laptop = Laptop.IsLaptop;
             if (lp) Log.Info("Память распаяна на плате (LPDDR) — её не добавить и не заменить, а частоту задаёт производитель ноутбука.");

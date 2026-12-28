@@ -167,7 +167,7 @@ namespace VrOptimizer
             textBtn.Picked += delegate(Color c) { if (noSideEffects) return; AppSettings.SetString("TextColor", ColorTranslator.ToHtml(c)); AskRestartForLook(); };
 
             // Прозрачность ползунком: от 70 % до 100 %, меняется сразу
-            glassSlider = new FluentSlider { Width = Ui.Px(200) };
+            glassSlider = new FluentSlider { Width = Ui.Px(200), BackColor = Theme.Card };
             glassSlider.Setup(70, 100, 1, Theme.GlassPct);
             glassLabel = new Label { Text = Theme.GlassPct + " %", Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = true };
             glassSlider.ValueChanged += delegate
@@ -181,7 +181,7 @@ namespace VrOptimizer
             };
 
             // Скругление углов: 0 — прямые, 100 — как сейчас; меняется сразу
-            cornerSlider = new FluentSlider { Width = Ui.Px(200) };
+            cornerSlider = new FluentSlider { Width = Ui.Px(200), BackColor = Theme.Card };
             cornerSlider.Setup(0, 100, 5, Theme.CornerPct);
             cornerLabel = new Label { Text = Theme.CornerPct + " %", Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = true };
             cornerSlider.ValueChanged += delegate
@@ -206,7 +206,7 @@ namespace VrOptimizer
 
             return new Control[] {
                 new SettingRow(Glyph.View, "Стиль оформления",
-                    "«Windows 11» — как «Параметры» Windows. «Linux» — как окно Linux-версии: светлее карточки, круглее углы, оранжевые кнопки. Рамка окна остаётся от Windows. После выбора программа перезапустится.", styleSeg),
+                    "«Windows 11» — как «Параметры» Windows. «Linux» — как окно Linux-версии: светлее карточки, круглее углы, оранжевые кнопки. Рамка окна остаётся от Windows. После выбора программа перезапустится.", styleSeg) { Below = true },
                 new SettingRow(Glyph.View, "Палитра",
                     "Готовые тёмные фоны: «Графит», «Ночь», «Океан». «Стандарт» — как было. После выбора программа спросит, перезапустить ли её, чтобы всё перекрасилось.", paletteSeg),
                 new SettingRow(Glyph.Settings, "Фон окна",
@@ -259,7 +259,7 @@ namespace VrOptimizer
                 using (var me = Process.GetCurrentProcess()) pid = me.Id;
                 Process.Start(new ProcessStartInfo(Application.ExecutablePath, (Util.IsAdmin() ? "--elevated " : "") + "--wait-pid " + pid)
                     { UseShellExecute = true, WorkingDirectory = Updater.Dir });
-                ExitApp();
+                ExitApp(true);
             }
             catch (Exception ex) { ErrorLog.Write(why, ex); ShowMsg("Не получилось перезапустить: " + ex.Message); }
         }

@@ -7,7 +7,8 @@
 # (в папке пользователя — нет: туда файл может подложить любая программа).
 # update-repo.txt — репозиторий GitHub для обновлений через интернет (например: имя/game-optimizer), можно оставить пустым.
 # -OutDir — куда положить программу (по умолчанию — в папку программы; publish.ps1 собирает в dist).
-param([string]$OutDir)
+# -RequireAll — нет какой-то вшиваемой части — не собирать (так собирает publish.ps1: неполный выпуск не выйдет).
+param([string]$OutDir, [switch]$RequireAll)
 $ErrorActionPreference = 'Stop'
 $src  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $src
@@ -34,11 +35,12 @@ $stamp    = Get-Date -Format 'yyyyMMddHHmmss'
 $parts    = @($version.Split('.'))
 while ($parts.Count -lt 4) { $parts += '0' }
 $numeric  = ($parts[0..3]) -join '.'
+$company  = 'zibrik'   # компания в свойствах файлов и «Издатель» в «Установленных приложениях». Адрес на GitHub (update-repo.txt) от неё не зависит
 
 $info = @"
 [assembly: System.Reflection.AssemblyTitle("Игровой оптимизатор")]
 [assembly: System.Reflection.AssemblyProduct("Игровой оптимизатор")]
-[assembly: System.Reflection.AssemblyCompany("hiand22")]
+[assembly: System.Reflection.AssemblyCompany("$company")]
 [assembly: System.Reflection.AssemblyVersion("$numeric")]
 [assembly: System.Reflection.AssemblyFileVersion("$numeric")]
 [assembly: System.Reflection.AssemblyInformationalVersion("$version+$stamp")]
@@ -49,6 +51,7 @@ namespace VrOptimizer
     {
         public const string Version = "$version";
         public const string Stamp = "$stamp";
+        public const string Company = "$company";
         public const string UpdateRepo = "$repo";
         public const string UpdateKey = "$updKey";
         public const string WhatsNew = @"$($whatsNew.Replace('"', '""'))";
@@ -95,9 +98,23 @@ $common = @(
     ('/win32icon:' + $icon), ('/resource:' + $icon + ',GameOptimizer.ico'),
     ('/win32manifest:' + (Join-Path $src 'app.manifest')),
     '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
-    '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Web.Extensions.dll', '/r:System.IO.Compression.dll',
-    ('/resource:' + (Join-Path $src 'pawnio\IntelMSR.bin') + ',IntelMSR.bin')   # модуль PawnIO для температуры процессора Intel
+    '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Web.Extensions.dll', '/r:System.IO.Compression.dll'
 )
+
+# Модули PawnIO (температура процессора: Intel и AMD Ryzen) и их лицензия LGPL. Нет папки src\pawnio, как в копии с GitHub, —
+# программа соберётся без этой температуры
+$pawnDir = Join-Path $src 'pawnio'
+$pawnFiles = @(
+    @{ File = 'IntelMSR.bin'; Name = 'IntelMSR.bin' },
+    @{ File = 'AMDFamily17.bin'; Name = 'AMDFamily17.bin' },
+    @{ File = 'COPYING-PawnIO-Modules.txt'; Name = 'PawnIO-COPYING.txt' }
+)
+$pawnMissing = @($pawnFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $pawnDir $_.File)) })
+if ($pawnMissing.Count -eq 0) {
+    foreach ($pf in $pawnFiles) { $common += ('/resource:' + (Join-Path $pawnDir $pf.File) + ',' + $pf.Name) }
+}
+elseif ($RequireAll) { throw "Нет файла модуля PawnIO: src\pawnio\$($pawnMissing[0].File)" }
+else { "Внимание: нет src\pawnio\$($pawnMissing[0].File) — собираю без температуры процессора. Модули: github.com/namazso/PawnIO.Modules, версия 0.2.12." }
 
 # PresentMon (счётчик FPS) вшивается только в саму программу: установщик несёт её внутри себя, второй копии не нужно
 $presentDir = Join-Path $src 'presentmon'

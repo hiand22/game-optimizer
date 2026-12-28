@@ -89,6 +89,7 @@ namespace VrOptimizer
         {
             Log.Head(Title);
             var b = Backup.Load();
+            if (!b.Ready(Log.Warn)) return;
             int changed = 0;
             foreach (var p in new[] { new { Get = SPI_GETSTICKYKEYS, Set = SPI_SETSTICKYKEYS, Key = StickyKey },
                                       new { Get = SPI_GETFILTERKEYS, Set = SPI_SETFILTERKEYS, Key = FilterKey },
@@ -145,6 +146,19 @@ namespace VrOptimizer
     // «Готов к игре?»: быстрая проверка за пару секунд. Ничего не меняет.
     static class GameReady
     {
+        // Мало места на диске. Доля от размера важна только на небольших дисках: у диска на 4 ТБ 7 % — это 280 ГБ, их хватит любой игре
+        public static bool LowSpace(double freeGb, double totalGb) { return freeGb < 15 || (freeGb < 50 && totalGb > 0 && freeGb * 100 / totalGb < 7); }
+
+        // Советуем только то, чего сейчас правда нет. byGames — питание на время игры и так поднимет профиль игры
+        internal static void Advice(BoostState s, bool byGames)
+        {
+            bool power = s.Plan != null && !s.PowerMax && !byGames;
+            if (power && !s.GameMode) Log.Tip("Включи «Ускорение»: питание на максимум и игровой режим Windows.");
+            else if (power) Log.Tip("Включи «Ускорение»: питание на максимум.");
+            else if (!s.GameMode) Log.Tip("Включи «Ускорение»: игровой режим Windows.");
+            if (s.Background) Log.Tip("Windows записывает игры в фоне. Не нужно — выключи запись Xbox Game Bar в «Ускорении».");
+        }
+
         public static void Run(IEnumerable<GameInfo> games)
         {
             Log.Reset();
@@ -203,8 +217,7 @@ namespace VrOptimizer
                     try { if (!string.IsNullOrEmpty(gi.Dir)) gameRoots.Add(Path.GetPathRoot(gi.Dir).TrimEnd('\\')); } catch { }
                 foreach (var d in PcLive.Drives().Where(d => d.System || gameRoots.Contains(d.Name)))
                 {
-                    double freeGb = d.Free / 1073741824.0;
-                    if (freeGb < 15 || d.Free * 100.0 / d.Total < 7)
+                    if (LowSpace(d.Free / 1073741824.0, d.Total / 1073741824.0))
                         Log.Warn(string.Format("На диске {0} мало места: свободно {1}. Играм нужно место под обновления и кэш шейдеров.", d.Name, PcSummary.Bytes(d.Free)));
                     else Log.Ok(string.Format("Диск {0} — свободно {1}.", d.Name, PcSummary.Bytes(d.Free)));
                 }
@@ -212,13 +225,7 @@ namespace VrOptimizer
             catch { }
 
             // что ещё можно включить
-            try
-            {
-                var groups = Backup.Load().Groups();
-                if (!groups.Contains("power") && !groups.Contains("gamemode"))
-                    Log.Tip("Включи «Ускорение»: питание на максимум и игровой режим Windows.");
-            }
-            catch { }
+            try { Advice(BoostState.Read(Backup.Load()), Profiles.AutoEnabled); } catch { }
             if (!Profiles.AutoEnabled) Log.Tip("Включи «Автоматически при запуске игры» — профиль сам поднимет приоритет игры.");
             try { if (InputTweaks.HotkeysOn) Log.Tip("Окно «Залипание клавиш» всплывает от 5 нажатий Shift — убери его кнопкой «Клавиатура и мышь для игр»."); } catch { }
 

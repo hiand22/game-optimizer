@@ -38,6 +38,22 @@ namespace VrOptimizer
             }
         }
 
+        // Выбор одного пункта с любым пояснением. Возвращает номер или -1
+        public static int ShowOne(IWin32Window owner, string title, string text, IList<PickItem> items, string goText, string emptyText, int width)
+        {
+            Func<int> chosen;
+            using (var dlg = BuildOne(title, text, items, goText, emptyText, width, out chosen))
+                return dlg.ShowDialog(owner) == DialogResult.OK ? chosen() : -1;
+        }
+
+        public static Form BuildOne(string title, string text, IList<PickItem> items, string goText, string emptyText, int width, out Func<int> chosen)
+        {
+            Func<List<int>> all;
+            var dlg = Make(title, text, items, goText, "accent", emptyText, width, false, false, out all);
+            chosen = () => { var l = all(); return l.Count > 0 ? l[0] : -1; };
+            return dlg;
+        }
+
         // Выбор нескольких игр. Возвращает номера отмеченных или null при «Отмена»
         public static List<int> ShowMany(IWin32Window owner, string title, string text, IList<GameInfo> games, string goText, string emptyText, int width)
         {
@@ -337,7 +353,7 @@ namespace VrOptimizer
             {
                 using (var b = new SolidBrush(fill)) g.FillPath(b, p);
                 if (Selected)
-                    using (var pen = new Pen(Theme.Accent, 2f)) g.DrawPath(pen, p);
+                    using (var pen = new Pen(Theme.AccentInk, 2f)) g.DrawPath(pen, p);
                 else if (Focused)
                     using (var pen = new Pen(Theme.Text, 1f)) g.DrawPath(pen, p);   // рамка фокуса: видно, куда попадёт пробел
                 else
@@ -371,7 +387,7 @@ namespace VrOptimizer
                 {
                     if (Selected)
                     {
-                        using (var b = new SolidBrush(Theme.Accent)) g.FillPath(b, bp);
+                        using (var b = new SolidBrush(Theme.AccentInk)) g.FillPath(b, bp);
                         var pts = new[]
                         {
                             new PointF(box.X + box.Width * 0.24f, box.Y + box.Height * 0.52f),
@@ -389,11 +405,11 @@ namespace VrOptimizer
             else
             {
                 var ring = new Rectangle(Width - Ui.Px(20) - d, (Height - d) / 2, d, d);
-                using (var pen = new Pen(Selected ? Theme.Accent : Theme.TextDim, 2f)) g.DrawEllipse(pen, ring);
+                using (var pen = new Pen(Selected ? Theme.AccentInk : Theme.TextDim, 2f)) g.DrawEllipse(pen, ring);
                 if (Selected)
                 {
                     var dot = new Rectangle(ring.X + ring.Width / 4, ring.Y + ring.Height / 4, ring.Width / 2, ring.Height / 2);
-                    using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, dot);
+                    using (var b = new SolidBrush(Theme.AccentInk)) g.FillEllipse(b, dot);
                 }
             }
         }

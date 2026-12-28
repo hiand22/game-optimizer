@@ -17,7 +17,7 @@ namespace VrOptimizer
     // Значки для сводки о компьютере (шрифт Segoe Fluent Icons / Segoe MDL2 Assets)
     static class Glyph2
     {
-        public const string Pc = "", Windows = "", Drive = "", Clock = "", Process = "", Service = "";
+        public const string Pc = "", Windows = "", Drive = "", Clock = "", Process = "", Bulb = "\uE82F", Service = "";
     }
 
     // Сведения о компьютере, которые не меняются (читаются один раз, в фоне)
@@ -270,11 +270,11 @@ namespace VrOptimizer
         int Pad { get { return Ui.Px(18); } }
         int RowH { get { return Ui.Px(27); } }
         int TitleH { get { return Ui.Px(30); } }
-        int Cols(int width) { return width >= Ui.Px(520) ? 2 : 1; }
+        int Cols(int width) { return width >= Ui.Px(600) ? 2 : 1; }   // уже — в два столбца значения не помещаются
 
         // 3D-модель справа (если задана): текст занимает оставшуюся ширину
         public Control Side;
-        int SideW { get { return Side == null || !Side.Visible ? 0 : Ui.Px(130); } }
+        int SideW { get { return Side == null || !Side.Visible ? 0 : Ui.Px(158); } }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
@@ -294,25 +294,54 @@ namespace VrOptimizer
             Theme.FillCard(g, this, Theme.Card, Ui.Px(6));
             TextRenderer.DrawText(g, Lang.T(title), Theme.Semibold, new Rectangle(Pad, Pad - Ui.Px(4), Width - SideW - Pad * 2, TitleH), Theme.Text, Theme.Card,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine);
-            int c = Cols(Width - SideW), rows = (keys.Count + c - 1) / c;
-            int colW = (Width - SideW - Pad * 2 - (c - 1) * Ui.Px(24)) / c;
-            for (int col = 0; col < c; col++)
+            foreach (var cell in Cells(Width))
             {
-                // названия по столбцу — одной ширины, чтобы значения стояли ровно (столбец сверху вниз)
-                int lw = 0;
-                for (int i = col * rows; i < Math.Min(keys.Count, (col + 1) * rows); i++) lw = Math.Max(lw, TextRenderer.MeasureText(Lang.T(keys[i]), Theme.Body).Width + Ui.Px(14));
-                int x = Pad + col * (colW + Ui.Px(24));
-                for (int r = 0; r < rows; r++)
-                {
-                    int i = col * rows + r;
-                    if (i >= keys.Count) break;
-                    int y = Pad + TitleH + r * RowH;
-                    TextRenderer.DrawText(g, Lang.T(keys[i]), Theme.Body, new Rectangle(x, y, lw, RowH), Theme.TextDim, Theme.Card,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-                    TextRenderer.DrawText(g, Lang.T(values[keys[i]]), Theme.Body, new Rectangle(x + lw, y, Math.Max(0, colW - lw), RowH), Theme.Text, Theme.Card,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                }
+                TextRenderer.DrawText(g, cell.Name, Theme.Body, cell.NameAt, Theme.TextDim, Theme.Card,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                TextRenderer.DrawText(g, cell.Value, Theme.Body, cell.ValueAt, Theme.Text, Theme.Card,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             }
+        }
+
+        internal class Cell { public string Name, Value; public Rectangle NameAt, ValueAt; }
+
+        // Где что стоит при ширине width. Столбцы равные, пока текст помещается; иначе место делится по тексту
+        internal List<Cell> Cells(int width)
+        {
+            int c = Cols(width - SideW), rows = (keys.Count + c - 1) / c, gap = Ui.Px(24);
+            int all = width - SideW - Pad * 2 - (c - 1) * gap;
+            int[] names = new int[c], need = new int[c], least = new int[c], at = new int[c], wide = new int[c];
+            for (int i = 0; i < keys.Count; i++)
+            {
+                int col = i / rows;
+                // названия по столбцу — одной ширины, чтобы значения стояли ровно (столбец сверху вниз)
+                names[col] = Math.Max(names[col], TextRenderer.MeasureText(Lang.T(keys[i]), Theme.Body).Width + Ui.Px(14));
+                string value = Lang.T(values[keys[i]]);
+                need[col] = Math.Max(need[col], TextRenderer.MeasureText(value, Theme.Body).Width);
+                least[col] = Math.Max(least[col], TextRenderer.MeasureText(value.Split(new[] { " · " }, StringSplitOptions.None)[0], Theme.Body).Width);
+            }
+            wide[0] = all;
+            if (c == 2)
+            {
+                int half = all / 2, left = names[0] + need[0], right = names[1] + need[1];
+                wide[0] = left > half ? Math.Min(left, all - names[1] - least[1]) : right > half ? Math.Max(left, all - right) : half;
+                wide[1] = all - wide[0];
+                at[1] = wide[0] + gap;
+            }
+            var res = new List<Cell>();
+            for (int i = 0; i < keys.Count; i++)
+            {
+                int col = i / rows, x = Pad + at[col], y = Pad + TitleH + i % rows * RowH, w = Math.Max(0, wide[col] - names[col]);
+                res.Add(new Cell { Name = Lang.T(keys[i]), Value = Fit(Lang.T(values[keys[i]]), w), NameAt = new Rectangle(x, y, names[col], RowH), ValueAt = new Rectangle(x + names[col], y, w, RowH) });
+            }
+            return res;
+        }
+
+        // «11 Home · 26H2 · сборка 26300» не помещается — без последней части, а не «11 Home · 26H2 · сбор…»
+        static string Fit(string text, int width)
+        {
+            for (int cut; TextRenderer.MeasureText(text, Theme.Body).Width > width && (cut = text.LastIndexOf(" · ", StringComparison.Ordinal)) > 0; ) text = text.Substring(0, cut);
+            return text;
         }
     }
 
@@ -439,11 +468,13 @@ namespace VrOptimizer
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
                 var bar = new RectangleF(barX, y + RowH / 2f - Ui.Px(4), barW, Ui.Px(8));
                 using (var p = Theme.Round(bar, Ui.Px(4))) using (var b = new SolidBrush(Theme.Control)) g.FillPath(b, p);
-                Color c = pct >= 95 ? Ui.Hex("#FF99A4") : pct >= 85 ? Ui.Hex("#FCE100") : Theme.Accent;
+                // мало ли места — решают свободные гигабайты, как в «Готов к игре?»: у диска на 4 ТБ занятые 85 % — ещё 600 ГБ свободных
+                bool low = d.Total > 0 && GameReady.LowSpace(d.Free / 1073741824.0, d.Total / 1073741824.0);
+                Color c = !low ? SensorLook.For("disk") : d.Free < 5 * 1073741824L ? Draw.Red : Draw.Yellow;   // цвет — как у плитки «Диск»
                 if (pct > 0)
                     using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, (float)(bar.Width * pct / 100)), bar.Height), Ui.Px(4))) using (var b = new SolidBrush(c)) g.FillPath(b, p);
-                string nums = Lang.T(PcSummary.Bytes(used)) + " / " + Lang.T(PcSummary.Bytes(d.Total)) + "  ·  " + pct.ToString("0") + "%";
-                TextRenderer.DrawText(g, nums, Theme.Small, new Rectangle(Width - pad - numW, y, numW, RowH), pct >= 85 ? c : Theme.TextSecondary, Theme.Card,
+                string nums = (low ? "⚠ " : "") + Lang.T(PcSummary.Bytes(used)) + " / " + Lang.T(PcSummary.Bytes(d.Total)) + "  ·  " + pct.ToString("0") + "%";
+                TextRenderer.DrawText(g, nums, Theme.Small, new Rectangle(Width - pad - numW, y, numW, RowH), low ? c : Theme.TextSecondary, Theme.Card,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                 y += RowH;
             }

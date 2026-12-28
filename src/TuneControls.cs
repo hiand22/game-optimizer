@@ -15,6 +15,7 @@ namespace VrOptimizer
     class FluentSlider : Control
     {
         int min, max = 100, val, step = 1;
+        int[] exact = { };
         bool drag, hover;
         public event EventHandler ValueChanged;
 
@@ -27,9 +28,11 @@ namespace VrOptimizer
             TabStop = true;
         }
 
-        public void Setup(int minimum, int maximum, int stepValue, int value)
+        // exactValues — значения не по шагу, на которых ползунок тоже останавливается: заводское и то, что стоит сейчас
+        public void Setup(int minimum, int maximum, int stepValue, int value, params int[] exactValues)
         {
             min = minimum; max = Math.Max(minimum, maximum); step = Math.Max(1, stepValue);
+            exact = exactValues.Where(v => v >= min && v <= max).ToArray();
             val = Snap(value);
             Invalidate();
         }
@@ -37,8 +40,9 @@ namespace VrOptimizer
         int Snap(int v)
         {
             v = Math.Max(min, Math.Min(max, v));
-            if (step > 1) v = Math.Min(max, min + (int)Math.Round((v - min) / (double)step) * step);
-            return v;
+            int near = Math.Min(max, min + (int)Math.Round((v - min) / (double)step) * step);
+            foreach (int e in exact) if (Math.Abs(e - v) < Math.Abs(near - v)) near = e;
+            return near;
         }
 
         public int Value
@@ -86,7 +90,7 @@ namespace VrOptimizer
             int x0 = XFor(Math.Max(min, Math.Min(max, 0))), x1 = XFor(val);
             if (min >= 0) x0 = XFor(min);
             var fill = new RectangleF(Math.Min(x0, x1), cy - th / 2, Math.Abs(x1 - x0), th);
-            Color acc = Enabled ? Theme.Accent : Theme.TextDim;
+            Color acc = Enabled ? Theme.AccentInk : Theme.TextDim;
             if (fill.Width > 0) using (var p = Theme.Round(fill, th / 2)) using (var b = new SolidBrush(acc)) g.FillPath(b, p);
             float r = Ui.Px(10), ri = Ui.Px(hover || drag ? 6 : 5);
             using (var b = new SolidBrush(Theme.Control)) g.FillEllipse(b, x1 - r, cy - r, r * 2, r * 2);
@@ -101,6 +105,11 @@ namespace VrOptimizer
     {
         [DllImport("powrprof.dll")] static extern uint PowerGetEffectiveOverlayScheme(out Guid g);
         [DllImport("powrprof.dll")] static extern uint PowerSetActiveOverlayScheme(Guid g);
+        // Windows 11: режим, который выбрал человек, — отдельно от сети и от батареи, какая бы схема питания ни была включена
+        [DllImport("powrprof.dll")] static extern uint PowerGetUserConfiguredACPowerMode(out Guid g);
+        [DllImport("powrprof.dll")] static extern uint PowerGetUserConfiguredDCPowerMode(out Guid g);
+        [DllImport("powrprof.dll")] static extern uint PowerSetUserConfiguredACPowerMode(ref Guid g);
+        [DllImport("powrprof.dll")] static extern uint PowerSetUserConfiguredDCPowerMode(ref Guid g);
         public static readonly string[] Names = { "Best Power Efficiency", "Balanced", "Best Performance", "High Performance Plan" };
         static readonly Guid Efficiency = new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a");
         static readonly Guid Performance = new Guid("ded574b5-45a0-4f42-8737-46345c09c238");
@@ -164,10 +173,39 @@ namespace VrOptimizer
             catch (Exception ex) { return ex.Message; }
         }
 
+        public static readonly string BalancedMode = Guid.Empty.ToString();   // «Balanced» — режим Windows по умолчанию
+
+        // Режим, который сейчас выбран от сети (ac) или от батареи (GUID). В Windows 10 такой функции нет: там виден только
+        // режим того питания, от которого компьютер работает сейчас (onAc). null — узнать нельзя
+        public static string UserMode(bool ac, bool onAc)
+        {
+            try { Guid g; if ((ac ? PowerGetUserConfiguredACPowerMode(out g) : PowerGetUserConfiguredDCPowerMode(out g)) == 0) return g.ToString(); }
+            catch (EntryPointNotFoundException) { }
+            return ac == onAc ? OverlayNow().ToString() : null;
+        }
+
+        // Вернуть режим от сети или от батареи. false — Windows не принял (в Windows 10 — и когда питание сейчас другое)
+        public static bool SetUserMode(bool ac, bool onAc, string mode)
+        {
+            Guid g;
+            if (!Guid.TryParse(mode, out g)) return false;
+            try { return (ac ? PowerSetUserConfiguredACPowerMode(ref g) : PowerSetUserConfiguredDCPowerMode(ref g)) == 0; }
+            catch (EntryPointNotFoundException) { }
+            return ac == onAc && PowerSetActiveOverlayScheme(g) == 0;
+        }
+
+        public static string ModeName(string mode)
+        {
+            Guid g;
+            if (!Guid.TryParse(mode, out g)) return "—";
+            return g == Efficiency ? Names[0] : g == Performance ? Names[2] : Names[1];
+        }
+
         public static string Restore(string scheme, string overlay)
         {
             string o;
-            if (Power.Exists(scheme) && Util.Run("powercfg.exe", "/setactive " + scheme, out o) != 0) return "Windows не принял настройку";
+            if (!Power.Exists(scheme)) scheme = Power.Balanced;   // прежнюю схему удалили — обычная схема Windows
+            if (Util.Run("powercfg.exe", "/setactive " + scheme, out o) != 0) return "Windows не принял настройку";
             Guid g;
             if (overlay != null && Guid.TryParse(overlay, out g) && string.Equals(scheme, Power.Balanced, StringComparison.OrdinalIgnoreCase))
                 try { PowerSetActiveOverlayScheme(g); } catch { }
@@ -271,7 +309,7 @@ namespace VrOptimizer
             using (var b = new SolidBrush(Color.FromArgb(22, 255, 255, 255))) g.FillRectangle(b, p.Left, Y(MinPct), p.Width, p.Bottom - Y(MinPct));
 
             var pts = Values.Select((v, i) => new PointF(X(FanController.CurveTemps[i]), Y(v))).ToList();
-            Color acc = Editable && Enabled ? Theme.Accent : Theme.TextDim;
+            Color acc = Editable && Enabled ? Theme.AccentInk : Theme.TextDim;
             var fill = new List<PointF>(pts) { new PointF(pts[pts.Count - 1].X, p.Bottom), new PointF(pts[0].X, p.Bottom) };
             using (var b = new SolidBrush(Color.FromArgb(Editable ? 45 : 20, acc))) g.FillPolygon(b, fill.ToArray());
             using (var pen = new Pen(acc, Math.Max(2f, Ui.Px(2)))) g.DrawLines(pen, pts.ToArray());
@@ -325,7 +363,8 @@ namespace VrOptimizer
             int cur, mn, mx, df;
             bool hasPw = Nvml.PowerInfo(out cur, out mn, out mx, out df);
             bool hasFan = Nvml.Ready && Nvml.FanCount > 0;
-            int LW = Ui.Px(370);   // ширина содержимого левой колонки
+            int LW = Ui.Px(laptop ? 490 : 370);     // ширина содержимого левой колонки (на ноутбуке она одна)
+            int pageTop = Ui.Px(laptop ? 14 : 64);  // над страницей — вкладки CPU / GPU; на ноутбуке их нет
 
             // ---- справа: кривая вентилятора
             var right = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
@@ -369,7 +408,7 @@ namespace VrOptimizer
             var cpuPage = Page();
             var gpuPage = Page();
             left.Controls.AddRange(new Control[] { tabs, cpuPage, gpuPage });
-            left.Layout += delegate { foreach (var pg in new[] { cpuPage, gpuPage }) pg.SetBounds(Ui.Px(8), Ui.Px(64), left.Width - Ui.Px(8), Math.Max(Ui.Px(100), left.Height - Ui.Px(64))); };
+            left.Layout += delegate { foreach (var pg in new[] { cpuPage, gpuPage }) pg.SetBounds(Ui.Px(8), pageTop, left.Width - Ui.Px(8), Math.Max(Ui.Px(100), left.Height - pageTop)); };
             Action<bool> showCpu = delegate(bool c)
             {
                 bool changed = cpuPage.Visible != c;
@@ -394,25 +433,25 @@ namespace VrOptimizer
             Note(cpuPage, "Как процессор сам поднимает частоту.", LW);
             Head(cpuPage, "Лимиты мощности", LW);
             double watts = CpuPower.Watts();
-            Note(cpuPage, "PL1/PL2 на настольных Intel — только в BIOS. Ограничь частоту — будет меньше ватт, тише и холоднее." +
+            Note(cpuPage, (laptop ? "" : "PL1/PL2 на настольных Intel — только в BIOS. ") + "Ограничь частоту — будет меньше ватт, тише и холоднее." +
                           (double.IsNaN(watts) ? "" : " Сейчас процессор берёт " + Math.Round(watts) + " Вт."), LW);
             sCpuMHz = SliderRow(cpuPage, "Max CPU Frequency", 1500, NoCap, 100, Tuning.ManCpuMHz > 0 ? Tuning.ManCpuMHz : NoCap,
                 v => v >= NoCap ? "без ограничения" : v + " МГц", LW);
-            Note(cpuPage, CpuInfo.Name + ". " + CpuInfo.OcNote(CpuInfo.Name), LW);
+            Note(cpuPage, CpuInfo.Name + "." + (laptop ? "" : " " + CpuInfo.OcNote(CpuInfo.Name)), LW);
 
             // GPU: видеокарта в 3D — тащи мышкой, чтобы повернуть
             if (ThreeD.On) gpuPage.Controls.Add(new Model3DView { Mesh = Model3DFactory.Gpu(), Size = new Size(LW, Ui.Px(150)), Margin = new Padding(0, 0, 0, Ui.Px(2)) });
             Head(gpuPage, gpuName ?? "Видеокарта", LW);
-            Note(gpuPage, preset.Family + " обычно держит " + preset.Typical + " (по отзывам владельцев). Напряжение не трогается, разгон сбрасывается перезагрузкой.", LW);
+            Note(gpuPage, preset.Family + " обычно держит " + preset.Typical + " (по отзывам владельцев). Напряжение не трогается.", LW);
             sCore = SliderRow(gpuPage, "Core Clock Offset", hasOc ? (int)Math.Max(oc.CoreMinMHz, -300) : 0, hasOc ? (int)Math.Min(oc.CoreMaxMHz, 600) : 0, 5,
-                hasOc ? (int)Math.Round(oc.CoreMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", LW);
+                hasOc ? (int)Math.Round(oc.CoreMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", LW, 0, hasOc ? (int)Math.Round(oc.CoreMHz) : 0);
             Note(gpuPage, "Прибавка к частоте ядра: больше FPS. Слишком много — вылеты.", LW);
             sMem = SliderRow(gpuPage, "Memory Clock Offset", hasOc ? (int)Math.Max(oc.MemMinMHz, -500) : 0, hasOc ? (int)oc.MemMaxMHz : 0, 50,
-                hasOc ? (int)Math.Round(oc.MemMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", LW);
+                hasOc ? (int)Math.Round(oc.MemMHz) : 0, v => (v > 0 ? "+" : "") + v + " МГц", LW, 0, hasOc ? (int)Math.Round(oc.MemMHz) : 0);
             Note(gpuPage, "Прибавка к частоте видеопамяти.", LW);
             sCore.Enabled = sMem.Enabled = hasOc;
             sPower = SliderRow(gpuPage, "Power Limit", hasPw ? mn : 0, hasPw ? mx : 0, 5, hasPw ? (Tuning.ManPowerW > 0 ? Tuning.ManPowerW : cur) : 0,
-                v => v + " Вт" + (hasPw && df > 0 ? " (" + Math.Round(v * 100.0 / df) + " %)" : ""), LW);
+                v => v + " Вт" + (hasPw && df > 0 ? " (" + Math.Round(v * 100.0 / df) + " %)" : ""), LW, df, cur);
             sPower.Enabled = hasPw;
             Note(gpuPage, hasPw ? (mx <= df ? "Сколько ватт берёт видеокарта. Выше " + df + " Вт нельзя, ниже — тише и холоднее."
                                             : "Сколько ватт берёт видеокарта. Заводская — " + df + " Вт.")
@@ -421,19 +460,25 @@ namespace VrOptimizer
             // ---- кривая: пресеты и своя
             string fan0 = Tuning.ManFan == "fixed" ? "custom" : Tuning.ManFan;
             int pi = Math.Max(0, Array.IndexOf(PresetKeys, fan0));
+            // своя кривая — отдельно от образцов: «Silent» и «Turbo» только показывают свою, «Custom» возвращает её
+            int[] own = Tuning.ManFan == "fixed"
+                ? Enumerable.Repeat(Math.Max(chart.MinPct, Tuning.ManFanPct), FanController.CurveTemps.Length).ToArray()   // так было в прежних версиях
+                : (int[])Tuning.ManCurve.Clone();
             Action<int> loadPreset = delegate(int i)
             {
-                if (i == 1) chart.SetValues(FanController.Sample(FanController.QuietCurve));
-                else if (i == 2) chart.SetValues(FanController.Sample(FanController.TurboCurve));
+                chart.SetValues(i == 1 ? FanController.Sample(FanController.QuietCurve) : i == 2 ? FanController.Sample(FanController.TurboCurve) : own);
                 chart.Editable = i != 0;
                 chart.Invalidate();
             };
-            if (Tuning.ManFan == "fixed") chart.SetValues(Enumerable.Repeat(Math.Max(chart.MinPct, Tuning.ManFanPct), FanController.CurveTemps.Length).ToArray());
             cPreset.SelectedIndex = pi;
             loadPreset(pi);
             bool loading = false;
             cPreset.SelectedIndexChanged += delegate { if (!loading) loadPreset(cPreset.SelectedIndex); };
-            chart.Changed += delegate { if (cPreset.SelectedIndex != 3) { loading = true; cPreset.SelectedIndex = 3; loading = false; } };
+            chart.Changed += delegate
+            {
+                own = (int[])chart.Values.Clone();
+                if (cPreset.SelectedIndex != 3) { loading = true; cPreset.SelectedIndex = 3; loading = false; }
+            };
             snap.CheckedChanged += delegate { chart.Snap = snap.Checked; };
             cPreset.Enabled = snap.Enabled = hasFan;
 
@@ -463,17 +508,19 @@ namespace VrOptimizer
                 sCore.Value = 0; sMem.Value = 0;
                 if (hasPw) sPower.Value = df;
                 sCpuMHz.Value = NoCap;
-                cMode.SelectedIndex = 0; cCpu.SelectedIndex = 0; cPreset.SelectedIndex = 0;
+                cMode.SelectedIndex = 0; cCpu.SelectedIndex = 0;
+                own = Tuning.NewCurve();
+                cPreset.SelectedIndex = 0; loadPreset(0);
             };
             ok.Click += delegate
             {
-                Core = sCore.Value; Mem = sMem.Value; PowerW = sPower.Value;
+                Core = sCore.Value; Mem = sMem.Value; PowerW = laptop ? 0 : sPower.Value;   // вкладки GPU на ноутбуке нет: мощность видеокарты не трогаем
                 Cpu = cCpu.SelectedIndex <= 0 ? "keep" : (cCpu.SelectedIndex - 1).ToString();
                 CpuMHz = sCpuMHz.Value >= NoCap ? 0 : sCpuMHz.Value;
                 PowerMode = cMode.SelectedIndex - 1;
                 Fan = PresetKeys[Math.Max(0, cPreset.SelectedIndex)];
-                Curve = (int[])chart.Values.Clone();
-                FanPct = Curve.Max();
+                Curve = own;
+                FanPct = own.Max();
                 DialogResult = DialogResult.OK;
             };
             CancelButton = cancel;
@@ -490,6 +537,14 @@ namespace VrOptimizer
             Controls.Add(left);
             Controls.Add(bottom);
             showCpu(true);
+            if (laptop)
+            {
+                // одна колонка — окно по её размеру, а не на весь экран
+                Text = Lang.T("Процессор ноутбука — вручную");
+                FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
+                MinimumSize = Size.Empty;
+                ClientSize = new Size(LW + Ui.Px(52), Math.Min(wa.Height - Ui.Px(80), pageTop + cpuPage.GetPreferredSize(Size.Empty).Height + Ui.Px(8) + bottom.Height));
+            }
         }
 
         static FlowLayoutPanel Page()
@@ -511,14 +566,14 @@ namespace VrOptimizer
             parent.Controls.Add(Ui.NewLabel(text, 9.5f, "#9D9D9D", false, 4, Raw(w)));
         }
 
-        static FluentSlider SliderRow(Control parent, string title, int min, int max, int step, int value, Func<int, string> fmt, int w)
+        static FluentSlider SliderRow(Control parent, string title, int min, int max, int step, int value, Func<int, string> fmt, int w, params int[] exact)
         {
             var head = new Panel { Size = new Size(w, Ui.Px(24)), BackColor = Theme.Bg, Margin = new Padding(0, Ui.Px(8), 0, 0) };
             var l1 = new Label { Text = Lang.T(title), Font = Theme.Body, ForeColor = Theme.TextSecondary, AutoSize = true, Location = new Point(0, Ui.Px(2)) };
             var l2 = new Label { Font = Theme.Semibold, ForeColor = Theme.Text, AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Bounds = new Rectangle(w - Ui.Px(200), 0, Ui.Px(200), Ui.Px(24)) };
             head.Controls.Add(l1); head.Controls.Add(l2);
             var s = new FluentSlider { Width = w, Margin = new Padding(0) };
-            s.Setup(min, max, step, value);
+            s.Setup(min, max, step, value, exact);
             l2.Text = Lang.T(fmt(s.Value));
             s.ValueChanged += delegate { l2.Text = Lang.T(fmt(s.Value)); };
             parent.Controls.Add(head);

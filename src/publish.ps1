@@ -49,7 +49,7 @@ if (-not (Test-Path -LiteralPath $keyFile)) {
 
 # Сборка
 $dist = Join-Path $root 'dist'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $src 'build.ps1') -OutDir $dist
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $src 'build.ps1') -OutDir $dist -RequireAll
 if ($LASTEXITCODE -ne 0) { throw 'Сборка не удалась.' }
 $exe   = Join-Path $dist 'GameOptimizer.exe'
 $setup = Join-Path $dist 'GameOptimizer-Setup.exe'
@@ -102,7 +102,7 @@ Push-Location $root
 try {
     git add -A 2>&1 | Out-Null
     git diff --cached --quiet
-    if ($LASTEXITCODE -ne 0) { git commit -q -m "Версия $version" -m "Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>" 2>&1 | Out-Null }
+    if ($LASTEXITCODE -ne 0) { git commit -q -m "Версия $version" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>" 2>&1 | Out-Null }
     git push -q origin HEAD 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'git push не удался.' }
 }

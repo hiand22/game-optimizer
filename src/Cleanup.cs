@@ -58,10 +58,9 @@ namespace VrOptimizer
 
         static IEnumerable<string> SteamShaderCaches()
         {
-            string steam = Reg.Get(@"HKCU:\Software\Valve\Steam", "SteamPath") as string;
-            if (string.IsNullOrEmpty(steam)) steam = Reg.Get(@"HKLM:\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath") as string;
-            if (string.IsNullOrEmpty(steam)) yield break;
-            foreach (var lib in Vr.SteamLibraries(steam.Replace('/', '\\')))
+            string steam = Vr.SteamPath();
+            if (steam == null) yield break;
+            foreach (var lib in Vr.SteamLibraries(steam))
                 yield return Path.Combine(lib, @"steamapps\shadercache");
         }
 
@@ -83,7 +82,13 @@ namespace VrOptimizer
             catch { return false; }
         }
 
-        static bool Old(FileInfo f, bool onlyOld) { return !onlyOld || f.LastWriteTime < DateTime.Now.AddDays(-2); }
+        // Не трогаем то, что появилось недавно. Одной даты изменения мало: распакованный файл хранит дату из архива, ей может быть много
+        // лет, а установщику он нужен прямо сейчас
+        internal static bool Old(FileSystemInfo f, bool onlyOld)
+        {
+            var edge = DateTime.Now.AddDays(-2);
+            return !onlyOld || (f.LastWriteTime < edge && f.CreationTime < edge);
+        }
 
         // Обход без перехода по ссылкам (папкам-ссылкам и «точкам соединения»)
         static IEnumerable<FileInfo> Files(string root)
@@ -132,7 +137,7 @@ namespace VrOptimizer
         }
 
         // Настоящий путь папки (ссылки раскрыты) — с ним сверяем каждый удаляемый файл
-        static string RealDir(string dir)
+        public static string RealDir(string dir)
         {
             using (var h = CreateFileW(dir, READ_ATTR, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, BACKUP, IntPtr.Zero))
                 return h.IsInvalid ? null : FinalPath(h);
@@ -162,6 +167,7 @@ namespace VrOptimizer
                 if (!SafeRoot(root)) continue;
                 string realRoot = RealDir(root);
                 if (realRoot == null) continue;
+                var fresh = it.OnlyOld ? FreshDirs(new DirectoryInfo(root)) : null;   // до удаления файлов: после него дата папки — «только что»
                 foreach (var f in Files(root).ToList())
                 {
                     try
@@ -172,28 +178,49 @@ namespace VrOptimizer
                     }
                     catch { failed++; }
                 }
-                RemoveEmptyDirs(new DirectoryInfo(root), true);
+                RemoveEmptyDirs(new DirectoryInfo(root), true, fresh);
             }
             return freed;
         }
 
-        static void RemoveEmptyDirs(DirectoryInfo d, bool isRoot)
+        // Папки, которыми пользовались за последние 2 дня: установщик или игра могли создать пустую и ещё не успеть положить в неё файлы
+        static HashSet<string> FreshDirs(DirectoryInfo root)
+        {
+            var fresh = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var stack = new Stack<DirectoryInfo>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                DirectoryInfo[] subs;
+                try { subs = stack.Pop().GetDirectories(); } catch { continue; }
+                foreach (var s in subs)
+                {
+                    if ((s.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if (!Old(s, true)) fresh.Add(s.FullName);
+                    stack.Push(s);
+                }
+            }
+            return fresh;
+        }
+
+        // fresh — какие папки оставить, даже если они пустые; null — убираем любые
+        static void RemoveEmptyDirs(DirectoryInfo d, bool isRoot, HashSet<string> fresh)
         {
             DirectoryInfo[] subs;
             try { subs = d.GetDirectories(); } catch { return; }
             foreach (var s in subs)
             {
                 if ((s.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                RemoveEmptyDirs(s, false);
+                RemoveEmptyDirs(s, false, fresh);
             }
-            if (isRoot) return;
+            if (isRoot || (fresh != null && (fresh.Contains(d.FullName) || d.CreationTime > DateTime.Now.AddDays(-2)))) return;
             try { if (!d.EnumerateFileSystemInfos().Any()) d.Delete(); } catch { }
         }
 
         public static void Run(List<CleanItem> chosen)
         {
             Log.Head("Очистка кэша шейдеров и временных файлов");
-            if (Profiles.ActiveGameName != null || Util.Running(Info.BoostNames))
+            if (Profiles.ActiveGameName != null || Vr.InVr())
                 Log.Warn("Сейчас запущена игра или VR — их файлы заняты и останутся. Лучше чистить, когда игры закрыты.");
             long total = 0; int busy = 0;
             foreach (var it in chosen)

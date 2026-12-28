@@ -36,7 +36,7 @@ namespace VrOptimizer
                 }
                 // Одна настройка драйвера может занимать несколько ID: показываем её одной строкой
                 foreach (var nv in b.Nvidia.Where(x => x.Group == key).GroupBy(x => x.Name))
-                    g.Lines.Add(new Line { Name = "NVIDIA: " + nv.Key, Was = string.Join(", ", nv.Select(n => n.Had ? n.Value.ToString() : Lang.T("нет (значения не было)")).Distinct()), Now = Lang.T("смотри в панели NVIDIA") });
+                    g.Lines.Add(new Line { Name = "NVIDIA: " + Lang.T(nv.Key), Was = string.Join(", ", nv.Select(n => n.Had ? n.Value.ToString() : Lang.T("нет (значения не было)")).Distinct()), Now = Lang.T("смотри в панели NVIDIA") });
                 if (key == "power") AddPower(b, g);
                 if (key == "copilot" && b.CopilotRemoved) g.Lines.Add(new Line { Name = Lang.T("Приложение Copilot"), Was = Lang.T("было установлено"), Now = Lang.T("удалено") });
                 if (key == "tune") AddTune(g);
@@ -80,12 +80,12 @@ namespace VrOptimizer
         static void AddTune(Group g)
         {
             var oc = Overclock.Read();   // только чтение
-            string ocNow = oc.Ok ? "ядро " + Signed(oc.CoreMHz) + ", память " + Signed(oc.MemMHz) + " МГц" : Lang.T("не читается");
+            string ocNow = oc.Ok ? Lang.F("ядро {0}, память {1} МГц", Signed(oc.CoreMHz), Signed(oc.MemMHz)) : Lang.T("не читается");
             g.Lines.Add(new Line { Name = Lang.T("Разгон видеокарты"), Was = Lang.T("заводские"), Now = ocNow });
-            g.Lines.Add(new Line { Name = Lang.T("Режим разгона и охлаждения"), Was = Lang.T("как было до программы"), Now = Tuning.ModeName(Tuning.Mode) });
+            g.Lines.Add(new Line { Name = Lang.T("Режим разгона и охлаждения"), Was = Lang.T("как было до программы"), Now = Lang.T(Tuning.ModeName(Tuning.Mode)) });
             int cur, mn, mx, df;
             if (Nvml.PowerInfo(out cur, out mn, out mx, out df))
-                g.Lines.Add(new Line { Name = Lang.T("Мощность видеокарты"), Was = df + " Вт", Now = cur + " Вт" });
+                g.Lines.Add(new Line { Name = Lang.T("Мощность видеокарты"), Was = Lang.F("{0} Вт", df), Now = Lang.F("{0} Вт", cur) });
             // Турбобуст процессора: программа его тоже меняет и возвращает; Tuning.CpuAc — значение «до программы»
             if (Tuning.CpuScheme != null)
             {
@@ -93,8 +93,23 @@ namespace VrOptimizer
                 bool bok = CpuBoost.Read(out bscheme, out bac, out bdc);
                 g.Lines.Add(new Line { Name = "CPU Boost", Was = BoostName(Tuning.CpuAc), Now = bok ? BoostName(bac) : Lang.T("не читается") });
             }
+            // Ноутбук: режим прошивки и режим питания Windows, если программа их меняла
+            if (Laptop.FirmwareTouched)
+            {
+                int fi = Laptop.CurrentModeIndex();
+                g.Lines.Add(new Line { Name = Lang.T("Режим ноутбука"),
+                    Was = Lang.T(Laptop.FirmwareBefore >= 1 && Laptop.FirmwareBefore <= 3 ? Laptop.ModeNames[Laptop.FirmwareBefore - 1] : "не читается"),
+                    Now = Lang.T(fi >= 0 ? Laptop.ModeNamesFor[fi] : "не читается") });
+            }
+            if (Laptop.WindowsBeforeAc != null) g.Lines.Add(WindowsMode(true, Laptop.WindowsBeforeAc));
+            if (Laptop.WindowsBeforeDc != null) g.Lines.Add(WindowsMode(false, Laptop.WindowsBeforeDc));
             bool auto = FanController.Kind == "auto";
             g.Lines.Add(new Line { Name = Lang.T("Вентиляторы"), Was = Lang.T("автоматика"), Now = auto ? Lang.T("автоматика") : Lang.T("программа") });
+        }
+
+        static Line WindowsMode(bool ac, string was)
+        {
+            return new Line { Name = "Windows Power Mode, " + Lang.T(ac ? "от сети" : "от батареи"), Was = WinPowerMode.ModeName(was), Now = WinPowerMode.ModeName(Laptop.Device.WindowsMode(ac)) };
         }
 
         // Режим турбобуста: -1 — не задан (Default), иначе название из списка CpuBoost
@@ -146,7 +161,7 @@ namespace VrOptimizer
             Load += delegate { Native.DarkTitle(Handle); };
             if (Theme.WindowOpacity < 1 && !Program.TestRun) Opacity = Theme.WindowOpacity;   // прозрачность — как у главного окна
 
-            var head = Ui.NewLabel(Lang.T("Программа меняла эти пункты. «Было» — значение до программы, «Сейчас» — что стоит в Windows сейчас."), 10f, ColorTranslator.ToHtml(Theme.TextSecondary), false, Ui.Px(20), Ui.Px(780));
+            var head = Ui.NewLabel(Lang.T("Программа меняла эти пункты. «Было» — значение до программы, «Сейчас» — что стоит в Windows сейчас."), 10f, ColorTranslator.ToHtml(Theme.TextSecondary), false, 20, 780);
             head.Location = new Point(Ui.Px(20), Ui.Px(16));
             Controls.Add(head);
 
@@ -160,7 +175,7 @@ namespace VrOptimizer
 
             if (groups.Count == 0)
             {
-                var empty = Ui.NewLabel(Lang.T("Изменений нет — программа ещё ничего не меняла."), 10.5f, ColorTranslator.ToHtml(Theme.TextDim), false, Ui.Px(8), Ui.Px(740));
+                var empty = Ui.NewLabel(Lang.T("Изменений нет — программа ещё ничего не меняла."), 10.5f, ColorTranslator.ToHtml(Theme.TextDim), false, 8, 740);
                 empty.Location = new Point(Ui.Px(8), Ui.Px(8));
                 list.Controls.Add(empty);
             }
@@ -186,7 +201,7 @@ namespace VrOptimizer
                 card.Location = new Point(Ui.Px(4), y);
                 card.Size = new Size(Ui.Px(750), h);
 
-                var title = Ui.NewLabel(titleText, 11f, ColorTranslator.ToHtml(Theme.Text), true, Ui.Px(14), Ui.Px(720));
+                var title = Ui.NewLabel(titleText, 11f, ColorTranslator.ToHtml(Theme.Text), true, 14, 720);
                 title.Location = new Point(Ui.Px(14), Ui.Px(12));
                 card.Controls.Add(title);
 
@@ -195,9 +210,9 @@ namespace VrOptimizer
                 {
                     var l = g.Lines[i];
                     int nameH = TextH(l.Name, nameFont, Ui.Px(720));
-                    var name = Ui.NewLabel(l.Name, 9.5f, ColorTranslator.ToHtml(Theme.Text), false, Ui.Px(14), Ui.Px(720));
+                    var name = Ui.NewLabel(l.Name, 9.5f, ColorTranslator.ToHtml(Theme.Text), false, 14, 720);
                     name.Location = new Point(Ui.Px(14), ly);
-                    var detail = Ui.NewLabel(DetailText(l), 9.5f, ColorTranslator.ToHtml(Theme.TextDim), false, Ui.Px(30), Ui.Px(700));
+                    var detail = Ui.NewLabel(DetailText(l), 9.5f, ColorTranslator.ToHtml(Theme.TextDim), false, 30, 700);
                     detail.Location = new Point(Ui.Px(30), ly + nameH);
                     card.Controls.Add(name);
                     card.Controls.Add(detail);
